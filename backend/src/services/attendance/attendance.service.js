@@ -119,7 +119,7 @@ export async function computeAndUpsert(companyId, employeeId, workDate, opts = {
     overtimeHours: computed.overtimeHours.toFixed(2), weekendOvertimeHours: computed.weekendOvertimeHours.toFixed(2), holidayOvertimeHours: computed.holidayOvertimeHours.toFixed(2),
     nightHours: computed.nightHours.toFixed(2), absenceHours: computed.absenceHours.toFixed(2),
     gpsLat: opts.gpsLat ?? null, gpsLng: opts.gpsLng ?? null, remarks: opts.remarks || null, leaveRequestId: opts.leaveRequestId || null,
-    payableRegularHours: pay.payableRegularHours.toFixed(2), payableOvertimeHours: pay.payableOvertimeHours.toFixed(2),
+    payableRegularHours: pay.payableRegularHours.toFixed(2),
     unpaidAbsenceHours: pay.unpaidAbsenceHours.toFixed(2), lateDeductionMinutes: pay.lateDeductionMinutes,
     createdById: userId,
   };
@@ -142,7 +142,7 @@ async function rebuildExceptions(record, computed) {
   if (computed.status === 'ABSENT') ex.push({ type: 'ABSENCE', severity: 'WARNING', message: 'No attendance recorded on a scheduled work day.' });
   if (computed.lateMinutes > 0) ex.push({ type: 'LATE', severity: 'INFORMATION', message: `Late arrival by ${computed.lateMinutes} minute(s).` });
   if (computed.earlyDepartureMinutes > 0) ex.push({ type: 'EARLY_DEPARTURE', severity: 'INFORMATION', message: `Early departure by ${computed.earlyDepartureMinutes} minute(s).` });
-  if ((computed.overtimeHours + computed.weekendOvertimeHours + computed.holidayOvertimeHours) > 0) ex.push({ type: 'OVERTIME_UNAPPROVED', severity: 'INFORMATION', message: 'Overtime worked — requires an approved overtime request to be paid.' });
+  if (computed.overtimeHours + computed.weekendOvertimeHours + computed.holidayOvertimeHours > num(record.payableOvertimeHours)) ex.push({ type: 'OVERTIME_UNAPPROVED', severity: 'INFORMATION', message: 'Overtime worked — requires an approved overtime request to be paid.' });
   if (ex.length) await prisma.attendanceException.createMany({ data: ex.map((e) => ({ companyId: record.companyId, employeeId: record.employeeId, workDate: record.workDate, recordId: record.id, ...e })) });
 }
 

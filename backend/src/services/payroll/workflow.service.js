@@ -2,81 +2,62 @@ import Decimal from 'decimal.js';
 import prisma from '../../config/prisma.js';
 import { deductionKind } from './deductionKind.js';
 import { postRunToFinance, assertNothingPaid, undoRunFinance } from './finance.service.js';
+import ApiError from '../../utils/ApiError.js';
+import { FINAL_STAGES, STAGE_ROLES, STAGE_STATUS, buildStages, nextApprovals, requiresApprovalRestart, separationIssue } from './approvalPlan.js';
 
-const STAGE_STATUS = {
-  HR_REVIEW: 'PENDING_HR_REVIEW',
-  FINANCE_REVIEW: 'PENDING_FINANCE_REVIEW',
-  GENERAL_MANAGER_REVIEW: 'PENDING_GENERAL_MANAGER_REVIEW',
-  FINAL_APPROVAL: 'PENDING_FINAL_APPROVAL',
-};
+const SUBMITTABLE = ['CALCULATED', 'REVIEW_REQUIRED'];
+const RESTART_MESSAGE = 'This run was submitted before its final approval requirements could be enforced. Restart approval to use the configured workflow.';
 
-export function buildStages(config) {
-  const stages = [];
-  if (config?.requireHrReview !== false) stages.push('HR_REVIEW');
-  if (config?.requireFinanceReview !== false) stages.push('FINANCE_REVIEW');
-  if (config?.requireGeneralManagerReview !== false) stages.push('GENERAL_MANAGER_REVIEW');
-  stages.push('FINAL_APPROVAL');
-  return stages;
+async function lockWorkflowRow(tx, runId) {
+  await tx.$queryRaw`SELECT id FROM "PayrollRun" WHERE id = ${runId} FOR UPDATE`;
+  const run = await tx.payrollRun.findUnique({ where: { id: runId } });
+  if (!run) throw ApiError.notFound('Run not found');
+  return run;
 }
 
 /** Create approval records and move the run into review. */
 export async function submitForReview(runId) {
-  const run = await prisma.payrollRun.findUnique({ where: { id: runId } });
-  const config = await prisma.payrollConfiguration.findUnique({ where: { companyId: run.companyId } });
-  const stages = buildStages(config);
-  await prisma.payrollApproval.deleteMany({ where: { payrollRunId: runId } });
-  await prisma.payrollApproval.createMany({ data: stages.map((stage, i) => ({ companyId: run.companyId, payrollRunId: runId, stage, sequence: i })) });
-  await prisma.payrollRun.update({ where: { id: runId }, data: { status: STAGE_STATUS[stages[0]] } });
-  return stages;
-}
-
-function assertSeparation(config, run, approvals, stage, userId) {
-  if (config?.enforceSeparationOfDuties === false) return;
-  // Preparer cannot review or finally approve.
-  if (run.preparedById && run.preparedById === userId) {
-    throw Object.assign(new Error('Separation of duties: the preparer cannot review or approve this payroll.'), { status: 403 });
-  }
-  // A user cannot act on more than one stage.
-  const already = approvals.find((a) => a.decidedById === userId && a.stage !== stage && a.decision === 'APPROVED');
-  if (already) throw Object.assign(new Error('Separation of duties: you have already acted on another stage of this payroll.'), { status: 403 });
+  return prisma.$transaction(async (tx) => {
+    const run = await lockWorkflowRow(tx, runId);
+    const config = await tx.payrollConfiguration.findUnique({ where: { companyId: run.companyId } });
+    if (!SUBMITTABLE.includes(run.status) && !requiresApprovalRestart(run, config)) throw ApiError.conflict('This run cannot be submitted for approval in its current status.');
+    const blocking = await tx.payrollException.count({ where: { payrollRunId: runId, severity: 'BLOCKING', status: 'OPEN' } });
+    if (blocking) throw ApiError.badRequest('Resolve blocking exceptions before submitting');
+    const stages = buildStages(config);
+    await tx.payrollApproval.deleteMany({ where: { payrollRunId: runId } });
+    await tx.payrollApproval.createMany({ data: stages.map((stage, sequence) => ({ companyId: run.companyId, payrollRunId: runId, stage, sequence })) });
+    await tx.payrollRun.update({ where: { id: runId }, data: { status: STAGE_STATUS[stages[0]], finalApprovalMode: config?.approvalMode ?? 'ANY_ONE', approvalSeparation: config?.enforceSeparationOfDuties !== false } });
+    return stages;
+  });
 }
 
 /**
  * Decide a stage. decision: 'APPROVED' | 'REJECTED' | 'RETURNED'.
- * Final approval honours the company approval mode (ANY_ONE fully supported).
+ * The final approval plan is fixed when the run is submitted.
  */
-export async function decideStage(runId, stage, userId, decision, comment) {
-  const run = await prisma.payrollRun.findUnique({ where: { id: runId } });
-  if (!run) throw Object.assign(new Error('Run not found'), { status: 404 });
-  const config = await prisma.payrollConfiguration.findUnique({ where: { companyId: run.companyId } });
-  const approvals = await prisma.payrollApproval.findMany({ where: { payrollRunId: runId }, orderBy: { sequence: 'asc' } });
-  const current = approvals.find((a) => a.stage === stage);
-  if (!current) throw Object.assign(new Error('Approval stage not found'), { status: 400 });
-  if (run.status !== STAGE_STATUS[stage]) {
-    throw Object.assign(new Error(`Payroll is currently ${run.status.replaceAll('_', ' ')}; ${stage.replaceAll('_', ' ')} cannot act at this stage.`), { status: 409 });
-  }
-  if (current.decision === 'APPROVED') throw Object.assign(new Error('Stage already approved'), { status: 400 });
+export async function decideStage(runId, stage, actor, decision, comment) {
+  if (!Object.hasOwn(STAGE_STATUS, stage) || !['APPROVED', 'REJECTED', 'RETURNED'].includes(decision)) throw ApiError.badRequest('Invalid payroll approval stage or decision.');
+  if (STAGE_ROLES[stage] && STAGE_ROLES[stage] !== actor.role) throw ApiError.forbidden(`This step requires the ${STAGE_ROLES[stage]} role.`);
 
-  assertSeparation(config, run, approvals, stage, userId);
+  return prisma.$transaction(async (tx) => {
+    const run = await lockWorkflowRow(tx, runId);
+    const config = await tx.payrollConfiguration.findUnique({ where: { companyId: run.companyId } });
+    if (requiresApprovalRestart(run, config)) throw ApiError.conflict(RESTART_MESSAGE);
+    const approvals = await tx.payrollApproval.findMany({ where: { payrollRunId: runId }, orderBy: { sequence: 'asc' } });
+    const pending = nextApprovals(approvals, run.finalApprovalMode ?? 'ANY_ONE');
+    const current = pending.find((step) => step.stage === stage);
+    if (run.status !== STAGE_STATUS[stage] || !current) throw ApiError.conflict('This payroll is no longer waiting for that approval step.');
+    const issue = separationIssue(config, run, approvals, stage, actor);
+    if (issue) throw ApiError.forbidden(issue);
 
-  await prisma.payrollApproval.update({ where: { id: current.id }, data: { decision, decidedById: userId, decidedAt: new Date(), comment } });
-
-  if (decision === 'REJECTED') { await prisma.payrollRun.update({ where: { id: runId }, data: { status: 'CANCELLED' } }); return { status: 'CANCELLED' }; }
-  if (decision === 'RETURNED') { await prisma.payrollRun.update({ where: { id: runId }, data: { status: 'CALCULATED' } }); return { status: 'CALCULATED' }; }
-
-  // APPROVED — advance to the next pending stage, or finalise.
-  const next = approvals.filter((a) => a.sequence > current.sequence)[0];
-  if (next) { await prisma.payrollRun.update({ where: { id: runId }, data: { status: STAGE_STATUS[next.stage] } }); return { status: STAGE_STATUS[next.stage] }; }
-
-  // Final stage. For BOTH_REQUIRED / GCFO_THEN_GCEO a second distinct approver is needed.
-  const mode = config?.approvalMode || 'ANY_ONE';
-  if (['BOTH_REQUIRED', 'GCFO_THEN_GCEO'].includes(mode)) {
-    const finals = approvals.filter((a) => a.stage === 'FINAL_APPROVAL');
-    // Model supports one FINAL_APPROVAL row; treat a single approval as sufficient here and
-    // flag that dual-approver modes require an extra approver record (documented limitation).
-  }
-  await prisma.payrollRun.update({ where: { id: runId }, data: { status: 'APPROVED' } });
-  return { status: 'APPROVED' };
+    await tx.payrollApproval.update({ where: { id: current.id }, data: { decision, decidedById: actor.id, decidedAt: new Date(), comment } });
+    const next = approvals.find((step) => step.id !== current.id && step.decision === 'PENDING');
+    let status = next ? STAGE_STATUS[next.stage] : 'APPROVED';
+    if (decision === 'REJECTED') status = 'CANCELLED';
+    if (decision === 'RETURNED') status = 'CALCULATED';
+    await tx.payrollRun.update({ where: { id: runId }, data: { status } });
+    return { status };
+  });
 }
 
 const D = (v) => new Decimal(v == null ? 0 : v);
@@ -165,18 +146,24 @@ async function undoBalances(tx, run) {
 
 /** Lock an approved run: finalise recoveries and consume trip inputs (point of no return). */
 export async function lockRun(runId, userId, reason) {
-  const run = await prisma.payrollRun.findUnique({ where: { id: runId } });
-  if (!run) throw Object.assign(new Error('Run not found'), { status: 404 });
-  if (run.status !== 'APPROVED') throw Object.assign(new Error('Only approved payroll can be locked'), { status: 400 });
-  // PREVENT_FINALIZATION rule: an unresolved BLOCKING exception stops the lock.
-  const blocking = await prisma.payrollException.count({ where: { payrollRunId: runId, severity: 'BLOCKING', resolvedAt: null } });
-  if (blocking > 0) throw Object.assign(new Error('Payroll has blocking exceptions (insufficient net / prevent finalization). Resolve them before locking.'), { status: 400 });
-  const period = await prisma.payrollPeriod.findUnique({ where: { id: run.periodId } });
-  const lines = await prisma.payrollRunEmployee.findMany({ where: { payrollRunId: runId }, include: { deductions: true } });
-
-  const lockedRun = { ...run, lockedById: userId };
-  let finance = null;
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
+    const run = await lockWorkflowRow(tx, runId);
+    if (run.status !== 'APPROVED') throw ApiError.badRequest('Only approved payroll can be locked');
+    if (run.finalApprovalMode) {
+      const finalStages = FINAL_STAGES[run.finalApprovalMode];
+      const signed = await tx.payrollApproval.findMany({ where: { payrollRunId: runId, stage: { in: finalStages }, decision: 'APPROVED', decidedById: { not: null } } });
+      if (new Set(signed.map((step) => step.stage)).size !== finalStages.length || new Set(signed.map((step) => step.decidedById)).size !== finalStages.length) {
+        throw ApiError.conflict('All required final approvals must be recorded before locking payroll.');
+      }
+    } else {
+      const config = await tx.payrollConfiguration.findUnique({ where: { companyId: run.companyId } });
+      if (requiresApprovalRestart(run, config)) throw ApiError.conflict(RESTART_MESSAGE);
+    }
+    const blocking = await tx.payrollException.count({ where: { payrollRunId: run.id, severity: 'BLOCKING', resolvedAt: null } });
+    if (blocking > 0) throw ApiError.badRequest('Payroll has blocking exceptions (insufficient net / prevent finalization). Resolve them before locking.');
+    const period = await tx.payrollPeriod.findUnique({ where: { id: run.periodId } });
+    const lines = await tx.payrollRunEmployee.findMany({ where: { payrollRunId: runId }, include: { deductions: true } });
+    const lockedRun = { ...run, lockedById: userId };
     for (const line of lines) {
       for (const d of line.deductions) {
         // eslint-disable-next-line no-await-in-loop
@@ -188,10 +175,9 @@ export async function lockRun(runId, userId, reason) {
     await tx.payrollLock.create({ data: { companyId: run.companyId, payrollRunId: runId, lockedById: userId, reason } });
     await tx.payrollRun.update({ where: { id: runId }, data: { status: 'LOCKED', lockedAt: new Date(), lockedById: userId } });
     // Finance hand-off: journal, statutory payables, driver cost by truck.
-    finance = await postRunToFinance(tx, lockedRun, period);
+    const finance = await postRunToFinance(tx, lockedRun, period);
+    return { status: 'LOCKED', finance };
   }, { timeout: 60000 });
-
-  return { status: 'LOCKED', finance };
 }
 
 /** Reverse a run: restore recoveries and un-consume trips. */

@@ -673,7 +673,8 @@ function JobCard({ job, canEditParts, canSheqDecide, busy, partsCatalog, partFor
                 <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap>
                   {canEditParts && (job.nextStatuses || JOB_NEXT[job.status] || []).map((st) => (
                     <Button key={st} disableElevation variant={st === 'COMPLETED' ? 'contained' : 'outlined'} color={st === 'COMPLETED' ? 'success' : 'primary'}
-                      onClick={() => advance({ toStatus: st })} sx={{ borderRadius: '11px', textTransform: 'none', fontWeight: 800 }}>{NEXT_LABEL[st] || pretty(st)}</Button>
+                      disabled={st === 'COMPLETED' && job.completion?.ok === false} onClick={() => advance({ toStatus: st })}
+                      sx={{ borderRadius: '11px', textTransform: 'none', fontWeight: 800 }}>{NEXT_LABEL[st] || pretty(st)}</Button>
                   ))}
                   {canEditParts && job.completion && !job.completion.ok && (job.nextStatuses || JOB_NEXT[job.status] || []).includes('COMPLETED') && (
                     <Typography sx={{ width: '100%', fontSize: 12.5, color: 'warning.main', fontWeight: 700 }}>Before sending to SHEQ: {job.completion.reason}</Typography>
@@ -737,9 +738,9 @@ function JobCard({ job, canEditParts, canSheqDecide, busy, partsCatalog, partFor
                   />
                   <TextField size="small" type="number" label="Qty" sx={{ width: 80, '& .MuiOutlinedInput-root': { borderRadius: '11px' } }} value={partForm.quantity} onChange={(e) => setPartForm((f) => ({ ...f, quantity: e.target.value }))} />
                   <TextField size="small" type="number" label="Unit cost" sx={{ width: 120, '& .MuiOutlinedInput-root': { borderRadius: '11px' } }} value={partForm.unitCost} onChange={(e) => setPartForm((f) => ({ ...f, unitCost: e.target.value }))} />
-                  <Tooltip title={partForm.inventoryItemId ? 'Take it off the main store shelf at its average cost (the unit cost entered is not used)' : 'Pick a part from stock to deduct it'}>
+                  {!job.stockApprovalRequired && <Tooltip title={partForm.inventoryItemId ? 'Issue this part at the store’s average cost' : 'Pick a part from stock to deduct it'}>
                     <FormControlLabel sx={{ whiteSpace: 'nowrap', mr: 0 }} control={<Switch size="small" checked={partForm.issuedFromStock} disabled={!partForm.inventoryItemId} onChange={(e) => setPartForm((f) => ({ ...f, issuedFromStock: e.target.checked }))} />} label={<Typography sx={{ fontSize: 12.5 }}>From stock</Typography>} />
-                  </Tooltip>
+                  </Tooltip>}
                   <Button variant="contained" disableElevation disabled={busy === 'add-part'} onClick={submitPart} sx={{ borderRadius: '11px', textTransform: 'none', fontWeight: 800 }}>Add</Button>
                 </Stack>
               )}
@@ -867,7 +868,7 @@ export default function WorkshopQueue() {
     catch (e) { toast.error(e.response?.data?.message || 'Failed'); } finally { setBusy(null); }
   };
 
-  const openJob = async (id) => { try { const { data } = await api.get(`/workshop/jobs/${id}`); setJob(data.data); if (!partsCatalog.length) searchPartsCatalog(); } catch { toast.error('Could not load job'); } };
+  const openJob = async (id) => { try { const { data } = await api.get(`/workshop/jobs/${id}`); setJob(data.data); if (data.data.stockApprovalRequired) setPartForm((form) => ({ ...form, issuedFromStock: false })); if (!partsCatalog.length) searchPartsCatalog(); } catch { toast.error('Could not load job'); } };
   const advance = async (patch) => {
     try {
       await api.patch(`/workshop/jobs/${job.id}/advance`, patch, { _silent: true });

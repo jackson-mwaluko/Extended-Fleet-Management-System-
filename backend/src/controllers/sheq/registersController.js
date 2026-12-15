@@ -7,6 +7,7 @@ import { logActivity } from '../../utils/activity.js';
 import { accessibleCompanyIds, canAccessCompany } from '../../utils/companyScope.js';
 import { expiryStatus, nextAuditNumber, nextDocumentNumber } from '../../services/sheq/registers.service.js';
 import { assertCompanyUser, assertCompanyRecord, assertSiteDepartment } from '../../services/sheq/referenceValidation.service.js';
+import { decideOperationalApproval, notifyOperationalApprovers, operationalLevels, operationalView, startOperationalApproval } from '../../services/approvals/operational.service.js';
 
 async function scope(req) {
   const ids = await accessibleCompanyIds(req.user);
@@ -60,18 +61,29 @@ export const compliance = register('complianceRequirement', 'ComplianceRequireme
 }, { withExpiry: true });
 
 // Controlled documents (§28)
+async function documentApproval(tx, companyId, approverId) {
+  if (approverId) return null;
+  return startOperationalApproval(await operationalLevels(tx, companyId, 'sheqDocument'), 'sheqDocument');
+}
+
+const tellDocumentLevel = (doc, revision) => notifyOperationalApprovers(revision.approvalProgress, doc.companyId, revision.submittedById, {
+  title: `Review ${doc.documentNumber} version ${revision.version}`, link: '/sheq/registers?tab=documents', type: 'SHEQ',
+}).catch(() => null);
+
 export const documents = {
   list: asyncHandler(async (req, res) => {
     const where = await scope(req);
     const rows = await prisma.controlledDocument.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 500, include: { revisions: { orderBy: { version: 'desc' }, include: { _count: { select: { acknowledgements: true } }, acknowledgements: { where: { userId: req.user.id }, select: { id: true } } } } } });
-    res.json({ success: true, data: rows.map((row) => ({ ...row, expiryStatus: expiryStatus(row.expiryDate || row.reviewDate) })) });
+    res.json({ success: true, data: rows.map((row) => ({ ...row, expiryStatus: expiryStatus(row.expiryDate || row.reviewDate),
+      revisions: row.revisions.map(({ approvalProgress, ...revision }) => ({ ...revision, approval: operationalView(approvalProgress, req.user, revision.submittedById) })),
+    })) });
   }),
   create: asyncHandler(async (req, res) => {
     const companyId = company(req); await guard(req, companyId);
     if (!req.body.title) throw ApiError.badRequest('title is required');
     await assertCompanyUser(req.body.ownerId, companyId, 'Document owner');
     await assertCompanyUser(req.body.approverId, companyId, 'Document approver');
-    const row = await prisma.$transaction(async (tx) => {
+    const { row, revision } = await prisma.$transaction(async (tx) => {
       const initialStatus = req.body.fileKey ? 'UNDER_REVIEW' : 'DRAFT';
       const document = await tx.controlledDocument.create({ data: {
         documentNumber: await nextDocumentNumber(), companyId, title: req.body.title, category: req.body.category || 'PROCEDURE', version: 1,
@@ -79,9 +91,11 @@ export const documents = {
         reviewDate: date(req.body.reviewDate), expiryDate: date(req.body.expiryDate), status: initialStatus, fileKey: req.body.fileKey || null,
         acknowledgementRequired: !!req.body.acknowledgementRequired, createdById: req.user.id,
       } });
-      await tx.controlledDocumentRevision.create({ data: { documentId: document.id, version: 1, fileKey: document.fileKey, status: initialStatus, submittedById: req.user.id, changeSummary: 'Initial issue' } });
-      return document;
+      const approvalProgress = document.fileKey ? await documentApproval(tx, companyId, document.approverId) : null;
+      const revision = await tx.controlledDocumentRevision.create({ data: { documentId: document.id, version: 1, fileKey: document.fileKey, status: initialStatus, submittedById: req.user.id, changeSummary: 'Initial issue', ...(approvalProgress && { approvalProgress }) } });
+      return { row: document, revision };
     });
+    await tellDocumentLevel(row, revision);
     await logActivity({ userId: req.user.id, action: 'SHEQ_DOCUMENT_CREATE', entity: 'ControlledDocument', entityId: row.id, metadata: {}, ipAddress: req.ip });
     res.status(201).json({ success: true, data: row });
   }),
@@ -101,10 +115,12 @@ export const createDocumentRevision = asyncHandler(async (req, res) => {
     if (current.status === 'UNDER_REVIEW') throw ApiError.conflict('A revision is already waiting for approval');
     const latest = await tx.controlledDocumentRevision.findFirst({ where: { documentId: document.id }, orderBy: { version: 'desc' }, select: { version: true } });
     const version = Math.max(current.version, latest?.version || 0) + 1;
-    const created = await tx.controlledDocumentRevision.create({ data: { documentId: document.id, version, fileKey: req.body.fileKey, changeSummary: req.body.changeSummary || null, status: 'UNDER_REVIEW', submittedById: req.user.id } });
+    const approvalProgress = await documentApproval(tx, current.companyId, current.approverId);
+    const created = await tx.controlledDocumentRevision.create({ data: { documentId: document.id, version, fileKey: req.body.fileKey, changeSummary: req.body.changeSummary || null, status: 'UNDER_REVIEW', submittedById: req.user.id, ...(approvalProgress && { approvalProgress }) } });
     await tx.controlledDocument.update({ where: { id: document.id }, data: { status: 'UNDER_REVIEW' } });
     return created;
   });
+  await tellDocumentLevel(document, revision);
   await logActivity({ userId: req.user.id, action: 'SHEQ_DOCUMENT_REVISION_SUBMIT', entity: 'ControlledDocument', entityId: document.id, metadata: { version: revision.version }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: revision });
 });
@@ -130,14 +146,22 @@ export const approveDocumentRevision = asyncHandler(async (req, res) => {
   if (!revision.fileKey) throw ApiError.badRequest('A document file is required before approval');
   if (document.approverId && document.approverId !== req.user.id) throw ApiError.forbidden('Only the assigned approver may approve this revision');
   if (revision.submittedById === req.user.id) throw ApiError.forbidden('The person who submitted a revision cannot approve it');
-  await prisma.$transaction(async (tx) => {
-    await lockDocumentRevisionUnderReview(tx, document.id, revision.id);
+  const approval = await prisma.$transaction(async (tx) => {
+    const fresh = await lockDocumentRevisionUnderReview(tx, document.id, revision.id);
+    const current = fresh.revisions.find((item) => item.id === revision.id);
+    const approval = decideOperationalApproval(current.approvalProgress, req.user, current.submittedById, { note: req.body.note });
+    if (!approval.final) {
+      await tx.controlledDocumentRevision.update({ where: { id: current.id }, data: { approvalProgress: approval.progress } });
+      return approval;
+    }
     await tx.controlledDocumentRevision.updateMany({ where: { documentId: document.id, status: 'ACTIVE' }, data: { status: 'SUPERSEDED' } });
-    await tx.controlledDocumentRevision.update({ where: { id: revision.id }, data: { status: 'ACTIVE', approvedById: req.user.id, approvedAt: new Date() } });
+    await tx.controlledDocumentRevision.update({ where: { id: revision.id }, data: { status: 'ACTIVE', approvedById: req.user.id, approvedAt: new Date(), ...(approval.progress && { approvalProgress: approval.progress }) } });
     await tx.controlledDocument.update({ where: { id: document.id }, data: { status: 'ACTIVE', version: revision.version, fileKey: revision.fileKey, effectiveDate: date(req.body.effectiveDate) || document.effectiveDate } });
+    return approval;
   });
-  await logActivity({ userId: req.user.id, action: 'SHEQ_DOCUMENT_APPROVE', entity: 'ControlledDocument', entityId: document.id, metadata: { version: revision.version }, ipAddress: req.ip });
-  res.json({ success: true, data: { ...document, status: 'ACTIVE', version: revision.version } });
+  if (!approval.final) await tellDocumentLevel(document, { ...revision, approvalProgress: approval.progress });
+  await logActivity({ userId: req.user.id, action: approval.final ? 'SHEQ_DOCUMENT_APPROVE' : 'APPROVE_STEP', entity: 'ControlledDocument', entityId: document.id, metadata: { version: revision.version }, ipAddress: req.ip });
+  res.json({ success: true, data: { ...document, status: approval.final ? 'ACTIVE' : 'UNDER_REVIEW', version: approval.final ? revision.version : document.version } });
 });
 
 export const rejectDocumentRevision = asyncHandler(async (req, res) => {
@@ -152,6 +176,8 @@ export const rejectDocumentRevision = asyncHandler(async (req, res) => {
   if (revision.submittedById === req.user.id) throw ApiError.forbidden('The person who submitted a revision cannot reject it');
   const active = await prisma.$transaction(async (tx) => {
     const fresh = await lockDocumentRevisionUnderReview(tx, document.id, revision.id);
+    const current = fresh.revisions.find((item) => item.id === revision.id);
+    decideOperationalApproval(current.approvalProgress, req.user, current.submittedById, { reject: true });
     const active = fresh.revisions.filter((item) => item.status === 'ACTIVE').sort((a, b) => b.version - a.version)[0];
     await tx.controlledDocumentRevision.update({ where: { id: revision.id }, data: { status: 'REJECTED', changeSummary: `${revision.changeSummary || ''}${revision.changeSummary ? '\n' : ''}Rejected: ${String(req.body.reason).trim()}` } });
     await tx.controlledDocument.update({ where: { id: document.id }, data: { status: active ? 'ACTIVE' : 'DRAFT', version: active?.version || fresh.version, fileKey: active?.fileKey || null } });

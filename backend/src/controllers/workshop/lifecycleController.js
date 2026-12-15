@@ -4,7 +4,8 @@ import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { canAccessCompany } from '../../utils/companyScope.js';
 import { canJobTransition, nextJobStatuses, requiresSecondApprover, computeTotals, AWAITING_SHEQ_STATUSES } from '../../services/workshop/job.service.js';
-import { sendJobToSheq, sheqDecideJob, SHEQ_DECISION_ROLES } from '../../services/workshop/sheqTesting.service.js';
+import { prepareSheqRelease, sendJobToSheq, sheqDecideJob, SHEQ_DECISION_ROLES } from '../../services/workshop/sheqTesting.service.js';
+import { stockApproval } from '../../services/stores/requisitions.service.js';
 import { notify } from '../../services/notification.service.js';
 import { partsForItem } from '../../services/fleet/truckComponents.service.js';
 import { resolveChecklist } from '../../services/fleet/checklistTemplate.service.js';
@@ -96,6 +97,7 @@ export const getJob = asyncHandler(async (req, res) => {
   ]);
   res.json({ success: true, data: {
     ...job,
+    stockApprovalRequired: Boolean(await stockApproval(prisma, job.companyId, 'JOB')),
     requiresSecondApprover: requiresSecondApprover(job),
     // Waiting for payment is only for an outside garage's job.
     nextStatuses: nextJobStatuses(job.status).filter((st) => st !== 'AWAITING_PAYMENT' || job.vendorId),
@@ -179,8 +181,6 @@ export const advanceJob = asyncHandler(async (req, res) => {
     if (b.toStatus === 'ASSIGNED' && !(b.assignedToId || job.assignedToId)) throw ApiError.badRequest('Assign a mechanic before moving to ASSIGNED');
     if (b.toStatus === 'RELEASED') throw ApiError.badRequest('SHEQ releases the truck after testing');
     if (b.toStatus === 'COMPLETED') {
-      const done = completionCheck(job, await jobCardSettings(job.companyId));
-      if (!done.ok) throw ApiError.badRequest(done.reason);
       data.completedById = req.user.id;
     }
     if (b.toStatus === 'AWAITING_PAYMENT') Object.assign(data, paymentHoldData({ ...job, ...data }, req.user, b.reason || null));
@@ -189,20 +189,27 @@ export const advanceJob = asyncHandler(async (req, res) => {
 
   // Lock the job card, confirm nobody moved it since we validated the
   // transition, then write the change and its history together.
-  await prisma.$transaction(async (tx) => {
+  const completionSettings = b.toStatus === 'COMPLETED' ? await jobCardSettings(job.companyId) : null;
+  const changedJob = await prisma.$transaction(async (tx) => {
     await lockJob(tx, job.id);
-    const current = await tx.workshopJob.findUnique({ where: { id: job.id }, select: { status: true } });
+    const current = await tx.workshopJob.findUnique({ where: { id: job.id }, select: { status: true, finalInspection: true, sheqReturnedAt: true } });
     if (!current) throw ApiError.notFound('Job card not found');
     if (b.toStatus && current.status !== job.status) throw ApiError.conflict(`This job card was just moved to ${current.status} by someone else. Refresh and try again.`);
-    await tx.workshopJob.update({ where: { id: job.id }, data });
+    if (completionSettings) {
+      const completion = completionCheck(current, completionSettings);
+      if (!completion.ok) throw ApiError.badRequest(completion.reason);
+      Object.assign(data, await prepareSheqRelease(tx, job.companyId, req.user));
+    }
+    const updated = await tx.workshopJob.update({ where: { id: job.id }, data });
     if (b.toStatus) {
       await tx.workshopJobStatusHistory.create({ data: {
         jobId: job.id, fromStatus: job.status, toStatus: b.toStatus, byUserId: req.user.id,
         reason: b.reason || b.diagnosis || null,
       } });
     }
+    return updated;
   });
-  if (b.toStatus === 'COMPLETED') await sendJobToSheq(job, req.user);
+  if (b.toStatus === 'COMPLETED') await sendJobToSheq(changedJob, req.user);
   if (b.toStatus === 'COMPLETED') await onJobCompleted(job).catch(() => null);
   if (b.toStatus === 'AWAITING_PAYMENT') await notifyPaymentHold({ ...job, ...data }).catch(() => null);
   // Re-total and settle the dispatch hold under the job lock, so two
@@ -253,7 +260,8 @@ export const advanceJob = asyncHandler(async (req, res) => {
 export const sheqDecision = asyncHandler(async (req, res) => {
   const job = await loadJob(req.params.id, req.user);
   const updated = await sheqDecideJob(job.id, { decision: req.body.decision, comment: req.body.comment, releaseCaseHold: req.body.releaseCaseHold !== false }, req.user);
-  await logActivity({ userId: req.user.id, action: req.body.decision === 'SEND_BACK' ? 'WORKSHOP_SHEQ_SEND_BACK' : 'WORKSHOP_SHEQ_RELEASE', entity: 'WorkshopJob', entityId: job.id, metadata: { jobNumber: job.jobNumber, comment: req.body.comment || null }, ipAddress: req.ip });
+  const action = updated.status === 'RELEASED' ? 'WORKSHOP_SHEQ_RELEASE' : updated.status === 'UNDER_REPAIR' ? 'WORKSHOP_SHEQ_SEND_BACK' : 'WORKSHOP_SHEQ_APPROVE_STEP';
+  await logActivity({ userId: req.user.id, action, entity: 'WorkshopJob', entityId: job.id, metadata: { jobNumber: job.jobNumber, comment: req.body.comment || null }, ipAddress: req.ip });
   res.json({ success: true, data: updated });
 });
 
@@ -305,6 +313,7 @@ export const addPart = asyncHandler(async (req, res) => {
   const { part, refreshed } = await prisma.$transaction(async (tx) => {
     await lockJob(tx, job.id);
     if (issuedFromStock) {
+      if (await stockApproval(tx, job.companyId, 'JOB')) throw ApiError.conflict('Request these items through Stores so the job parts can be approved before issue');
       // Out of Stores at the average cost: a costed ISSUE movement tied to
       // this job card, truck and trip (services/stores/stock.service.js).
       // The balance row is locked, so two issues can't both take the last units.

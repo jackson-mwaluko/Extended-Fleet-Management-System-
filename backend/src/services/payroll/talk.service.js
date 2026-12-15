@@ -6,6 +6,7 @@
  */
 import prisma from '../../config/prisma.js';
 import { notify } from '../notification.service.js';
+import { STAGE_PERMISSIONS, STAGE_ROLES, nextApprovals } from './approvalPlan.js';
 
 export const ENTITY = 'PAYROLL_RUN';
 /** Any of these grants lets someone read and write the run's discussion. */
@@ -13,9 +14,8 @@ export const TALK_PERMISSIONS = [
   'payroll.run.review', 'payroll.run.create', 'payroll.hr.approve', 'payroll.finance.approve', 'payroll.gm.approve',
   'payroll.final.approve', 'payroll.lock', 'payroll.payment.mark', 'payroll.remittance.manage', 'payroll.journal.generate',
 ];
-const STAGE_PERMISSION = { HR_REVIEW: 'payroll.hr.approve', FINANCE_REVIEW: 'payroll.finance.approve', GENERAL_MANAGER_REVIEW: 'payroll.gm.approve', FINAL_APPROVAL: 'payroll.final.approve' };
 const STATUS_STAGE = { PENDING_HR_REVIEW: 'HR_REVIEW', PENDING_FINANCE_REVIEW: 'FINANCE_REVIEW', PENDING_GENERAL_MANAGER_REVIEW: 'GENERAL_MANAGER_REVIEW', PENDING_FINAL_APPROVAL: 'FINAL_APPROVAL' };
-const STAGE_TEAM = { HR_REVIEW: 'HR', FINANCE_REVIEW: 'Finance', GENERAL_MANAGER_REVIEW: 'the General Manager', FINAL_APPROVAL: 'final approval' };
+const STAGE_TEAM = { HR_REVIEW: 'HR', FINANCE_REVIEW: 'Finance', GENERAL_MANAGER_REVIEW: 'the General Manager', FINAL_APPROVAL: 'final approval', GCFO_FINAL_APPROVAL: 'GCFO approval', GCEO_FINAL_APPROVAL: 'GCEO approval' };
 const BODY_MAX = 2000;
 
 const runLabel = (run) => run.reference || 'Payroll run';
@@ -30,6 +30,22 @@ export async function holders(permissions, companyId) {
     select: { userId: true },
   });
   return [...new Set(grants.map((g) => g.userId))];
+}
+
+async function waitingStages(run) {
+  const stage = STATUS_STAGE[run.status];
+  if (stage !== 'FINAL_APPROVAL' || !run.finalApprovalMode || run.finalApprovalMode === 'ANY_ONE') return stage ? [stage] : [];
+  const approvals = await prisma.payrollApproval.findMany({ where: { payrollRunId: run.id }, orderBy: { sequence: 'asc' } });
+  return nextApprovals(approvals, run.finalApprovalMode).map((step) => step.stage);
+}
+
+async function stageReviewers(stages, companyId) {
+  if (!stages.length) return holders(['payroll.hr.approve', 'payroll.finance.approve'], companyId);
+  const reviewers = await holders([...new Set(stages.map((stage) => STAGE_PERMISSIONS[stage]))], companyId);
+  const roles = stages.map((stage) => STAGE_ROLES[stage]);
+  if (!roles.every(Boolean)) return reviewers;
+  const users = await prisma.user.findMany({ where: { id: { in: reviewers }, role: { in: roles }, isActive: true }, select: { id: true } });
+  return users.map(({ id }) => id);
 }
 
 async function tell(userIds, run, { title, message, severity = 'INFO' }, exceptId = null) {
@@ -52,14 +68,15 @@ export async function addNote(run, user, text) {
   const body = String(text || '').trim();
   if (!body) throw Object.assign(new Error('Write a message first.'), { status: 400 });
   if (body.length > BODY_MAX) throw Object.assign(new Error(`Keep the message under ${BODY_MAX} characters.`), { status: 400 });
-  const stage = STATUS_STAGE[run.status] || null;
+  const stages = await waitingStages(run);
+  const stage = stages.length === 1 ? stages[0] : STATUS_STAGE[run.status] || null;
   const row = await prisma.operationalComment.create({
     data: { companyId: run.companyId, entityType: ENTITY, entityId: run.id, userId: user.id, body, isInternal: true, mentions: { stage, status: run.status } },
   });
   // Who hears about it: everyone already in the thread, the preparer, and the
   // reviewers of the stage the run is waiting on (or HR and Finance reviewers).
   const earlier = await prisma.operationalComment.findMany({ where: { companyId: run.companyId, entityType: ENTITY, entityId: run.id }, select: { userId: true }, distinct: ['userId'] });
-  const reviewers = await holders(stage ? [STAGE_PERMISSION[stage]] : ['payroll.hr.approve', 'payroll.finance.approve'], run.companyId);
+  const reviewers = await stageReviewers(stages, run.companyId);
   const author = await prisma.user.findUnique({ where: { id: user.id }, select: { firstName: true, lastName: true, username: true, email: true } });
   await tell([...earlier.map((e) => e.userId), run.preparedById, ...reviewers], run, { title: `New note on ${runLabel(run)}`, message: `${fullName(author)}: ${body.slice(0, 140)}${body.length > 140 ? '…' : ''}` }, user.id);
   return { id: row.id, body: row.body, createdAt: row.createdAt, stage, user: { id: user.id, ...author } };
@@ -72,9 +89,9 @@ export async function announceStatus(runId, actorId, { decision = null, comment 
   const run = await prisma.payrollRun.findUnique({ where: { id: runId } });
   if (!run) return 0;
   const label = runLabel(run);
-  const stage = STATUS_STAGE[run.status];
-  if (stage) {
-    return tell(await holders([STAGE_PERMISSION[stage]], run.companyId), run, { title: `${label} is waiting for ${STAGE_TEAM[stage]}`, message: `Review and approve ${label}, or return it with a note.` }, actorId);
+  const stages = await waitingStages(run);
+  if (stages.length) {
+    return tell(await stageReviewers(stages, run.companyId), run, { title: `${label} is waiting for ${stages.map((stage) => STAGE_TEAM[stage]).join(' and ')}`, message: `Review and approve ${label}, or return it with a note.` }, actorId);
   }
   if (run.status === 'APPROVED') {
     return tell([run.preparedById, ...(await holders(['payroll.lock'], run.companyId))], run, { title: `${label} is approved`, message: 'Lock it to post the journal, statutory payables and net pay to Finance.' }, actorId);

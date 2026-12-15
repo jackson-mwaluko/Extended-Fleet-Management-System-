@@ -1,5 +1,6 @@
 import Decimal from 'decimal.js';
 import prisma from '../../config/prisma.js';
+import { stockApproval } from '../stores/requisitions.service.js';
 import ApiError from '../../utils/ApiError.js';
 import { nextWorkshopJobNumber } from '../workshop/intake.service.js';
 import { defaultWarehouse, issueStock, warehouseOf } from '../stores/stock.service.js';
@@ -26,6 +27,7 @@ export async function issuePart(jobId, part, actor) {
     let name = part.name;
     const fromStock = !!(part.issuedFromStock && part.inventoryItemId);
     if (fromStock) {
+      if (await stockApproval(tx, job.companyId, 'JOB')) throw ApiError.conflict('Request these items through Stores so the job parts can be approved before issue');
       const wh = part.warehouseId ? await warehouseOf(tx, job.companyId, part.warehouseId) : await defaultWarehouse(tx, job.companyId);
       const out = await issueStock(tx, {
         companyId: job.companyId, warehouseId: wh.id, itemId: part.inventoryItemId, quantity: Number(qty), actor,

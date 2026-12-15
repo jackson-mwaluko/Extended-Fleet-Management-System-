@@ -10,7 +10,7 @@ import { OPEN_INVOICE_STATUSES, PAYMENT_METHODS, REVENUE_TRIP_STATUSES } from '.
 import { D, ageing, applyDiscount, daysOverdue, monthsBetween, periodOf, round2, settledStatus } from '../../services/finance/money.js';
 import { TRIP_SELECT, converterFor, getFinanceSettings, revenueForTrips, tripBillingTerms } from '../../services/finance/ledger.service.js';
 import {
-  assertApprovalAuthority, assertNotSelf, assertPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
+  assertApprovalAuthority, assertNotSelf, assertPostingPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
 } from '../../services/finance/guards.js';
 import { recordCashMovement } from './cashController.js';
 import { liveInvoiceLine, lockTrips } from '../../services/finance/billing.service.js';
@@ -182,7 +182,6 @@ export const createInvoice = asyncHandler(async (req, res) => {
   const settings = await getFinanceSettings(companyId);
   const currency = ccy(body.currency, settings.reportingCurrency);
   const issueDate = dateOr(body.issueDate);
-  await assertPeriodOpen(companyId, issueDate);
   const terms = Number.isInteger(Number(body.paymentTermsDays)) ? Number(body.paymentTermsDays) : Number(settings.defaultPaymentTermsDays || 30);
   const tripIds = Array.isArray(body.tripIds) ? [...new Set(body.tripIds.map(String))] : [];
 
@@ -198,7 +197,9 @@ export const createInvoice = asyncHandler(async (req, res) => {
     if (already) throw ApiError.conflict(`A trip is already on invoice ${already.invoice.number}`);
     const clients = new Set(trips.map((t) => t.clientId).filter(Boolean));
     if (clients.size > 1) throw ApiError.badRequest('All trips on one invoice must belong to the same customer');
-    clientId = clientId || [...clients][0] || null;
+    const [tripClientId] = clients;
+    if (clientId && tripClientId && clientId !== tripClientId) throw ApiError.badRequest('The invoice customer must match the trips');
+    clientId = tripClientId || clientId;
     const revenue = await revenueForTrips(trips);
     const revBy = new Map(revenue.map((r) => [r.tripId, r]));
     const vehicles = await prisma.vehicle.findMany({ where: { id: { in: trips.map((t) => t.vehicleId).filter(Boolean) } }, select: { id: true, registrationNumber: true } });
@@ -243,7 +244,7 @@ export const createInvoice = asyncHandler(async (req, res) => {
   if (clientId) {
     const client = await prisma.client.findFirst({ where: { id: clientId, companyId } });
     if (!client) throw ApiError.badRequest('Customer not found in this company');
-    customerName = customerName || client.name;
+    customerName = tripIds.length ? client.name : (customerName || client.name);
   }
   if (!customerName) throw ApiError.badRequest('Choose a customer');
 
@@ -275,6 +276,7 @@ export const createInvoice = asyncHandler(async (req, res) => {
   // at once cannot both bill it, and a rate changed meanwhile is not missed.
   const billed = new Map(lines.filter((l) => l.tripId).map((l) => [l.tripId, l]));
   const invoice = await withNumberRetry(async () => prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, companyId, issueDate);
     if (tripIds.length) {
       await lockTrips(tx, tripIds);
       const clash = await liveInvoiceLine(tx, tripIds);
@@ -323,40 +325,55 @@ export const approveInvoice = asyncHandler(async (req, res) => {
   if (inv.status !== 'DRAFT') throw ApiError.conflict('Only a draft invoice can be approved');
   assertNotSelf(inv, req.user);
   await assertApprovalAuthority(req.user, inv.companyId, inv.total, inv.currency);
-  const updated = await prisma.finInvoice.update({ where: { id: inv.id }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
+  const result = await prisma.finInvoice.updateMany({ where: { id: inv.id, status: 'DRAFT' }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
+  if (!result.count) throw ApiError.conflict('The invoice changed while it was being approved');
+  const updated = await prisma.finInvoice.findUniqueOrThrow({ where: { id: inv.id } });
   await audit(req, 'APPROVE', 'FinInvoice', inv.id, { number: inv.number });
   res.json({ success: true, data: shape(updated) });
 });
 
 export const issueInvoice = asyncHandler(async (req, res) => {
-  const inv = await loadOwned(req, 'finInvoice', req.params.id, { lines: true });
-  if (inv.status !== 'APPROVED') throw ApiError.conflict('Approve the invoice before issuing it');
-  await assertPeriodOpen(inv.companyId, inv.issueDate);
+  const owned = await loadOwned(req, 'finInvoice', req.params.id, { lines: true });
   const updated = await prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, owned.companyId, owned.issueDate);
+    const inv = await lockInvoice(tx, owned.id);
+    if (inv.status !== 'APPROVED') throw ApiError.conflict('Approve the invoice before issuing it');
     const row = await tx.finInvoice.update({ where: { id: inv.id }, data: { status: 'ISSUED', issuedAt: new Date() } });
-    // Keep Fleet's billing record in step so trip screens show the invoice number.
-    for (const l of inv.lines.filter((x) => x.tripId)) {
+    // One trip can have several quoted charges on the same invoice.
+    const tripAmounts = new Map();
+    for (const line of owned.lines) {
+      if (line.tripId) tripAmounts.set(line.tripId, D(tripAmounts.get(line.tripId)).plus(line.amount));
+    }
+    for (const [tripId, amount] of tripAmounts) {
       await tx.tripBilling.upsert({
-        where: { tripId: l.tripId },
+        where: { tripId },
         update: { invoiceNumber: inv.number },
-        create: { companyId: inv.companyId, tripId: l.tripId, revenue: l.amount, currency: inv.currency, invoiceNumber: inv.number, createdById: req.user.id },
+        create: { companyId: inv.companyId, tripId, revenue: round2(amount), currency: inv.currency, invoiceNumber: inv.number, createdById: req.user.id },
       });
     }
     return row;
   });
-  await audit(req, 'ISSUE', 'FinInvoice', inv.id, { number: inv.number });
+  await audit(req, 'ISSUE', 'FinInvoice', updated.id, { number: updated.number });
   res.json({ success: true, data: shape(updated) });
 });
 
 export const cancelInvoice = asyncHandler(async (req, res) => {
   const reason = String(req.body?.reason || '').trim();
   if (!reason) throw ApiError.badRequest('A reason is required to cancel an invoice');
-  const inv = await loadOwned(req, 'finInvoice', req.params.id);
-  if (['CANCELLED', 'PAID'].includes(inv.status)) throw ApiError.conflict(`A ${inv.status.toLowerCase()} invoice cannot be cancelled`);
-  if (Number(inv.amountPaid) > 0) throw ApiError.conflict('Reverse the receipts on this invoice before cancelling it');
-  await assertPeriodOpen(inv.companyId, new Date());
-  const updated = await prisma.finInvoice.update({ where: { id: inv.id }, data: { status: 'CANCELLED', cancelReason: reason } });
-  await audit(req, 'CANCEL', 'FinInvoice', inv.id, { number: inv.number, reason });
+  const owned = await loadOwned(req, 'finInvoice', req.params.id);
+  const updated = await prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, owned.companyId, new Date());
+    const inv = await lockInvoice(tx, owned.id);
+    if (['CANCELLED', 'PAID'].includes(inv.status)) throw ApiError.conflict(`A ${inv.status.toLowerCase()} invoice cannot be cancelled`);
+    if (Number(inv.amountPaid) > 0) throw ApiError.conflict('Reverse the receipts on this invoice before cancelling it');
+    const cancelled = await tx.finInvoice.update({ where: { id: inv.id }, data: { status: 'CANCELLED', cancelReason: reason } });
+    if (inv.issuedAt) {
+      const linked = await tx.finInvoiceLine.findMany({ where: { invoiceId: inv.id, tripId: { not: null } }, select: { tripId: true } });
+      if (linked.length) await tx.tripBilling.updateMany({ where: { companyId: inv.companyId, invoiceNumber: inv.number, tripId: { in: linked.map((line) => line.tripId) } }, data: { invoiceNumber: null } });
+    }
+    return cancelled;
+  });
+  await audit(req, 'CANCEL', 'FinInvoice', updated.id, { number: updated.number, reason });
   res.json({ success: true, data: shape(updated) });
 });
 
@@ -386,13 +403,13 @@ export const recordReceipt = asyncHandler(async (req, res) => {
   if (D(amount).gt(outstanding(inv))) throw ApiError.badRequest(`Amount exceeds the outstanding balance of ${outstanding(inv).toLocaleString()} ${inv.currency}`);
   const method = PAYMENT_METHODS.includes(body.method) ? body.method : 'BANK';
   const receivedAt = dateOr(body.receivedAt);
-  await assertPeriodOpen(inv.companyId, receivedAt);
   if (body.reference) {
     const dup = await prisma.finReceipt.findFirst({ where: { companyId: inv.companyId, reference: String(body.reference), reversedAt: null } });
     if (dup) throw ApiError.conflict(`Payment reference ${body.reference} is already recorded (${dup.number})`);
   }
 
   const receipt = await withNumberRetry(() => prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, inv.companyId, receivedAt);
     const fresh = await lockInvoice(tx, inv.id);
     if (!OPEN_INVOICE_STATUSES.includes(fresh.status)) throw ApiError.conflict('Payments can only be recorded on an issued invoice');
     if (D(amount).gt(outstanding(fresh))) throw ApiError.conflict(`Amount exceeds the outstanding balance of ${outstanding(fresh).toLocaleString()} ${fresh.currency}`);
@@ -431,8 +448,8 @@ export const reverseReceipt = asyncHandler(async (req, res) => {
   const receipt = await loadOwned(req, 'finReceipt', req.params.receiptId, { invoice: true });
   if (receipt.reversedAt) throw ApiError.conflict('This receipt is already reversed');
   const now = new Date();
-  await assertPeriodOpen(receipt.companyId, now);
   await prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, receipt.companyId, now);
     const fresh = await lockInvoice(tx, receipt.invoiceId);
     // Only one reversal of a receipt can win, however many are sent at once.
     const claimed = await tx.finReceipt.updateMany({ where: { id: receipt.id, reversedAt: null }, data: { reversedAt: now, reversedById: req.user.id, reversalReason: reason } });

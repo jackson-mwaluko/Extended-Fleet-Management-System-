@@ -128,6 +128,9 @@ export function inspectionResult(items = [], roadTest = null) {
 export function completionCheck(job, settings = DEFAULT_JOB_SETTINGS) {
   if (!settings.requireFinalInspection) return { ok: true };
   const fi = job.finalInspection;
+  if (job.sheqReturnedAt && !(new Date(fi?.at).getTime() > new Date(job.sheqReturnedAt).getTime())) {
+    return { ok: false, needsFreshInspection: true, reason: 'Record a new final inspection after SHEQ sends the job back' };
+  }
   if (!fi) return { ok: false, reason: 'Record the final inspection before completing the job' };
   if (!fi.passed) return { ok: false, reason: `The final inspection did not pass${fi.failed?.length ? `: ${fi.failed.join(', ')}` : ''}` };
   return { ok: true };

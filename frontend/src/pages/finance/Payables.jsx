@@ -5,7 +5,7 @@
  */
 import { ViewCurrencySelect } from './fxRates.jsx';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import LedgerIcon from '@mui/icons-material/MenuBookOutlined';
 import { ledgerFor } from './_books.jsx';
 import {
@@ -88,9 +88,10 @@ export default function Payables() {
   const { user } = useAuth();
   const theme = useTheme();
   const navigate = useNavigate();
+  const [search, setSearch] = useSearchParams();
+  const billId = search.get('bill');
   const initialQ = (() => { try { return new URLSearchParams(window.location.search).get('q') || ''; } catch { return ''; } })();
-  const [tab, setTab] = useState('bills');
-  const [view, setView] = useState(() => { const v = (() => { try { return new URLSearchParams(window.location.search).get('view'); } catch { return null; } })(); return STATUS_VIEWS.some(([k]) => k === v) ? v : (initialQ ? 'all' : 'PENDING'); });
+  const [view, setView] = useState(() => { const v = search.get('view'); return STATUS_VIEWS.some(([k]) => k === v) ? v : (initialQ || billId ? 'all' : 'PENDING'); });
   const [q, setQ] = useState(initialQ);
   const [currency, setCurrency] = useState('');
   const [newBill, setNewBill] = useState(null);
@@ -98,7 +99,7 @@ export default function Payables() {
   const [rejecting, setRejecting] = useState(null);
   const [verifying, setVerifying] = useState(null);
   const [reversing, setReversing] = useState(null);
-  const bills = useApiData('/finance/bills');
+  const bills = useApiData('/finance/bills', { params: billId ? { id: billId } : null });
   const summary = useApiData('/finance/payables/summary', { params: currency ? { currency } : null });
   const workshop = useApiData('/finance/payables/workshop-candidates');
   const storesReceipts = useApiData('/finance/payables/stock-receipts');
@@ -124,6 +125,14 @@ export default function Payables() {
   const shown = allBills.filter((b) => inView(b, view) && (!needle || `${b.number} ${b.supplierName} ${b.supplierInvoiceNo || ''}`.toLowerCase().includes(needle)));
   const views = STATUS_VIEWS.map(([k, label, tone]) => [k, label, tone, allBills.filter((b) => inView(b, k)).length]);
   const TABS = [['bills', `Bills (${allBills.length})`, BillIcon], ['suppliers', `Suppliers (${s?.rows?.length ?? 0})`, SupplierIcon], ['workshop', `Workshop jobs to bill (${jobs.length})`, WorkshopIcon], ['stores', `Stores receipts to bill (${receipts.length})`, StoresIcon], ['payroll', 'Payroll', PayrollIcon]];
+  const requestedTab = search.get('tab');
+  const tab = TABS.some(([key]) => key === requestedTab) ? requestedTab : 'bills';
+  const setTab = (nextTab) => setSearch((previous) => {
+    const next = new URLSearchParams(previous);
+    if (nextTab === 'bills') next.delete('tab');
+    else next.set('tab', nextTab);
+    return next;
+  });
   const jobsValue = jobs.reduce((m, j) => ({ ...m, [j.currency]: (m[j.currency] || 0) + Number(j.amountToBill ?? j.totalCost ?? 0) }), {});
 
   const billFields = [

@@ -204,16 +204,27 @@ export async function tellFinanceOfTerms(order, { raised = [], errors = [] }) {
 }
 
 /** Advances paid on an order (payment requests of category SUPPLIER_ADVANCE), and what is already applied to its bills. */
-async function advancesFor(companyId, orderNumbers) {
+async function advancesFor(companyId, orderNumbers, client = prisma) {
   if (!orderNumbers.length) return { requests: [], applied: [] };
   const [requests, applied] = await Promise.all([
-    prisma.paymentRequest.findMany({
+    client.paymentRequest.findMany({
       where: { companyId, purchaseOrderNumber: { in: orderNumbers }, deletedAt: null, status: { notIn: ['CANCELLED', 'REJECTED'] } },
       select: { id: true, number: true, status: true, totalAmount: true, paidAmount: true, outstandingAmount: true, dueDate: true, paymentDate: true, purchaseOrderNumber: true, riskFlags: true, description: true },
     }),
-    prisma.finSupplierPayment.findMany({ where: { companyId, method: 'ADVANCE', reversedAt: null, bill: { purchaseOrderRef: { in: orderNumbers } } }, select: { amount: true, bill: { select: { purchaseOrderRef: true } } } }),
+    client.finSupplierPayment.findMany({ where: { companyId, method: 'ADVANCE', reversedAt: null, bill: { purchaseOrderRef: { in: orderNumbers } } }, select: { amount: true, bill: { select: { purchaseOrderRef: true } } } }),
   ]);
   return { requests: requests.filter((r) => r.riskFlags?.category === 'SUPPLIER_ADVANCE'), applied };
+}
+
+export async function lockSupplierOrder(tx, companyId, orderNumber) {
+  await tx.$queryRaw`SELECT id FROM "PurchaseOrder" WHERE "companyId" = ${companyId} AND number = ${orderNumber} FOR UPDATE`;
+}
+
+export async function assertAdvanceCanReverse(tx, companyId, orderNumber, amount) {
+  const { requests, applied } = await advancesFor(companyId, [orderNumber], tx);
+  const remaining = requests.reduce((total, request) => total.plus(request.paidAmount), D(0)).minus(amount);
+  const allocated = applied.reduce((total, payment) => total.plus(payment.amount), D(0));
+  if (remaining.lt(allocated)) throw ApiError.conflict('Reverse the advance allocation from the supplier bill before reversing this payment');
 }
 
 /**
@@ -221,24 +232,20 @@ async function advancesFor(companyId, orderNumbers) {
  * approved): a supplier payment of method ADVANCE, Dr AP, Cr Supplier advances.
  * Returns the amount applied (0 when nothing to apply).
  */
-export async function applyAdvancesToBill(bill, user, { nextNumber, settledStatus }) {
+export async function applyAdvancesToBill(tx, bill, user, { nextNumber, settledStatus }) {
   if (!bill.purchaseOrderRef) return 0;
-  const { requests, applied } = await advancesFor(bill.companyId, [bill.purchaseOrderRef]);
+  const { requests, applied } = await advancesFor(bill.companyId, [bill.purchaseOrderRef], tx);
   const paid = requests.reduce((t, r) => t.plus(D(r.paidAmount)), D(0));
   const used = applied.reduce((t, a) => t.plus(D(a.amount)), D(0));
-  const available = paid.minus(used);
-  const owing = D(bill.amount).minus(D(bill.amountPaid));
-  const amount = m2(Decimal.min(available, owing));
+  const amount = m2(Decimal.min(paid.minus(used), D(bill.amount).minus(D(bill.amountPaid))));
   if (!(amount > 0)) return 0;
-  await prisma.$transaction(async (tx) => {
-    const fresh = await tx.finSupplierBill.findUnique({ where: { id: bill.id } });
-    await tx.finSupplierPayment.create({ data: {
-      companyId: bill.companyId, number: await nextNumber(tx, 'finSupplierPayment', bill.companyId, 'PAY', new Date()), billId: bill.id,
-      amount, currency: bill.currency, paidAt: new Date(), method: 'ADVANCE', reference: `Advance on ${bill.purchaseOrderRef}`, accountId: null, createdById: user.id,
-    } });
-    const total = m2(D(fresh.amountPaid).plus(amount));
-    await tx.finSupplierBill.update({ where: { id: bill.id }, data: { amountPaid: total, status: settledStatus(fresh.amount, total, { openStatus: 'APPROVED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }) } });
-  });
+  const paidAt = new Date();
+  await tx.finSupplierPayment.create({ data: {
+    companyId: bill.companyId, number: await nextNumber(tx, 'finSupplierPayment', bill.companyId, 'PAY', paidAt), billId: bill.id,
+    amount, currency: bill.currency, paidAt, method: 'ADVANCE', reference: `Advance on ${bill.purchaseOrderRef}`, accountId: null, createdById: user.id,
+  } });
+  const total = m2(D(bill.amountPaid).plus(amount));
+  await tx.finSupplierBill.update({ where: { id: bill.id }, data: { amountPaid: total, status: settledStatus(bill.amount, total, { openStatus: 'APPROVED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }) } });
   return amount;
 }
 
@@ -300,24 +307,19 @@ export async function supplierObligations(companyWhere, { now = new Date() } = {
   const numbers = orders.map((o) => o.number);
   const byCompany = new Map();
   for (const o of orders) byCompany.set(o.companyId, [...(byCompany.get(o.companyId) || []), o.number]);
-  const requests = [];
-  const applied = [];
-  for (const [companyId, nums] of byCompany) {
-    const a = await advancesFor(companyId, nums);
-    requests.push(...a.requests); applied.push(...a.applied);
-  }
-  const bills = await prisma.finSupplierBill.findMany({ where: { ...companyWhere, purchaseOrderRef: { in: numbers } }, select: { id: true, number: true, status: true, amount: true, amountPaid: true, dueDate: true, purchaseOrderRef: true } });
-  const appliedBy = new Map();
-  for (const a of applied) appliedBy.set(a.bill.purchaseOrderRef, D(appliedBy.get(a.bill.purchaseOrderRef) || 0).plus(D(a.amount)));
+  const advancesByCompany = new Map(await Promise.all([...byCompany].map(async ([companyId, nums]) => [companyId, await advancesFor(companyId, nums)])));
+  const bills = await prisma.finSupplierBill.findMany({ where: { ...companyWhere, purchaseOrderRef: { in: numbers } }, select: { id: true, companyId: true, number: true, status: true, amount: true, amountPaid: true, dueDate: true, purchaseOrderRef: true } });
   const prs = await prisma.purchaseRequisition.findMany({ where: { id: { in: orders.map((o) => o.requisitionId).filter(Boolean) } }, select: { id: true, number: true, requestingDepartment: true } }).catch(() => []);
   const prOf = new Map(prs.map((p) => [p.id, p]));
   const out = [];
   for (const o of orders) {
-    const myBills = bills.filter((b) => b.purchaseOrderRef === o.number);
+    const { requests, applied } = advancesByCompany.get(o.companyId);
+    const myBills = bills.filter((b) => b.companyId === o.companyId && b.purchaseOrderRef === o.number);
+    const liveBills = myBills.filter((b) => LIVE_BILL.includes(b.status));
     // Bill payments made from advances are counted with the advance, not twice.
-    const used = appliedBy.get(o.number) || D(0);
-    const cash = myBills.filter((b) => LIVE_BILL.includes(b.status)).reduce((t, b) => t.plus(D(b.amountPaid)), D(0)).minus(used);
-    const shaped = myBills.map((b, i) => ({ ...b, cashPaid: i === 0 ? m2(Decimal.max(cash, 0)) : 0 }));
+    const used = applied.filter((a) => a.bill.purchaseOrderRef === o.number).reduce((total, a) => total.plus(a.amount), D(0));
+    const cash = liveBills.reduce((t, b) => t.plus(D(b.amountPaid)), D(0)).minus(used);
+    const shaped = liveBills.map((b, i) => ({ ...b, cashPaid: i === 0 ? m2(Decimal.max(cash, 0)) : 0 }));
     const ob = orderObligations(o, { requests: requests.filter((r) => r.purchaseOrderNumber === o.number), bills: shaped, receivedAt: o.receipts[0]?.receivedAt || null, now });
     if (o.status === 'CANCELLED' ? !(ob.toRecover > 0) : !(ob.outstanding > 0.005)) continue;
     const pr = o.requisitionId ? prOf.get(o.requisitionId) : null;

@@ -36,6 +36,7 @@ export default function JobStoresPanel({ job, Panel, onChanged }) {
       action={can.request && !closed ? <Button size="small" startIcon={<AddIcon />} onClick={() => setAsking(true)} sx={{ textTransform: 'none', fontWeight: 800 }}>Request parts</Button> : null}
     >
       <Stack spacing={0.75}>
+        {job.stockApprovalRequired && !closed && <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>Request stock here for approval before Stores issues it to this job.</Typography>}
         {rows.map((r) => (
           <Box key={r.id} role="button" tabIndex={0} onClick={() => show(r.id)} onKeyDown={(e) => { if (e.key === 'Enter') show(r.id); }} sx={{ p: 1, borderRadius: '12px', cursor: 'pointer', border: 1, borderColor: 'divider', '&:hover': { borderColor: 'primary.main' } }}>
             <Stack direction="row" spacing={1} alignItems="center">

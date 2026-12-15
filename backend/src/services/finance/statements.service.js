@@ -17,6 +17,9 @@ import prisma from '../../config/prisma.js';
 import { COST_GROUPS } from './constants.js';
 import { D, round2 } from './money.js';
 import { MANUAL_ACCOUNTS, POSTING_KEYS, buildJournal, loadJournalDocs } from './journal.service.js';
+import { customAccountDetails, customAccountKey } from './glAccounts.service.js';
+import { invoiceCancellationDate } from './invoicePosting.js';
+import { paymentsAsOf } from './ledgers.service.js';
 const MANUAL = new Map(MANUAL_ACCOUNTS.map((a) => [a.key, a]));
 
 export const OPENING_KEY = 'OPENING_BALANCES';
@@ -33,9 +36,10 @@ const PAYROLL_LIABILITY = new Set(['PAYE_PAYABLE', 'NSSF_PAYABLE', 'SDL_PAYABLE'
  * Where a posting key sits: { type, group, label }. type is ASSET,
  * LIABILITY, EQUITY, INCOME or EXPENSE.
  */
-export function classify(key, accountName = null) {
+export function classify(key, account = null) {
   const k = String(key);
-  if (k.startsWith('CASH:')) return { type: 'ASSET', group: 'Cash and bank', label: accountName || 'Cash account' };
+  if (k.startsWith('CASH:')) return { type: 'ASSET', group: 'Cash and bank', label: account || 'Cash account' };
+  if (k.startsWith('CUSTOM:') && account) return customAccountDetails(account);
   if (k === 'AR') return { type: 'ASSET', group: 'Trade receivables', label: 'Trade receivables (customers)' };
   if (MANUAL.has(k)) { const a = MANUAL.get(k); return { type: a.type, group: a.group, label: a.label, ...(a.overhead ? { overhead: true } : {}) }; }
   if (k === 'FUEL_INVENTORY') return { type: 'ASSET', group: 'Inventory', label: 'Fuel stock (depots)' };
@@ -80,11 +84,31 @@ export function convertLines(lines, convert) {
   const bad = new Set();
   const unconverted = {};
   const out = [];
+  const documents = new Map();
   for (const l of lines) {
     const dr = convert(l.debit, l.currency, l.date);
     const cr = convert(l.credit, l.currency, l.date);
     if (dr == null || cr == null) { bad.add(l.doc); continue; }
-    out.push({ ...l, dr: round2(dr), cr: round2(cr), value: round2(D(dr).minus(D(cr))) });
+    const row = { ...l, dr, cr, value: 0 };
+    out.push(row);
+    const key = `${l.doc}|${l.currency}`;
+    if (!documents.has(key)) documents.set(key, []);
+    documents.get(key).push(row);
+  }
+  // Round the running totals on each side, so splitting an amount across
+  // several accounts does not create extra cents in the report currency.
+  for (const rows of documents.values()) {
+    let debit = D(0);
+    let credit = D(0);
+    for (const row of rows.sort((a, b) => a.key.localeCompare(b.key) || a.debit - b.debit || a.credit - b.credit)) {
+      const nextDebit = debit.plus(D(row.dr).toDecimalPlaces(10));
+      const nextCredit = credit.plus(D(row.cr).toDecimalPlaces(10));
+      row.dr = round2(nextDebit.toDecimalPlaces(2).minus(debit.toDecimalPlaces(2)));
+      row.cr = round2(nextCredit.toDecimalPlaces(2).minus(credit.toDecimalPlaces(2)));
+      row.value = round2(D(row.dr).minus(row.cr));
+      debit = nextDebit;
+      credit = nextCredit;
+    }
   }
   for (const l of lines) {
     if (!bad.has(l.doc)) continue;
@@ -95,14 +119,34 @@ export function convertLines(lines, convert) {
 
 /** Everything posted up to `to`, in the reporting currency. */
 export async function loadBooks(companyWhere, { to, convert }) {
-  const [docs, accounts] = await Promise.all([
+  const [docs, accounts, custom] = await Promise.all([
     loadJournalDocs(companyWhere, new Date(0), to),
     prisma.finAccount.findMany({ where: companyWhere, select: { id: true, name: true, kind: true, currency: true, openingBalance: true, openingDate: true, createdAt: true } }),
+    prisma.finGlAccount.findMany({ where: companyWhere, select: { id: true, name: true, type: true } }),
   ]);
   const raw = [...openingEntries(accounts.filter((a) => new Date(a.openingDate || a.createdAt) <= to)), ...buildJournal(docs, { to })];
   const conv = convertLines(raw, convert);
   const names = new Map(accounts.map((a) => [`CASH:${a.id}`, a.name]));
+  for (const account of custom) names.set(customAccountKey(account.id), account);
   return { ...conv, docs, accounts, names };
+}
+
+/** Statements based on immutable entries from completed G/L registers. */
+export async function loadPostedBooks(companyWhere, { to, convert }) {
+  const [documents, custom] = await Promise.all([
+    prisma.finGlDocument.findMany({
+      where: { ...companyWhere, postedOn: { lte: to } },
+      select: { id: true, postedOn: true, currency: true, lines: { select: { accountKey: true, account: true, debit: true, credit: true } } },
+      orderBy: [{ postedOn: 'asc' }, { id: 'asc' }],
+    }),
+    prisma.finGlAccount.findMany({ where: companyWhere, select: { id: true, name: true, type: true } }),
+  ]);
+  const names = new Map(custom.map((account) => [customAccountKey(account.id), account]));
+  const raw = documents.flatMap((doc) => doc.lines.map((line) => {
+    if (line.accountKey.startsWith('CASH:')) names.set(line.accountKey, line.account);
+    return { doc: doc.id, date: doc.postedOn, currency: doc.currency, key: line.accountKey, debit: Number(line.debit), credit: Number(line.credit) };
+  }));
+  return { ...convertLines(raw, convert), names, documentCount: documents.length };
 }
 
 const inRange = (l, from, to) => (!from || new Date(l.date) >= new Date(from)) && (!to || new Date(l.date) <= new Date(to));
@@ -261,7 +305,7 @@ export function overview(lines, names, { from, to, now = new Date(), docs = null
   const sumKeys = (test) => round2([...bal.entries()].filter(([k]) => test(k)).reduce((s, [, v]) => s.plus(D(v)), D(0)));
   const cash = sumKeys((k) => k.startsWith('CASH:'));
   const receivables = sumKeys((k) => k === 'AR');
-  const payables = round2(-sumKeys((k) => classify(k).type === 'LIABILITY'));
+  const payables = round2(-sumKeys((k) => classify(k, names.get(k)).type === 'LIABILITY'));
   // Fixed assets are not current: leave them out of the liquidity figures.
   const currentAssets = round2(bs.assets.groups.filter((g) => g.group !== 'Fixed assets').reduce((s, g) => s.plus(D(g.total)), D(0)));
   const currentLiabilities = bs.liabilities.total;
@@ -301,12 +345,25 @@ export function overview(lines, names, { from, to, now = new Date(), docs = null
     const total = [...m.values()].reduce((s, v) => s.plus(v), D(0));
     return [...m.entries()].map(([name, v]) => ({ name, amount: round2(v), share: total.gt(0) ? round2(v.div(total).mul(100)) : 0 })).sort((a, b) => b.amount - a.amount).slice(0, 6);
   };
-  const topCustomers = docs ? top(docs.invoices || [], (i) => i.customerName, (i) => Number(i.subtotal) - Number(i.discountAmount || 0), (i) => i.currency, (i) => i.issueDate) : [];
+  const invoiceRows = (docs?.invoices || []).flatMap((invoice) => {
+    const revenue = Number(invoice.subtotal) - Number(invoice.discountAmount || 0);
+    const issued = { ...invoice, date: invoice.issueDate, value: Number(invoice.total), revenue };
+    const cancellation = invoiceCancellationDate(invoice);
+    return cancellation ? [issued, { ...issued, date: cancellation, value: -issued.value, revenue: -revenue }] : [issued];
+  });
+  const topCustomers = top(invoiceRows, (i) => i.customerName, (i) => i.revenue, (i) => i.currency, (i) => i.date);
+  const invoiced = invoiceRows.filter((row) => inRange(row, from, to));
+  const totalInvoiced = round2(invoiced.reduce((sum, row) => sum.plus(D(convert ? convert(row.value, row.currency, row.date) : row.value)), D(0)));
+  const topInvoicedCustomers = top(invoiced, (i) => i.customerName, (i) => i.value, (i) => i.currency, (i) => i.date);
   const topSuppliers = docs ? top(docs.bills || [], (b) => b.supplierName, (b) => b.amount, (b) => b.currency, (b) => b.billDate) : [];
-  const overdueAR = docs && convert ? round2((docs.invoices || []).filter((i) => ['ISSUED', 'PARTIALLY_PAID'].includes(i.status) && new Date(i.dueDate) < now)
-    .reduce((s, i) => s.plus(D(convert(D(i.total).minus(D(i.amountPaid)).toNumber(), i.currency, i.issueDate) || 0)), D(0))) : null;
-  const overdueAP = docs && convert ? round2((docs.bills || []).filter((b) => ['APPROVED', 'PARTIALLY_PAID'].includes(b.status) && new Date(b.dueDate) < now)
-    .reduce((s, b) => s.plus(D(convert(D(b.amount).minus(D(b.amountPaid)).toNumber(), b.currency, b.billDate) || 0)), D(0))) : null;
+  const cutoff = new Date(to);
+  const ageingAt = new Date(Math.min(cutoff, now));
+  const receipts = paymentsAsOf(docs?.receipts || [], to, 'invoiceId', 'receivedAt');
+  const payments = paymentsAsOf(docs?.payments || [], to, 'billId', 'paidAt');
+  const overdueAR = docs && convert ? round2((docs.invoices || []).filter((i) => new Date(i.issueDate) <= cutoff && new Date(i.dueDate) < ageingAt && (!invoiceCancellationDate(i) || invoiceCancellationDate(i) > cutoff))
+    .reduce((sum, i) => sum.plus(D(convert(Math.max(0, D(i.total).minus(D(receipts.get(i.id))).toNumber()), i.currency, i.issueDate))), D(0))) : null;
+  const overdueAP = docs && convert ? round2((docs.bills || []).filter((b) => new Date(b.billDate) <= cutoff && new Date(b.dueDate) < ageingAt)
+    .reduce((sum, b) => sum.plus(D(convert(Math.max(0, D(b.amount).minus(D(payments.get(b.id))).toNumber()), b.currency, b.billDate))), D(0))) : null;
 
   return {
     from, to, previous: { from: prevFrom, to: prevTo, totals: prev.totals, margins: prev.margins },
@@ -317,6 +374,6 @@ export function overview(lines, names, { from, to, now = new Date(), docs = null
     currentRatio: currentLiabilities > 0 ? round2(currentAssets / currentLiabilities) : null,
     equity: bs.equity.total, dso, dpo, burn, runwayMonths,
     cashFlow: { totalIn: flow.totalIn, totalOut: flow.totalOut, net: flow.net },
-    trend, topCustomers, topSuppliers,
+    trend, topCustomers, topSuppliers, totalInvoiced, topInvoicedCustomers,
   };
 }

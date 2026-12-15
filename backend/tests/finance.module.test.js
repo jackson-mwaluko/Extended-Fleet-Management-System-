@@ -7,15 +7,24 @@ const db = vi.hoisted(() => ({
   expenses: new Map(),
   periods: new Map(),
   settings: new Map(),
+  companies: new Map(),
   trips: new Map(),
   lines: [],
   beforeTx: null,
 }));
 
 vi.mock('../src/config/prisma.js', () => {
+  const updateWithStatus = (rows) => vi.fn(async ({ where, data }) => {
+    const row = rows.get(where.id);
+    if (row?.status !== where.status) return { count: 0 };
+    rows.set(where.id, { ...row, ...data });
+    return { count: 1 };
+  });
   const prisma = {
     finInvoice: {
       findUnique: vi.fn(async ({ where }) => db.invoices.get(where.id) || null),
+      findUniqueOrThrow: vi.fn(async ({ where }) => db.invoices.get(where.id)),
+      updateMany: updateWithStatus(db.invoices),
       findFirst: vi.fn(async () => null),
       update: vi.fn(async ({ where, data }) => { const row = { ...db.invoices.get(where.id), ...data }; db.invoices.set(where.id, row); return row; }),
       create: vi.fn(async ({ data }) => { const row = { id: `inv${db.invoices.size + 1}`, amountPaid: 0, status: 'DRAFT', ...data, lines: data.lines?.create || [] }; db.invoices.set(row.id, row); return row; }),
@@ -31,10 +40,13 @@ vi.mock('../src/config/prisma.js', () => {
     },
     finExpense: {
       findUnique: vi.fn(async ({ where }) => db.expenses.get(where.id) || null),
+      findUniqueOrThrow: vi.fn(async ({ where }) => db.expenses.get(where.id)),
+      updateMany: updateWithStatus(db.expenses),
       update: vi.fn(async ({ where, data }) => { const row = { ...db.expenses.get(where.id), ...data }; db.expenses.set(where.id, row); return row; }),
     },
     finPeriod: { findUnique: vi.fn(async ({ where }) => db.periods.get(`${where.companyId_period.companyId}|${where.companyId_period.period}`) || null) },
     setting: { findMany: vi.fn(async () => [...db.settings.entries()].map(([key, value]) => ({ key, value }))) },
+    company: { findUnique: vi.fn(async ({ where }) => db.companies.get(where.id) || null) },
     companyFxRate: { findMany: vi.fn(async () => [{ baseCurrency: 'USD', quoteCurrency: 'TZS', rate: 2500, companyId: null, effectiveFrom: new Date(0) }]) },
     trip: {
       findMany: vi.fn(async ({ where }) => (where.id?.in || []).map((id) => db.trips.get(id)).filter(Boolean)),
@@ -76,6 +88,16 @@ const finance = (over = {}) => ({ id: 'u1', role: 'FINANCE_MANAGER', companyId: 
 
 beforeEach(() => {
   db.invoices.clear(); db.receipts.length = 0; db.expenses.clear(); db.periods.clear(); db.settings.clear(); db.trips.clear(); db.lines.length = 0; db.beforeTx = null;
+  db.companies.clear();
+});
+
+it('uses the company currency as a Finance default and honours a company reporting override', async () => {
+  db.settings.set(ledger.settingsKey(null), JSON.stringify({ reportingCurrency: 'EUR' }));
+  expect((await ledger.getFinanceSettings('cA')).reportingCurrency).toBe('EUR');
+  db.companies.set('cA', { currency: 'KES' });
+  expect((await ledger.getFinanceSettings('cA')).reportingCurrency).toBe('KES');
+  db.settings.set(ledger.settingsKey('cA'), JSON.stringify({ reportingCurrency: 'USD' }));
+  expect((await ledger.getFinanceSettings('cA')).reportingCurrency).toBe('USD');
 });
 
 describe('money helpers', () => {

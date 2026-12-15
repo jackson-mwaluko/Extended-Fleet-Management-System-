@@ -249,11 +249,22 @@ export const createAssignmentSchema = {
 };
 
 // ── Companies (group of companies) ──────────────────────
+const companyProfileFields = {
+  legalEntityType: z.string().trim().max(100).nullable().optional(),
+  registrationNumber: z.string().trim().max(80).nullable().optional(),
+  businessType: z.string().trim().max(160).nullable().optional(),
+  currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Enter a three-letter currency code').nullable().optional(),
+  description: z.string().trim().max(1500).nullable().optional(),
+};
+
 export const createCompanySchema = {
   body: z.object({
     name: z.string().min(1, 'Company name is required').max(160),
     shortName: z.string().max(60).nullable().optional(),
     code: z.string().max(40).nullable().optional(),
+    tin: z.string().trim().max(60).nullable().optional(),
+    vrn: z.string().trim().max(60).nullable().optional(),
+    ...companyProfileFields,
     // Branding (optional — defaults apply when unset)
     brandPrimary: z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, 'Use a hex colour like #6366f1').nullable().optional(),
     brandSecondary: z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, 'Use a hex colour like #6366f1').nullable().optional(),
@@ -278,6 +289,9 @@ export const updateCompanySchema = {
     name: z.string().min(1).max(160).optional(),
     shortName: z.string().max(60).nullable().optional(),
     code: z.string().max(40).nullable().optional(),
+    tin: z.string().trim().max(60).nullable().optional(),
+    vrn: z.string().trim().max(60).nullable().optional(),
+    ...companyProfileFields,
     brandPrimary: z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, 'Use a hex colour like #6366f1').nullable().optional(),
     brandSecondary: z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, 'Use a hex colour like #6366f1').nullable().optional(),
     brandAccent: z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, 'Use a hex colour like #6366f1').nullable().optional(),

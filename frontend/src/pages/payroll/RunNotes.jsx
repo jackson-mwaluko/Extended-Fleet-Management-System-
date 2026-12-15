@@ -12,7 +12,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { TYPE } from '../../theme/typeScale.js';
 import { Pill, hrButtonSx, hrFieldSx } from '../../components/hr/hrUi.jsx';
 
-const STAGE = { HR_REVIEW: 'HR review', FINANCE_REVIEW: 'Finance review', GENERAL_MANAGER_REVIEW: 'GM review', FINAL_APPROVAL: 'Final approval' };
+const STAGE = { HR_REVIEW: 'HR review', FINANCE_REVIEW: 'Finance review', GENERAL_MANAGER_REVIEW: 'GM review', FINAL_APPROVAL: 'Final approval', GCFO_FINAL_APPROVAL: 'GCFO approval', GCEO_FINAL_APPROVAL: 'GCEO approval' };
 const nameOf = (u) => [u?.firstName, u?.lastName].filter(Boolean).join(' ') || 'Someone';
 const when = (d) => (Number.isNaN(new Date(d).getTime()) ? '' : new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }));
 

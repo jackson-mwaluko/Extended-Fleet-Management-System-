@@ -1,6 +1,6 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
-  Box, Card, CardActionArea, Button, Stack, Typography, Grid, Avatar, IconButton, DialogContent, TextField, Drawer, Divider, ToggleButton, ToggleButtonGroup, Tooltip, Chip,
+  Box, Card, CardActionArea, Button, Stack, Typography, Grid, Avatar, IconButton, DialogContent, Drawer, Divider, ToggleButton, ToggleButtonGroup, Chip,
 } from '@mui/material';
 import { Dialog, DialogTitle, DialogActions } from '../components/common/ModernDialog.jsx';
 import { DataGrid } from '@mui/x-data-grid';
@@ -10,26 +10,34 @@ import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import RestoreIcon from '@mui/icons-material/RestoreOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import CloseIcon from '@mui/icons-material/Close';
-import AddPhotoIcon from '@mui/icons-material/AddPhotoAlternateOutlined';
+import DeactivateIcon from '@mui/icons-material/PauseCircleOutlineRounded';
+import ReactivateIcon from '@mui/icons-material/PlayCircleOutlineRounded';
 import ViewModuleIcon from '@mui/icons-material/ViewModuleOutlined';
 import ViewListIcon from '@mui/icons-material/ViewListOutlined';
 import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
 import DevicesIcon from '@mui/icons-material/DevicesOutlined';
-import { api } from '../api/client.js';
+import { api, ACTING_COMPANY_KEY } from '../api/client.js';
 import { EmptyState } from '../components/common/ui.jsx';
 import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 import { companySvg } from '../assets/categoryIcons.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import CompanyFormDialog from './CompanyFormDialog.jsx';
 
 const BRAND_FIELDS = ['brandPrimary', 'brandSecondary', 'brandAccent'];
 const CONTACT_FIELDS = ['addressLine1', 'addressLine2', 'street', 'city', 'country', 'poBox', 'telephone', 'email', 'website', 'facebookUrl', 'instagramUrl', 'linkedinUrl'];
+const COMPANY_PROFILE = [
+  ['legalEntityType', 'Legal entity type'], ['registrationNumber', 'Registration number'],
+  ['businessType', 'Industry / business type'], ['currency', 'Company currency'], ['tin', 'TIN'], ['vrn', 'VRN'],
+];
+const OPTIONAL_FIELDS = [...COMPANY_PROFILE.map(([field]) => field), 'description', ...CONTACT_FIELDS];
 
 // Sensible defaults so a company without branding still looks intentional.
 const DEFAULT_BRAND = { brandPrimary: '#6366f1', brandSecondary: '#f472b6', brandAccent: '#38bdf8' };
 
 const emptyForm = {
-  name: '', shortName: '', code: '',
+  name: '', shortName: '', code: '', tin: '', vrn: '',
+  legalEntityType: '', registrationNumber: '', businessType: '', currency: 'TZS', description: '',
   ...DEFAULT_BRAND,
   addressLine1: '', addressLine2: '', street: '', city: '', country: '',
   poBox: '', telephone: '', email: '', website: '',
@@ -38,12 +46,12 @@ const emptyForm = {
 
 export default function Companies() {
   const { toast } = useToast();
-  const { hasRole, refreshUser } = useAuth();
-  const canManage = hasRole('ICT_ADMIN');
+  const { user, refreshUser } = useAuth();
+  const canManage = ['SUPER_ADMIN', 'ICT_ADMIN'].includes(user?.role);
 
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState('active'); // 'active' | 'history'
+  const [tab, setTab] = useState('active');
   const [view, setView] = useState(() => localStorage.getItem('fleetops.companyView') || 'cards');
   const [detail, setDetail] = useState(null);
   const [dialog, setDialog] = useState(null); // 'create' | 'edit'
@@ -51,24 +59,36 @@ export default function Companies() {
   const [logoFile, setLogoFile] = useState(null);
   const [saving, setSaving] = useState(false);
   const [confirmDel, setConfirmDel] = useState(null);
+  const [confirmStatus, setConfirmStatus] = useState(null);
+  const [changingStatus, setChangingStatus] = useState(false);
+  const listRequest = useRef(0);
+  const companyProfile = detail ? COMPANY_PROFILE.filter(([field]) => detail[field]) : [];
 
   useEffect(() => { localStorage.setItem('fleetops.companyView', view); }, [view]);
 
   const load = useCallback(async () => {
+    const request = ++listRequest.current;
     setLoading(true);
     try {
-      const params = tab === 'history' ? { archived: '1' } : undefined;
+      const params = tab === 'history' ? { archived: '1' } : tab === 'inactive' ? { inactive: '1' } : undefined;
       const { data } = await api.get('/companies', { params });
-      setRows(data.data);
-    } finally { setLoading(false); }
+      if (request === listRequest.current) setRows(data.data);
+    } catch {
+      if (request === listRequest.current) setRows([]);
+    } finally {
+      if (request === listRequest.current) setLoading(false);
+    }
   }, [tab]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    return () => { listRequest.current += 1; };
+  }, [load]);
 
   const openCreate = () => { setForm(emptyForm); setLogoFile(null); setDialog('create'); };
   const openEdit = (row) => {
     const f = { id: row.id, name: row.name, shortName: row.shortName || '', code: row.code || '' };
     BRAND_FIELDS.forEach((k) => { f[k] = row[k] || DEFAULT_BRAND[k]; });
-    CONTACT_FIELDS.forEach((k) => { f[k] = row[k] || ''; });
+    OPTIONAL_FIELDS.forEach((k) => { f[k] = row[k] || ''; });
     f.logoUrl = row.logoUrl || '';
     setForm(f); setLogoFile(null); setDialog('edit');
   };
@@ -76,7 +96,7 @@ export default function Companies() {
   // Only send fields the API knows about.
   const buildPayload = () => {
     const p = { name: form.name, shortName: form.shortName, code: form.code };
-    [...BRAND_FIELDS, ...CONTACT_FIELDS].forEach((k) => { p[k] = form[k] || null; });
+    [...BRAND_FIELDS, ...OPTIONAL_FIELDS].forEach((k) => { p[k] = form[k] || null; });
     return p;
   };
 
@@ -132,6 +152,25 @@ export default function Companies() {
     }
   };
 
+  const changeStatus = async () => {
+    const { id, name, isActive } = confirmStatus;
+    setChangingStatus(true);
+    try {
+      await api.patch(`/companies/${id}/status`, { isActive: !isActive }, { _silent: true });
+      if (isActive && localStorage.getItem(ACTING_COMPANY_KEY) === id) localStorage.removeItem(ACTING_COMPANY_KEY);
+      toast.success(isActive ? `${name} deactivated.` : `${name} reactivated.`);
+      setConfirmStatus(null);
+      setDetail(null);
+      load();
+      window.dispatchEvent(new Event('fleetops:acting-company-changed'));
+      await refreshUser();
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Could not change company status.');
+    } finally {
+      setChangingStatus(false);
+    }
+  };
+
   const deletedLabel = (row) => {
     if (!row.deletedAt) return null;
     const by = row.deletedBy ? `${row.deletedBy.firstName} ${row.deletedBy.lastName}` : null;
@@ -163,9 +202,9 @@ export default function Companies() {
         compact
         kicker="Governance"
         title="Companies"
-        lede={tab === 'history'
-          ? 'Companies removed from the system are kept here. Restore any time — linked users and assets are reconnected automatically.'
-          : 'The group companies. Assets and staff are tagged to a company; the public asset page shows the company logo and name.'}
+        lede={tab === 'history' ? 'Restore deleted companies and reconnect their linked users and assets.'
+          : tab === 'inactive' ? 'Reactivate a company to make it available in company selections again.'
+            : 'Manage the group’s companies, branding, and contact details.'}
         status={!loading && <StatusPill label="Ready" tone="info" />}
         refreshing={loading}
         onRefresh={load}
@@ -175,6 +214,7 @@ export default function Companies() {
             {canManage && (
               <ToggleButtonGroup size="small" exclusive value={tab} onChange={(_e, v) => v && setTab(v)}>
                 <ToggleButton value="active">Active</ToggleButton>
+                <ToggleButton value="inactive">Inactive</ToggleButton>
                 <ToggleButton value="history">History</ToggleButton>
               </ToggleButtonGroup>
             )}
@@ -193,8 +233,8 @@ export default function Companies() {
           <Grid container spacing={2}>{[...Array(6)].map((_, i) => <Grid item xs={12} sm={6} md={4} lg={3} key={i}><Card sx={{ height: 200 }} /></Grid>)}</Grid>
         ) : rows.length === 0 ? (
           <EmptyState
-            title={tab === 'history' ? 'No deleted companies' : 'No companies yet'}
-            subtitle={tab === 'history' ? 'Deleted companies appear here with who removed them and when.' : 'Add your first company to start tagging assets and staff.'}
+            title={tab === 'history' ? 'No deleted companies' : tab === 'inactive' ? 'No inactive companies' : 'No active companies'}
+            subtitle={tab === 'active' ? 'Add or reactivate a company to make it available in the app.' : undefined}
           />
         ) : (
           <Grid container spacing={2}>
@@ -226,7 +266,24 @@ export default function Companies() {
               <Stack direction="row" spacing={1} sx={{ mt: 0.5, mb: 2 }}>
                 {detail.shortName && <Chip size="small" label={detail.shortName} />}
                 {detail.code && <Chip size="small" variant="outlined" label={detail.code} />}
+                {detail.isActive === false && !detail.deletedAt && <Chip size="small" variant="outlined" color="warning" label="Inactive" />}
               </Stack>
+              {(companyProfile.length > 0 || detail.description) && (
+                <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5, mb: 2 }}>
+                  {companyProfile.map(([field, label]) => (
+                    <Box key={field} sx={{ minWidth: 0 }}>
+                      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+                      <Typography variant="body2" fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{detail[field]}</Typography>
+                    </Box>
+                  ))}
+                  {detail.description && (
+                    <Box sx={{ gridColumn: '1 / -1' }}>
+                      <Typography variant="caption" color="text.secondary" display="block">Company description</Typography>
+                      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{detail.description}</Typography>
+                    </Box>
+                  )}
+                </Box>
+              )}
               <Grid container spacing={1.5} sx={{ mb: 2 }}>
                 <Grid item xs={6}>
                   <Card variant="outlined" sx={{ p: 1.5 }}>
@@ -252,12 +309,15 @@ export default function Companies() {
                 </Stack>
               )}
               {canManage && (
-                <Stack direction="row" spacing={1}>
+                <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
                   {tab === 'active' ? (
                     <>
                       <Button variant="outlined" startIcon={<EditIcon />} onClick={() => { setDetail(null); openEdit(detail); }}>Edit</Button>
+                      <Button variant="outlined" color="warning" startIcon={<DeactivateIcon />} onClick={() => setConfirmStatus(detail)}>Deactivate company</Button>
                       <Button variant="outlined" color="error" startIcon={<DeleteIcon />} onClick={() => setConfirmDel(detail)}>Delete</Button>
                     </>
+                  ) : tab === 'inactive' ? (
+                    <Button variant="contained" color="success" startIcon={<ReactivateIcon />} onClick={() => setConfirmStatus(detail)}>Reactivate company</Button>
                   ) : (
                     <Button variant="contained" color="success" startIcon={<RestoreIcon />} onClick={() => doRestore(detail)}>Restore</Button>
                   )}
@@ -268,67 +328,23 @@ export default function Companies() {
         )}
       </Drawer>
 
-      {/* Create / Edit */}
-      <Dialog open={!!dialog} onClose={() => setDialog(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>{dialog === 'create' ? 'New Company' : `Edit — ${form.name}`}</DialogTitle>
+      {dialog && <CompanyFormDialog mode={dialog} form={form} setForm={setForm} logoFile={logoFile} setLogoFile={setLogoFile}
+        saving={saving} onClose={() => setDialog(null)} onSave={save} />}
+
+      <Dialog open={!!confirmStatus} onClose={changingStatus ? undefined : () => setConfirmStatus(null)} maxWidth="xs" fullWidth>
+        <DialogTitle icon={confirmStatus?.isActive ? DeactivateIcon : ReactivateIcon}>
+          {confirmStatus?.isActive ? 'Deactivate company?' : 'Reactivate company?'}
+        </DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
-            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
-              <Avatar variant="rounded" src={logoFile ? URL.createObjectURL(logoFile) : (form.logoUrl || undefined)}
-                sx={{ width: 72, height: 72, bgcolor: 'action.hover', '& img': { objectFit: 'contain' } }}>
-                <Box sx={{ width: 44, height: 44, color: 'primary.main' }} dangerouslySetInnerHTML={{ __html: companySvg() }} />
-              </Avatar>
-              <Button component="label" size="small" startIcon={<AddPhotoIcon />}>
-                {logoFile ? 'Change logo' : 'Upload logo (optional)'}
-                <input type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" onChange={(e) => setLogoFile(e.target.files?.[0] || null)} />
-              </Button>
-            </Box>
-            <TextField label="Company name" fullWidth value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required autoFocus />
-            <Stack direction="row" spacing={2}>
-              <TextField label="Short name (e.g. SCG)" fullWidth value={form.shortName} onChange={(e) => setForm({ ...form, shortName: e.target.value })} />
-              <TextField label="Code" fullWidth value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
-            </Stack>
-
-            <Divider><Chip size="small" label="Brand colours" /></Divider>
-            <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
-              Optional. Used for this company's report headers, and for the app theme when you focus on it. Defaults apply if left as-is.
-            </Typography>
-            <Stack direction="row" spacing={2}>
-              <ColorField label="Primary" value={form.brandPrimary} onChange={(v) => setForm({ ...form, brandPrimary: v })} />
-              <ColorField label="Secondary" value={form.brandSecondary} onChange={(v) => setForm({ ...form, brandSecondary: v })} />
-              <ColorField label="Accent" value={form.brandAccent} onChange={(v) => setForm({ ...form, brandAccent: v })} />
-            </Stack>
-
-            <Divider><Chip size="small" label="Address & contact" /></Divider>
-            <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
-              Optional. Printed in the header/footer of Word, PDF and Excel reports.
-            </Typography>
-            <TextField label="Address line 1" placeholder="Garden Avenue Tower, Level 8, Wing 803" fullWidth value={form.addressLine1} onChange={(e) => setForm({ ...form, addressLine1: e.target.value })} />
-            <TextField label="Address line 2" fullWidth value={form.addressLine2} onChange={(e) => setForm({ ...form, addressLine2: e.target.value })} />
-            <Stack direction="row" spacing={2}>
-              <TextField label="Street" placeholder="Ohio Street, Posta" fullWidth value={form.street} onChange={(e) => setForm({ ...form, street: e.target.value })} />
-              <TextField label="P.O. Box" placeholder="11277" fullWidth value={form.poBox} onChange={(e) => setForm({ ...form, poBox: e.target.value })} />
-            </Stack>
-            <Stack direction="row" spacing={2}>
-              <TextField label="City" placeholder="Dar Es Salaam" fullWidth value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
-              <TextField label="Country" placeholder="Tanzania" fullWidth value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} />
-            </Stack>
-            <Stack direction="row" spacing={2}>
-              <TextField label="Telephone" placeholder="+255 797 170 336" fullWidth value={form.telephone} onChange={(e) => setForm({ ...form, telephone: e.target.value })} />
-              <TextField label="Email" fullWidth value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-            </Stack>
-            <TextField label="Website" fullWidth value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} />
-            <Divider textAlign="left" sx={{ pt: 0.5 }}><Typography variant="caption" color="text.secondary">Social profiles (shown on the public QR page)</Typography></Divider>
-            <Stack direction="row" spacing={2}>
-              <TextField label="Facebook URL" placeholder="https://www.facebook.com/ssngroupltd/" fullWidth value={form.facebookUrl} onChange={(e) => setForm({ ...form, facebookUrl: e.target.value })} />
-              <TextField label="Instagram URL" placeholder="https://www.instagram.com/ssngroupltd/" fullWidth value={form.instagramUrl} onChange={(e) => setForm({ ...form, instagramUrl: e.target.value })} />
-            </Stack>
-            <TextField label="LinkedIn URL (optional)" placeholder="https://www.linkedin.com/company/…" fullWidth value={form.linkedinUrl} onChange={(e) => setForm({ ...form, linkedinUrl: e.target.value })} />
-          </Stack>
+          {confirmStatus?.isActive
+            ? <Typography variant="body2"><strong>{confirmStatus.name}</strong> will be hidden from active company selections. Its records and links to users and assets will be kept.</Typography>
+            : <Typography variant="body2"><strong>{confirmStatus?.name}</strong> will be available in company selections again.</Typography>}
         </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setDialog(null)}>Cancel</Button>
-          <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+        <DialogActions>
+          <Button onClick={() => setConfirmStatus(null)} disabled={changingStatus}>Cancel</Button>
+          <Button variant="contained" color={confirmStatus?.isActive ? 'warning' : 'success'} disabled={changingStatus} onClick={changeStatus}>
+            {changingStatus ? 'Updating…' : confirmStatus?.isActive ? 'Deactivate company' : 'Reactivate company'}
+          </Button>
         </DialogActions>
       </Dialog>
 
@@ -394,61 +410,5 @@ function CompanyCard({ company, onOpen }) {
         </Box>
       </CardActionArea>
     </Card>
-  );
-}
-
-// A curated palette so people who don't know hex codes can just tap a colour.
-// Spread across the wheel; each is a pleasant, accessible mid-tone.
-const PRESET_COLORS = [
-  '#6366f1', '#4f46e5', '#7c3aed', '#a855f7', '#d946ef', '#ec4899',
-  '#f472b6', '#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16',
-  '#22c55e', '#10b981', '#14b8a6', '#06b6d4', '#38bdf8', '#3b82f6',
-  '#2563eb', '#1e3a8a', '#0f172a', '#334155', '#64748b', '#78716c',
-];
-
-// Compact colour picker: tappable presets + a native swatch + the hex, all in sync.
-function ColorField({ label, value, onChange }) {
-  const safe = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value || '') ? value : '#6366f1';
-  const current = (value || '').toLowerCase();
-  return (
-    <Box sx={{ flex: 1 }}>
-      <Typography variant="caption" color="text.secondary" fontWeight={700}>{label}</Typography>
-
-      {/* Preset swatches — tap to pick, no hex knowledge needed */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: 0.5, mt: 0.5, mb: 1 }}>
-        {PRESET_COLORS.map((c) => {
-          const selected = current === c.toLowerCase();
-          return (
-            <Tooltip key={c} title={c} arrow>
-              <Box
-                onClick={() => onChange(c)}
-                sx={{
-                  width: '100%', aspectRatio: '1', borderRadius: '50%', cursor: 'pointer',
-                  bgcolor: c, transition: 'transform .12s',
-                  boxShadow: selected ? (t) => `0 0 0 2px ${t.palette.background.paper}, 0 0 0 4px ${c}` : 'inset 0 0 0 1px rgba(0,0,0,0.12)',
-                  transform: selected ? 'scale(1.15)' : 'none',
-                  '&:hover': { transform: 'scale(1.15)' },
-                }}
-              />
-            </Tooltip>
-          );
-        })}
-      </Box>
-
-      {/* Power-user row: native picker for any custom colour + editable hex */}
-      <Stack direction="row" spacing={1} alignItems="center">
-        <Box
-          component="input" type="color" value={safe}
-          onChange={(e) => onChange(e.target.value)}
-          sx={{
-            width: 40, height: 38, p: 0, border: '1px solid', borderColor: 'divider',
-            borderRadius: 1.5, cursor: 'pointer', bgcolor: 'transparent', flexShrink: 0,
-          }}
-        />
-        <TextField size="small" value={value || ''} onChange={(e) => onChange(e.target.value)}
-          placeholder="#6366f1" sx={{ flex: 1 }} inputProps={{ style: { fontFamily: 'monospace' } }}
-          helperText="Tap a colour above, or type/pick a custom one" />
-      </Stack>
-    </Box>
   );
 }

@@ -9,6 +9,7 @@ const prisma = vi.hoisted(() => ({
   },
   user: { findUnique: vi.fn(async () => ({ firstName: 'Asha', lastName: 'HR' })), findMany: vi.fn(async () => []) },
   payrollRun: { findUnique: vi.fn(async () => db.run) },
+  payrollApproval: { findMany: vi.fn() },
 }));
 vi.mock('../src/config/prisma.js', () => ({ default: prisma }));
 vi.mock('../src/services/notification.service.js', () => ({ notify: vi.fn(async (n) => { db.notified.push(n); return n; }) }));
@@ -77,6 +78,19 @@ describe('HR and Finance on a payroll run', () => {
     db.notified = [];
     expect(await announcePosted('run1', 'lock1')).toBe(1);
     expect(db.notified[0]).toMatchObject({ userId: 'pay1', title: 'PR-2026-12 is posted to Finance' });
+  });
+
+  it('routes ordered final approval notifications to the executive currently needed', async () => {
+    db.run = { ...db.run, status: 'PENDING_FINAL_APPROVAL', finalApprovalMode: 'GCFO_THEN_GCEO' };
+    db.grants.push({ userId: 'gcfo1', permission: 'payroll.final.approve' }, { userId: 'gceo1', permission: 'payroll.final.approve' });
+    prisma.payrollApproval.findMany.mockResolvedValueOnce([
+      { stage: 'GCFO_FINAL_APPROVAL', decision: 'APPROVED' },
+      { stage: 'GCEO_FINAL_APPROVAL', decision: 'PENDING' },
+    ]);
+    prisma.user.findMany.mockResolvedValueOnce([{ id: 'gceo1' }]);
+    await announceStatus('run1', 'gcfo1');
+    expect(prisma.user.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['gcfo1', 'gceo1'] }, role: { in: ['GCEO'] }, isActive: true } }));
+    expect(db.notified.map((notice) => notice.userId)).toEqual(['gceo1']);
   });
 
   it('tells the preparer when a run is returned', async () => {

@@ -21,7 +21,7 @@ import { calibrateMissing } from './finance/tripCalibration.service.js';
 import { syncRecentMileage } from './finance/tripMileage.service.js';
 import { computeMissingGps } from './finance/gpsDistance.service.js';
 import { runStationAlerts } from './fuel/stationAlerts.service.js';
-import { claimTick } from './jobLease.js';
+import { claimTicks } from './jobLease.js';
 import { runPaymentRequestSweep } from './payments/paymentRequest.service.js';
 import { runPurchaseSweep } from './procurement/procurement.service.js';
 import { runDeliveryDelaySweep } from './procurement/requests.service.js';
@@ -40,19 +40,22 @@ import { runStoresReorderAlerts } from './stores/stores.service.js';
  * The claim name is the expression plus the job's place in this file, which is
  * the same on every instance running this code.
  */
-let jobCount = 0;
-function every(expression, task) {
-  const name = `${expression.replace(/\s+/g, '_')}#${jobCount++}`;
-  let busy = false;
-  return cron.schedule(expression, async () => {
-    if (busy) { logger.warn({ job: name }, 'Previous run still going; skipping this tick'); return; }
-    busy = true;
-    try {
-      if (await claimTick(name)) await task();
-    } finally {
-      busy = false;
-    }
+async function runScheduledGroup(jobs) {
+  const ready = jobs.filter((job) => {
+    if (job.busy) logger.warn({ job: job.name }, 'Previous run still going; skipping this tick');
+    return !job.busy;
   });
+  for (const job of ready) job.busy = true;
+  const claimed = await claimTicks(ready.map((job) => job.name));
+  await Promise.all(ready.map(async (job) => {
+    try {
+      if (claimed.has(job.name)) await job.task();
+    } catch (error) {
+      logger.error({ job: job.name, err: error.message }, 'Scheduled job failed');
+    } finally {
+      job.busy = false;
+    }
+  }));
 }
 
 // Registers background jobs. Called once at server start.
@@ -62,7 +65,13 @@ export function startScheduler() {
     logger.info('Background jobs disabled on this instance (DISABLE_SCHEDULER)');
     return;
   }
-  jobCount = 0;
+  let jobCount = 0;
+  const schedules = new Map();
+  const every = (expression, task) => {
+    const name = `${expression.replace(/\s+/g, '_')}#${jobCount++}`;
+    if (!schedules.has(expression)) schedules.set(expression, []);
+    schedules.get(expression).push({ name, task, busy: false });
+  };
   // Hourly — GPS distance for delivered trips that have tracker / driver-app pings.
   every('35 * * * *', async () => {
     try { const n = await computeMissingGps(100); if (n) logger.info({ trips: n }, 'GPS trip distances computed'); }
@@ -248,7 +257,8 @@ export function startScheduler() {
     catch (e) { logger.error({ err: e.message }, 'note reminder check failed'); }
   });
 
-  logger.info('Background jobs registered (daily checks and SHEQ reminders, hourly Fleet/service refresh, operational exception + SLA + critical acknowledgement sync every 15m, note reminders every minute)');
+  for (const [expression, jobs] of schedules) cron.schedule(expression, () => runScheduledGroup(jobs));
+  logger.info({ jobs: jobCount, schedules: schedules.size }, 'Background jobs registered');
 }
 
 export {

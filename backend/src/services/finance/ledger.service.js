@@ -18,6 +18,7 @@
  */
 import prisma from '../../config/prisma.js';
 import { companyRatesToTzs } from '../../utils/displayCurrency.js';
+import { cached, TTL } from '../../utils/ttlCache.js';
 import {
   COUNTED_BILL_STATUSES, DEFAULT_SETTINGS, NOT_A_COST_APPROVAL, REVENUE_TRIP_STATUSES, groupForExpenseCategory,
 } from './constants.js';
@@ -25,6 +26,7 @@ import { makeConverter } from './money.js';
 import { categoryIndex } from './expenseCategories.js';
 import { gpsKmByTrip } from './gpsDistance.service.js';
 import { ADVANCE_CODES, MILEAGE_SOURCE } from './tripMileage.service.js';
+import { issuedInvoiceWhere } from './invoicePosting.js';
 
 const inRange = (from, to) => ({ gte: from, lte: to });
 
@@ -107,8 +109,8 @@ export async function revenueForTrips(trips) {
   const [billings, invoiceLines, odometer, gps] = await Promise.all([
     prisma.tripBilling.findMany({ where: { tripId: { in: ids } } }),
     prisma.finInvoiceLine.findMany({
-      where: { tripId: { in: ids }, invoice: { status: { notIn: ['DRAFT', 'CANCELLED'] } } },
-      select: { tripId: true, amount: true, invoice: { select: { currency: true, number: true } } },
+      where: { tripId: { in: ids }, invoice: issuedInvoiceWhere },
+      select: { tripId: true, amount: true, invoice: { select: { currency: true, number: true, status: true } } },
     }),
     // Actual distance from the trip close-out odometer readings, when recorded.
     prisma.tripCompliance.findMany({ where: { tripId: { in: ids } }, select: { tripId: true, distanceKm: true } }).catch(() => []),
@@ -118,7 +120,14 @@ export async function revenueForTrips(trips) {
   const odometerByTrip = new Map(odometer.map((row) => [row.tripId, Number(row.distanceKm || 0)]));
   const billingBy = new Map(billings.map((b) => [b.tripId, b]));
   const lineBy = new Map();
+  const cancelledByTrip = new Map();
   for (const l of invoiceLines) {
+    if (l.invoice.status === 'CANCELLED') {
+      const numbers = cancelledByTrip.get(l.tripId) || new Set();
+      numbers.add(l.invoice.number);
+      cancelledByTrip.set(l.tripId, numbers);
+      continue;
+    }
     const prev = lineBy.get(l.tripId);
     const amount = Number(l.amount) + (prev ? Number(prev.amount) : 0);
     lineBy.set(l.tripId, { amount, currency: l.invoice.currency, invoiceNumber: l.invoice.number });
@@ -135,7 +144,7 @@ export async function revenueForTrips(trips) {
       amount: rev.amount,
       currency: rev.currency,
       source: rev.source,
-      invoiceNumber: lineBy.get(t.id)?.invoiceNumber || billingBy.get(t.id)?.invoiceNumber || null,
+      invoiceNumber: lineBy.get(t.id)?.invoiceNumber || (cancelledByTrip.get(t.id)?.has(billingBy.get(t.id)?.invoiceNumber) ? null : billingBy.get(t.id)?.invoiceNumber) || null,
       distanceKm: odometerByTrip.get(t.id) || gps.get(t.id) || Number(t.standardDistanceKm || 0),
       routeId: t.routeId || null,
       driverId: t.driverId || null,
@@ -183,6 +192,9 @@ export async function loadCostLines(companyWhere, { from = null, to = null, trip
   if (byTrip && !tripIds.length) return [];
   const tripFilter = byTrip ? { tripId: { in: tripIds } } : {};
   const dated = (field) => (byTrip || !from ? {} : { [field]: inRange(from, to) });
+  const datedOrCreated = (field) => (byTrip || !from ? {} : {
+    OR: [{ [field]: inRange(from, to) }, { [field]: null, createdAt: inRange(from, to) }],
+  });
 
   const [fuel, earnings, expenses, fines, jobs, finExpenses, bills] = await Promise.all([
     prisma.fuelTransaction.findMany({
@@ -194,11 +206,11 @@ export async function loadCostLines(companyWhere, { from = null, to = null, trip
       select: { id: true, companyId: true, tripId: true, driverId: true, kind: true, amount: true, currency: true, createdAt: true, status: true },
     }),
     prisma.tripExpense.findMany({
-      where: { ...companyWhere, ...tripFilter, ...dated('createdAt'), status: { notIn: NOT_A_COST_APPROVAL } },
+      where: { ...companyWhere, ...tripFilter, ...datedOrCreated('expenseDate'), status: { notIn: NOT_A_COST_APPROVAL } },
       select: { id: true, companyId: true, tripId: true, vehicleId: true, driverId: true, category: true, categoryCode: true, description: true, amount: true, currency: true, createdAt: true, expenseDate: true, receiptKey: true, status: true, workshopJobId: true },
     }),
     prisma.fine.findMany({
-      where: { ...companyWhere, ...tripFilter, ...dated('createdAt'), responsibleParty: 'COMPANY', status: { not: 'CANCELLED' }, approvalStatus: { notIn: ['REJECTED', 'DRAFT'] } },
+      where: { ...companyWhere, ...tripFilter, ...datedOrCreated('fineDate'), responsibleParty: 'COMPANY', status: { not: 'CANCELLED' }, approvalStatus: { notIn: ['REJECTED', 'DRAFT'] } },
       select: { id: true, companyId: true, tripId: true, vehicleId: true, driverId: true, category: true, amount: true, currency: true, fineDate: true, createdAt: true, approvalStatus: true },
     }),
     // Trip costing takes only workshop jobs raised against those trips
@@ -320,7 +332,14 @@ export const settingsKey = (companyId) => `finance.settings.${companyId || 'GLOB
 export async function getFinanceSettings(companyId) {
   const rows = await prisma.setting.findMany({ where: { key: { in: [settingsKey(null), settingsKey(companyId)] } } });
   const parse = (key) => { try { return JSON.parse(rows.find((r) => r.key === key)?.value || '{}'); } catch { return {}; } };
-  return { ...DEFAULT_SETTINGS, ...parse(settingsKey(null)), ...(companyId ? parse(settingsKey(companyId)) : {}) };
+  const companySettings = companyId ? parse(settingsKey(companyId)) : {};
+  const settings = { ...DEFAULT_SETTINGS, ...parse(settingsKey(null)), ...companySettings };
+  if (companyId && !companySettings.reportingCurrency) {
+    const company = await cached(`companies:finance-currency:${companyId}`, TTL.COMPANY_LIST,
+      () => prisma.company.findUnique({ where: { id: companyId }, select: { currency: true } }));
+    if (company?.currency) settings.reportingCurrency = company.currency;
+  }
+  return settings;
 }
 
 /** Converter into the reporting currency with the company's rates, dated when a date is given. */

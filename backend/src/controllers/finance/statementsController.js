@@ -6,6 +6,7 @@
  * marks cash movements reconciled.
  */
 import asyncHandler from '../../utils/asyncHandler.js';
+import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { buildListWorkbook, sendWorkbook } from '../../utils/exporter.js';
 import { converterFor } from '../../services/finance/ledger.service.js';
@@ -15,10 +16,11 @@ import {
   customerLedger, customerLedgerSummary, vendorLedger, vendorLedgerSummary,
 } from '../../services/finance/ledgers.service.js';
 import {
-  balanceSheet, cashFlow, loadBooks, overview as overviewOf, profitAndLoss, trialBalance,
+  balanceSheet, cashFlow, loadBooks, loadPostedBooks, overview as overviewOf, profitAndLoss, trialBalance,
 } from '../../services/finance/statements.service.js';
 import { renderLedgerPdf, renderStatementPdf } from '../../services/finance/statementPdf.service.js';
 import { loadBrand } from '../../utils/companyBrand.js';
+import { quotationPipeline } from '../../services/finance/customerQuotes.service.js';
 import {
   endOfDay, finishReconciliation, loadWorksheet, reconciliationDetail, undoLastReconciliation,
 } from '../../services/finance/bankRec.service.js';
@@ -96,12 +98,12 @@ export const ledgerDetail = asyncHandler(async (req, res) => {
 
 /* ── Financial statements and overview ─────────────────────────────────── */
 
-async function books(req, to) {
+async function books(req, to, source = 'documents') {
   const companyWhere = await financeScope(req);
   const companyId = req.actingCompanyId || req.user.companyId || null;
   const { convert, currency } = await converterFor(companyId, req.query.currency);
-  const b = await loadBooks(companyWhere, { to, convert });
-  return { ...b, convert, currency };
+  const b = await (source === 'gl' ? loadPostedBooks : loadBooks)(companyWhere, { to, convert });
+  return { ...b, convert, currency, companyWhere, companyId };
 }
 
 const STATEMENTS = ['profit-and-loss', 'balance-sheet', 'cash-flow', 'trial-balance'];
@@ -171,28 +173,31 @@ export const statement = asyncHandler(async (req, res) => {
   const kind = String(req.params.kind || '');
   if (!STATEMENTS.includes(kind)) throw ApiError.notFound('Unknown statement');
   const { from, to } = rangeFromQuery(req.query);
-  const b = await books(req, to);
+  const source = req.query.source === 'gl' ? 'gl' : 'documents';
+  const b = await books(req, to, source);
   const data = buildStatement(kind, b, { from, to });
+  const sourceLabel = source === 'gl' ? 'Posted G/L entries' : 'Source documents';
+  const fileName = `${kind}${source === 'gl' ? '-posted-gl' : ''}-${day(to)}`;
   if (String(req.query.format || '') === 'pdf') {
     const { company, brand } = await loadBrand(req.actingCompanyId || req.user.companyId || null).catch(() => ({ company: null, brand: {} }));
-    const buffer = await renderStatementPdf({ kind, data, currency: b.currency, from, to, companyName: company?.name, primary: brand?.primary });
-    await audit(req, 'EXPORT', 'Finance', null, { report: kind, format: 'pdf' });
+    const buffer = await renderStatementPdf({ kind, data, currency: b.currency, from, to, companyName: company?.name, primary: brand?.primary, sourceLabel });
+    await audit(req, 'EXPORT', 'Finance', null, { report: kind, source, format: 'pdf' });
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${kind}-${day(to)}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}.pdf"`);
     res.setHeader('Content-Length', buffer.length);
     return res.end(buffer);
   }
-  const meta = { currency: b.currency, unconverted: b.unconverted, skippedDocuments: b.skippedDocuments };
+  const meta = { source, documentCount: b.documentCount, currency: b.currency, unconverted: b.unconverted, skippedDocuments: b.skippedDocuments };
   if (wantsXlsx(req)) {
     const rows = statementRows(kind, data);
     return exportRows(req, res, {
       title: { 'profit-and-loss': 'Profit and loss', 'balance-sheet': 'Balance sheet', 'cash-flow': 'Cash flow', 'trial-balance': 'Trial balance' }[kind],
-      subtitle: `${kind === 'balance-sheet' || kind === 'trial-balance' ? `As at ${day(to)}` : `${day(from)} to ${day(to)}`} · ${b.currency}`,
+      subtitle: `${kind === 'balance-sheet' || kind === 'trial-balance' ? `As at ${day(to)}` : `${day(from)} to ${day(to)}`} · ${b.currency} · ${sourceLabel}`,
       columns: kind === 'trial-balance'
         ? [col('Account', 'label', 40), col('Type', 'type', 12), col('Debit', 'debit'), col('Credit', 'credit')]
         : [col('Section', 'section', 26), col('Line', 'label', 40), col('Amount', 'amount')],
       rows,
-      filename: `${kind}-${day(to)}.xlsx`,
+      filename: `${fileName}.xlsx`,
     });
   }
   res.json({ success: true, data: { kind, ...meta, ...data } });
@@ -231,7 +236,17 @@ export const businessOverview = asyncHandler(async (req, res) => {
   const { from, to } = rangeFromQuery(req.query);
   const b = await books(req, to);
   const data = overviewOf(b.lines, b.names, { from, to, docs: b.docs, convert: b.convert });
-  res.json({ success: true, data: { ...data, currency: b.currency, unconverted: b.unconverted, skippedDocuments: b.skippedDocuments } });
+  const quotes = await prisma.finCustomerQuote.findMany({ where: { ...b.companyWhere, createdAt: { gte: from, lte: to } }, select: { status: true, currency: true, total: true, createdAt: true, validUntil: true } });
+  const result = { ...data, quotationPipeline: quotationPipeline(quotes, b.convert), currency: b.currency, unconverted: b.unconverted, skippedDocuments: b.skippedDocuments };
+  if (req.query.format === 'pdf') {
+    const { company, brand } = await loadBrand(b.companyId).catch(() => ({ company: null, brand: {} }));
+    const buffer = await renderStatementPdf({ kind: 'business-overview', data: result, currency: b.currency, from, to, companyName: company?.name, primary: brand?.primary });
+    await audit(req, 'EXPORT', 'Finance', null, { report: 'business-overview', format: 'pdf' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="business-overview-${day(to)}.pdf"`);
+    return res.end(buffer);
+  }
+  res.json({ success: true, data: result });
 });
 
 /* ── Bank reconciliation ───────────────────────────────────────────────── */

@@ -111,7 +111,7 @@ describe('live forecast', () => {
         { id: 'b2', number: 'BILL-2', supplierName: 'Parts', amount: 50000, amountPaid: 0, currency: 'TZS', dueDate: d(2026, 12, 22), status: 'VERIFIED' },
       ]));
     db.paymentRequest.findMany.mockResolvedValue([
-      { id: 'p1', number: 'PR-1', description: 'Insurance premium', beneficiary: { name: 'Insurer' }, outstandingAmount: 120000, currency: 'TZS', dueDate: d(2027, 2, 15), paymentDate: d(2027, 1, 6), purchaseOrderNumber: null },
+      { id: 'p1', number: 'PR-1', description: 'Insurance premium', beneficiary: { name: 'Insurer' }, outstandingAmount: 120000, currency: 'TZS', dueDate: d(2027, 1, 6), assignedTreasuryOfficerId: 'finance-officer', purchaseOrderNumber: null },
       { id: 'p2', number: 'PR-2', description: 'Deposit for PO-1', beneficiary: null, outstandingAmount: 20000, currency: 'TZS', dueDate: d(2026, 12, 18), paymentDate: null, purchaseOrderNumber: 'PO-1' },
     ]);
     db.purchaseOrder.findMany.mockResolvedValue([{ id: 'o1', number: 'PO-1', supplierName: 'Hoses', total: 84000, currency: 'TZS', expectedAt: d(2026, 12, 18), createdAt: d(2026, 12, 10) }]);

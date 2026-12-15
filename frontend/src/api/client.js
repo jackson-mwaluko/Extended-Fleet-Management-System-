@@ -77,7 +77,7 @@ export function applyDefaultActingCompany(user) {
 /** Pin focus to the sole active company when the group only has one. */
 export async function syncActingCompanyFocus() {
   try {
-    const { data } = await api.get('/companies', { _silent: true });
+    const { data } = await api.get('/companies', { params: { view: 'switcher' }, _silent: true });
     const companies = data?.data || [];
     if (companies.length === 1) {
       setActingCompany(companies[0].id);

@@ -99,7 +99,7 @@ export default function FleetSafetyRules() {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { api.get('/companies', { _silent: true }).then((r) => setCompanies(r.data.data || [])).catch(() => {}); }, []);
+  useEffect(() => { api.get('/companies', { params: { view: 'switcher' }, _silent: true }).then((r) => setCompanies(r.data.data || [])).catch(() => {}); }, []);
 
   const load = useCallback(async () => {
     setLoading(true);

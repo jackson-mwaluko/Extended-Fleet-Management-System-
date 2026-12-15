@@ -64,6 +64,7 @@ import EventNoteIcon from '@mui/icons-material/EventNoteOutlined';
 import PaymentsIcon from '@mui/icons-material/PaymentsOutlined';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLongOutlined';
 import RequestQuoteIcon from '@mui/icons-material/RequestQuoteOutlined';
+import WorkOutlineIcon from '@mui/icons-material/WorkOutlineRounded';
 import AccountBalanceIcon from '@mui/icons-material/AccountBalanceOutlined';
 import RuleIcon from '@mui/icons-material/RuleOutlined';
 import TimelineIcon from '@mui/icons-material/TimelineOutlined';
@@ -431,13 +432,19 @@ export const NAV = [
       { label: 'Business Overview', path: '/finance/overview', icon: InsightsIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Financial Statements', path: '/finance/statements', icon: SummarizeIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Budgets', path: '/finance/budgets', icon: AccountBalanceIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Chart of Accounts', path: '/finance/chart-of-accounts', icon: AccountTreeIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Manual Journals', path: '/finance/journals', icon: AccountTreeIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'G/L Entries', path: '/finance/gl-entries', icon: ReceiptLongIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'G/L Registers', path: '/finance/gl-registers', icon: AssignmentIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Customer Ledger', path: '/finance/ledgers/customers', icon: PeopleAltIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Vendor Ledger', path: '/finance/ledgers/vendors', icon: StorefrontIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Job Ledger', path: '/finance/job-ledger', icon: WorkOutlineIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Customer Quotations', path: '/finance/customer-quotes', icon: RequestQuoteIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Bank Reconciliation', path: '/finance/bank-reconciliation', icon: AccountBalanceIcon, roles: FINANCE_VIEW_ROLES },
     ]},
     { section: 'Control', items: [
       { label: 'Finance Settings & Periods', path: '/finance/settings', icon: TuneIcon, roles: FINANCE_VIEW_ROLES },
+      { label: 'Posting Setup', path: '/finance/posting-setup', icon: TuneIcon, roles: FINANCE_VIEW_ROLES },
       { label: 'Accounting Export', path: '/finance/accounting', icon: AccountTreeIcon, roles: FINANCE_VIEW_ROLES },
     ]},
   ]},
@@ -457,8 +464,8 @@ export const NAV = [
       { label: 'Leave Configuration', path: '/leave/config', icon: EventNoteIcon, hrPerm: 'leave.policy.manage' },
     ]},
     { section: 'Attendance', items: [
-      // One entry: Team and Setup are tabs inside the Attendance Dashboard.
-      { label: 'Attendance Dashboard', path: '/attendance/dashboard', icon: InsightsIcon, hrAnyPerm: ['attendance.report.view', 'attendance.team.view', 'attendance.shift.manage'], inside: [
+      // AttendanceHub renders its own permission-aware tabs.
+      { label: 'Attendance Dashboard', path: '/attendance/dashboard', icon: InsightsIcon, hrAnyPerm: ['attendance.report.view', 'attendance.team.view', 'attendance.shift.manage'], hideRelatedPages: true, inside: [
         { label: 'Team Attendance', path: '/attendance/team', icon: EventAvailableIcon, hrPerm: 'attendance.team.view' },
         { label: 'Attendance Setup', path: '/attendance/config', icon: TuneIcon, hrPerm: 'attendance.shift.manage' },
       ]},

@@ -61,7 +61,7 @@ export function convertedSum(rows, convert, amountKey = 'amount', currencyKey = 
 /** Inclusive month range for a YYYY-MM string (UTC). */
 export function monthRange(period) {
   const m = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
-  if (!m) return null;
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null;
   const from = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1));
   const to = new Date(Date.UTC(Number(m[1]), Number(m[2]), 1) - 1);
   return { from, to };
@@ -75,11 +75,10 @@ export const periodOf = (date) => {
 /** The reporting window from ?from&to (default: this month so far). */
 export function rangeFromQuery(query = {}, now = new Date()) {
   const parse = (v) => { const d = v ? new Date(v) : null; return d && !Number.isNaN(d.getTime()) ? d : null; };
-  const from = parse(query.from) || new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  let to = parse(query.to) || now;
-  // A bare date "to" means the whole of that day.
-  if (query.to && /^\d{4}-\d{2}-\d{2}$/.test(String(query.to))) to = new Date(to.getTime() + 864e5 - 1);
-  return from <= to ? { from, to } : { from: to, to: from };
+  const end = (date, input) => /^\d{4}-\d{2}-\d{2}$/.test(String(input)) ? new Date(date.getTime() + 864e5 - 1) : date;
+  const to = parse(query.to) || now;
+  const from = parse(query.from) || new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), 1));
+  return from <= end(to, query.to) ? { from, to: end(to, query.to) } : { from: to, to: end(from, query.from) };
 }
 
 /** Months (YYYY-MM) covered by a range, oldest first. */

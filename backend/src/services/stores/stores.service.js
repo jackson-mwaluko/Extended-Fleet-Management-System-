@@ -8,7 +8,7 @@ import logger from '../../config/logger.js';
 import ApiError from '../../utils/ApiError.js';
 import { notify } from '../notification.service.js';
 import { companyUsers } from '../approvals/chain.service.js';
-import { adjustStock, available, lockCount, nextStoresNumber, warehouseOf, CATEGORY_LABELS } from './stock.service.js';
+import { adjustStock, available, lockCount, lockWarehouse, nextStoresNumber, warehouseOf, CATEGORY_LABELS } from './stock.service.js';
 import { REQUISITION_APPROVERS } from './requisitions.service.js';
 
 const D = (n) => new Decimal(n == null || n === '' ? 0 : n);
@@ -24,6 +24,7 @@ export const REORDER_AUDIENCE = ['WORKSHOP_MANAGER', 'DEPARTMENT_MANAGER'];
 /** Open a count for a store: one line per item it holds, with today's quantity. */
 export async function openCount(tx, { companyId, warehouseId, category = null, notes = null }, actor) {
   await warehouseOf(tx, companyId, warehouseId);
+  await lockWarehouse(tx, warehouseId);
   const open = await tx.stockCount.findFirst({ where: { companyId, warehouseId, status: 'OPEN' } });
   if (open) throw ApiError.conflict(`Count ${open.number} is still open for this store: post or cancel it first`);
   const balances = await tx.stockBalance.findMany({ where: { warehouseId } });

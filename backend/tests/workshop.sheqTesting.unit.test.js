@@ -11,6 +11,7 @@ const db = vi.hoisted(() => {
     postTripInspection: { count: fn() },
     vehicle: { findUnique: fn(), update: fn() },
     user: { findMany: vi.fn(async () => []) },
+    setting: { findUnique: fn() },
     serviceReportComment: { create: fn() },
     $executeRaw: vi.fn(async () => 1),
     $transaction: vi.fn(async (work) => work(db)),
@@ -50,6 +51,15 @@ describe('sheqDecideJob', () => {
     expect(db.workshopJob.update).toHaveBeenCalledWith({ where: { id: 'j1' }, data: expect.objectContaining({ status: 'UNDER_REPAIR', reworkCount: { increment: 1 }, sheqReturnReason: 'Brake still pulling left' }) });
     expect(out.status).toBe('UNDER_REPAIR');
     expect(db.vehicle.update).not.toHaveBeenCalled();
+  });
+
+  it('will not release a completed rework job with a pre-rework inspection', async () => {
+    db.workshopJob.findUnique.mockResolvedValue({
+      ...job, sheqReturnedAt: new Date('2026-12-15T10:00:00Z'),
+      finalInspection: { at: '2026-12-15T09:59:00Z', passed: true },
+    });
+    await expect(sheqDecideJob('j1', { decision: 'RELEASE' }, sheq)).rejects.toThrow(/new final inspection/i);
+    expect(db.workshopJob.update).not.toHaveBeenCalled();
   });
 
   it('send back without a reason is refused', async () => {

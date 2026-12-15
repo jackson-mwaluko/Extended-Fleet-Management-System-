@@ -54,28 +54,28 @@ export function serviceLegs(l) {
 }
 
 /** The value of each receipt number for a company (stock received plus GRN service lines). */
-export async function receiptValues(companyId, receiptNos) {
+export async function receiptValues(companyId, receiptNos, db = prisma) {
   if (!receiptNos.length) return new Map();
-  const rows = await prisma.stockMovement.findMany({ where: { companyId, receiptNo: { in: receiptNos }, kind: 'RECEIPT' }, select: { receiptNo: true, totalCost: true } });
+  const rows = await db.stockMovement.findMany({ where: { companyId, receiptNo: { in: receiptNos }, kind: 'RECEIPT' }, select: { receiptNo: true, totalCost: true } });
   const out = new Map();
   for (const r of rows) out.set(r.receiptNo, D(out.get(r.receiptNo) || 0).plus(D(r.totalCost)).toNumber());
   const grnNos = receiptNos.filter((n) => String(n).startsWith('GRN-'));
-  if (grnNos.length && prisma.goodsReceiptLine) {
-    const services = await prisma.goodsReceiptLine.findMany({ where: { itemId: null, receipt: { companyId, number: { in: grnNos } } }, select: { totalCost: true, receipt: { select: { number: true } } } }).catch(() => []);
+  if (grnNos.length && db.goodsReceiptLine) {
+    const services = await db.goodsReceiptLine.findMany({ where: { itemId: null, receipt: { companyId, number: { in: grnNos } } }, select: { totalCost: true, receipt: { select: { number: true } } } }).catch(() => []);
     for (const l of services) out.set(l.receipt.number, D(out.get(l.receipt.number) || 0).plus(D(l.totalCost)).toNumber());
   }
   return out;
 }
 
 /** Give bills raised for a stores receipt their goods-received legs (debitLegs). */
-export async function applyStockReceiptAccounts(bills) {
+export async function applyStockReceiptAccounts(bills, db = prisma) {
   const linked = bills.filter((b) => b.stockReceiptNo && !b.claimLegs);
   if (!linked.length) return bills;
   const byCompany = new Map();
   for (const b of linked) byCompany.set(b.companyId, [...(byCompany.get(b.companyId) || []), b.stockReceiptNo]);
   const values = new Map();
   for (const [companyId, nos] of byCompany) {
-    const v = await receiptValues(companyId, [...new Set(nos)]);
+    const v = await receiptValues(companyId, [...new Set(nos)], db);
     for (const [no, amt] of v) values.set(`${companyId}:${no}`, amt);
   }
   return bills.map((b) => {
@@ -86,17 +86,17 @@ export async function applyStockReceiptAccounts(bills) {
 }
 
 /** Stock movements dated in the window that post to the books. */
-export async function loadStockDocs(companyWhere, range) {
-  const rows = await prisma.stockMovement.findMany({
+export async function loadStockDocs(companyWhere, range, db = prisma) {
+  const rows = await db.stockMovement.findMany({
     where: { ...companyWhere, kind: { in: POSTED_KINDS }, createdAt: range },
     include: { item: { select: { name: true, sku: true } } },
   });
-  const grnServiceLines = prisma.goodsReceiptLine ? await prisma.goodsReceiptLine.findMany({
+  const grnServiceLines = db.goodsReceiptLine ? await db.goodsReceiptLine.findMany({
     where: { itemId: null, receipt: { ...companyWhere, receivedAt: range } },
     include: { receipt: { select: { number: true, receivedAt: true, currency: true, companyId: true } } },
   }).catch(() => []) : [];
   if (grnServiceLines.length) {
-    const ols = await prisma.purchaseOrderLine.findMany({ where: { id: { in: [...new Set(grnServiceLines.map((l) => l.orderLineId))] } }, select: { id: true, description: true } }).catch(() => []);
+    const ols = await db.purchaseOrderLine.findMany({ where: { id: { in: [...new Set(grnServiceLines.map((l) => l.orderLineId))] } }, select: { id: true, description: true } }).catch(() => []);
     const desc = new Map(ols.map((o) => [o.id, o.description]));
     for (const l of grnServiceLines) l.orderLine = { description: desc.get(l.orderLineId) || null };
   }
@@ -107,7 +107,7 @@ export async function loadStockDocs(companyWhere, range) {
 export async function unbilledReceipts(where) {
   const rows = await prisma.stockMovement.findMany({ where: { ...where, kind: 'RECEIPT', receiptNo: { not: null } }, orderBy: { createdAt: 'desc' }, take: 2000 });
   const grns = prisma.goodsReceipt ? await prisma.goodsReceipt.findMany({
-    where, orderBy: { receivedAt: 'desc' }, take: 2000,
+    where: { AND: [where, { OR: [{ inspectionStatus: null }, { inspectionStatus: { not: 'REJECTED' } }] }] }, orderBy: { receivedAt: 'desc' }, take: 2000,
     include: { order: { select: { number: true, total: true, supplierName: true, vendorId: true, requisition: { select: { number: true } } } }, _count: { select: { lines: true } } },
   }).catch(() => []) : [];
   if (!rows.length && !grns.length) return [];

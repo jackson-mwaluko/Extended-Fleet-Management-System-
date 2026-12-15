@@ -65,6 +65,17 @@ export async function assertPeriodOpen(companyId, date, client = prisma) {
   if (row?.status === 'CLOSED') throw ApiError.conflict(`Financial period ${period} is closed. Ask the CFO to reopen it or date the entry in an open period.`);
 }
 
+/** Serialize register posting and period status changes for a company. */
+export async function lockFinancePeriods(tx, companyId) {
+  await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR NO KEY UPDATE`;
+}
+
+/** Check the posting date under the same lock used to close the month. */
+export async function assertPostingPeriodOpen(tx, companyId, date) {
+  await lockFinancePeriods(tx, companyId);
+  await assertPeriodOpen(companyId, date, tx);
+}
+
 /** Users should not approve restricted transactions they submitted themselves. */
 export function assertNotSelf(row, user, action = 'approve') {
   if (user.role === 'SUPER_ADMIN') return;

@@ -1,7 +1,8 @@
 import prisma from '../config/prisma.js';
 
 const SNAPSHOT_FIELDS = [
-  'name', 'shortName', 'code', 'logoUrl', 'logoKey',
+  'name', 'shortName', 'code', 'tin', 'vrn', 'logoUrl', 'logoKey',
+  'legalEntityType', 'registrationNumber', 'businessType', 'currency', 'description',
   'brandPrimary', 'brandSecondary', 'brandAccent',
   'addressLine1', 'addressLine2', 'street', 'city', 'country',
   'poBox', 'telephone', 'email', 'website',

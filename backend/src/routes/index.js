@@ -592,6 +592,7 @@ companyRouter.get('/', companies.listCompanies);
 companyRouter.post('/', authorize('SUPER_ADMIN', 'ICT_ADMIN'), validateZod(V.createCompanySchema), companies.createCompany);
 companyRouter.post('/:id/logo', authorize('SUPER_ADMIN', 'ICT_ADMIN'), companies.uploadLogo.single('logo'), companies.setCompanyLogo);
 companyRouter.post('/:id/restore', authorize('SUPER_ADMIN', 'ICT_ADMIN'), companies.restoreCompany);
+companyRouter.patch('/:id/status', authorize('SUPER_ADMIN', 'ICT_ADMIN'), companies.setCompanyStatus);
 companyRouter.patch('/:id', authorize('SUPER_ADMIN', 'ICT_ADMIN'), validateZod(V.updateCompanySchema), companies.updateCompany);
 companyRouter.delete('/:id', authorize('SUPER_ADMIN', 'ICT_ADMIN'), companies.deleteCompany);
 router.use('/companies', companyRouter);
@@ -656,8 +657,8 @@ reqRouter.use(authenticate, requireSubscribedModule('ict'), executiveModuleAcces
 reqRouter.get('/', assetRequests.listRequests);
 reqRouter.post('/', validateZod(V.createRequestSchema), assetRequests.createRequest);
 reqRouter.post('/:id/cancel', assetRequests.cancelRequest);
-reqRouter.post('/:id/approve', minRole('ICT_ADMIN'), validateZod(V.requestDecisionSchema), assetRequests.approveRequest);
-reqRouter.post('/:id/reject', minRole('ICT_ADMIN'), validateZod(V.requestDecisionSchema), assetRequests.rejectRequest);
+reqRouter.post('/:id/approve', minRole('ICT_TECHNICIAN'), validateZod(V.requestDecisionSchema), assetRequests.approveRequest);
+reqRouter.post('/:id/reject', minRole('ICT_TECHNICIAN'), validateZod(V.requestDecisionSchema), assetRequests.rejectRequest);
 router.use('/asset-requests', reqRouter);
 
 /* Legacy ICT issue compatibility — no employee-facing legacy ICT issue screen module */
@@ -834,7 +835,7 @@ const crudModules = [
   { path: 'stock-movements', model: 'stockMovement', searchFields: ['reason'], include: { item: true } },
   { path: 'vendors', model: 'vendor', searchFields: ['name', 'email'], include: { contacts: true, contracts: true }, companyScoped: true },
   { path: 'contracts', model: 'contract', searchFields: ['title', 'contractNo'], include: { vendor: true } },
-  { path: 'audits', model: 'audit', searchFields: ['title'], include: { conductedBy: true } },
+  { path: 'audits', model: 'audit', searchFields: ['title'], include: { conductedBy: { select: { id: true, firstName: true, lastName: true } } } },
   { path: 'departments', model: 'department', searchFields: ['name', 'code'] },
 ];
 for (const m of crudModules) {
@@ -895,7 +896,7 @@ router.use('/chat', chatRouter);
 /* Activity log */
 const activityCrud = crudController('activityLog', { searchFields: ['action', 'entity'], include: { user: { select: { firstName: true, lastName: true } } }, entity: 'activity' });
 const activityRouter = Router();
-activityRouter.use(authenticate, requireSubscribedModule('governance'), executiveModuleAccess('governance'), minRole('DEPARTMENT_MANAGER'));
+activityRouter.use(authenticate, requireSubscribedModule('governance'), executiveModuleAccess('governance'));
 activityRouter.get('/', activityCrud.list);
 router.use('/activity', activityRouter);
 

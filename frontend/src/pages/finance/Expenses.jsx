@@ -6,6 +6,7 @@
  */
 import { ViewCurrencySelect } from './fxRates.jsx';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
@@ -76,8 +77,10 @@ export default function Expenses() {
   const { user } = useAuth();
   const theme = useTheme();
   const role = user?.role;
+  const [search] = useSearchParams();
+  const expenseId = search.get('expense');
   const [tab, setTab] = useState('company');
-  const [view, setView] = useState('PENDING');
+  const [view, setView] = useState(expenseId ? 'all' : 'PENDING');
   const [q, setQ] = useState('');
   const [source, setSource] = useState('all');
   const [group, setGroup] = useState('');
@@ -87,7 +90,8 @@ export default function Expenses() {
   const { period, setPeriod, params } = usePeriod('month');
   const summary = useApiData('/finance/expenses/summary', { params });
   // Expenses awaiting action are shown whenever submitted; the rest follow the period.
-  const expenses = useApiData('/finance/expenses', { params: ['PENDING', 'SUBMITTED', 'VERIFIED'].includes(view) ? { status: 'PENDING' } : { from: params.from, to: params.to } });
+  const expenseParams = expenseId ? { id: expenseId } : { from: params.from, to: params.to };
+  const expenses = useApiData('/finance/expenses', { params: ['PENDING', 'SUBMITTED', 'VERIFIED'].includes(view) ? { ...expenseParams, status: 'PENDING', from: undefined, to: undefined } : expenseParams });
   const feed = useApiData('/finance/expenses/feed', { params: { ...params, ...(group ? { group } : {}) }, enabled: tab === 'feed' });
   const lookups = useApiData('/finance/lookups');
   const accounts = useApiData('/finance/accounts');

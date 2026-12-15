@@ -8,11 +8,12 @@ import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { accessibleCompanyIds } from '../utils/companyScope.js';
 import { hasFleetPermission } from '../utils/fleetAccess.js';
-import { financeScope } from '../services/finance/guards.js';
+import { financeScope, writeCompany } from '../services/finance/guards.js';
 import { FINANCE_VIEW_ROLES } from '../services/finance/constants.js';
 import { POSTING_KEYS } from '../services/finance/journal.service.js';
 import { PAYMENT_CATEGORIES, SIDES, postingMap, savePostingMap } from '../services/payments/categories.js';
 import { renewalForecast } from '../services/payments/forecast.service.js';
+import { cachedFinanceData } from '../middleware/financeReadCache.js';
 import {
   addComment, addDocument, cancelPaymentRequest, createPaymentRequest, describeRequests, listRequests, markRenewalStarted,
   queueSummary, recordPayment, requestDetail, resubmitPaymentRequest, reversePayment, schedulePaymentRequest,
@@ -145,12 +146,14 @@ export const reverse = asyncHandler(async (req, res) => {
 
 export const forecast = asyncHandler(async (req, res) => {
   const days = Math.min(365, Math.max(30, Number(req.query.days) || 120));
-  res.json({ success: true, data: await renewalForecast(await financeScope(req), { days }) });
+  const scope = await financeScope(req);
+  const data = await cachedFinanceData(req, 'renewal-forecast', { scope, days }, () => renewalForecast(scope, { days }));
+  res.json({ success: true, data });
 });
 
 /** GET/PUT /finance/payment-posting : which accounts each payment category posts to. */
 export const getPosting = asyncHandler(async (req, res) => {
-  const companyId = String(req.query.companyId || req.actingCompanyId || req.user.companyId || '');
+  const companyId = await writeCompany(req, req.query.companyId);
   res.json({ success: true, data: { companyId, categories: PAYMENT_CATEGORIES.map((c) => ({ ...c, sides: SIDES(c) })), accounts: POSTING_KEYS.filter(([k]) => !k.startsWith('CASH')).map(([key, label]) => ({ key, label })), posting: await postingMap(companyId) } });
 });
 

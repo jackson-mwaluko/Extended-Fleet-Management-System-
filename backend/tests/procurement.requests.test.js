@@ -14,6 +14,7 @@ const db = vi.hoisted(() => {
     purchaseOrder: { findMany: vi.fn(async () => []) },
     purchaseRfq: { findMany: vi.fn(async () => []) },
     materialRequisition: { findMany: vi.fn(async () => []) },
+    paymentRequest: { findMany: vi.fn(async () => []) },
     finSupplierBill: { findMany: vi.fn(async () => []) },
     stockBalance: { findMany: vi.fn(async () => []) },
     user: { findMany: vi.fn(async () => [{ id: 'req', firstName: 'Asha', lastName: 'M' }, { id: 'buyer', firstName: 'Ben', lastName: 'K' }]), findUnique: vi.fn(async ({ where }) => ({ id: where.id, firstName: 'Ben', lastName: 'K', role: where.id === 'clerk' ? 'EMPLOYEE' : 'WORKSHOP_MANAGER', isActive: true })) },
@@ -116,9 +117,21 @@ describe('the five statuses of a request', () => {
     const orders = [po({ status: 'RECEIVED', lines: [{ quantity: 10, receivedQty: 10 }] })];
     expect(t({ status: 'ORDERED', materialRequisitionId: 'mr1' }, { orders, materialRequisition: { status: 'APPROVED' } }).next.action).toBe('Issue to the department');
     expect(t({ status: 'ORDERED', materialRequisitionId: 'mr1' }, { orders, materialRequisition: { status: 'ISSUED' } }).issuance.status).toBe('ISSUED');
-    const stock = t({ status: 'ORDERED', source: 'REORDER' }, { orders });
-    expect(stock.issuance.status).toBe('TO_STOCK');
-    expect(stock.stage).toBe('DONE');
+    for (const replenishment of [{ source: 'REORDER' }, { requestingDepartment: 'STORES' }]) {
+      const stock = t({ status: 'ORDERED', ...replenishment }, { orders });
+      expect(stock.issuance.status).toBe('TO_STOCK');
+      expect(stock.stage).toBe('DONE');
+    }
+    const service = t({ status: 'ORDERED', requestingDepartment: 'STORES', lines: [{ description: 'Calibration' }] }, { orders });
+    expect(service.issuance.status).toBe('TO_CONFIRM');
+  });
+
+  it('shows an order as part paid when its first bill was paid in full', () => {
+    const orders = [po({ status: 'RECEIVED', total: 1000, lines: [{ quantity: 10, receivedQty: 10 }] })];
+    const bills = [{ purchaseOrderRef: 'PO-1', amount: 750, amountPaid: 750, status: 'PAID' }];
+    const x = t({ status: 'ORDERED', requestingDepartment: 'STORES' }, { orders, bills });
+    expect(x.payment.status).toBe('PART_PAID');
+    expect(x.next).toEqual({ action: 'Record the supplier’s bill', who: 'FINANCE' });
   });
 
   it('shows goods rejected at inspection, with the replacement due', () => {
@@ -147,6 +160,34 @@ describe('the five statuses of a request', () => {
 describe('acting on a request', () => {
   const buyer = { id: 'buyer', role: 'WORKSHOP_MANAGER' };
   const requester = { id: 'req', role: 'SHEQ_OFFICER' };
+
+  it('keeps bills and advance requests with the company that placed each order', async () => {
+    db.purchaseRequisition.findMany.mockResolvedValueOnce([
+      { ...base, status: 'ORDERED' },
+      { ...base, id: 'pr2', companyId: 'c2', status: 'ORDERED' },
+    ]);
+    db.purchaseOrder.findMany.mockResolvedValueOnce([
+      po({ id: 'o1', requisitionId: 'pr1', total: 1000, lines: [] }),
+      po({ id: 'o2', requisitionId: 'pr2', total: 1000, lines: [] }),
+    ]);
+    db.finSupplierBill.findMany.mockResolvedValueOnce([
+      { companyId: 'c2', purchaseOrderRef: 'PO-1', amount: 1000, amountPaid: 1000, status: 'PAID' },
+    ]);
+    db.paymentRequest.findMany.mockResolvedValueOnce([
+      { companyId: 'c1', purchaseOrderNumber: 'PO-1', totalAmount: 250, paidAmount: 0, status: 'SUBMITTED' },
+    ]);
+    const [first, second] = await R.requestQueue({}, buyer);
+    expect(first.tracker.payment.status).toBe('ADVANCE_DUE');
+    expect(second.tracker.payment.status).toBe('PAID');
+    expect(db.finSupplierBill.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { OR: [
+      { companyId: 'c1', purchaseOrderRef: { in: ['PO-1'] } },
+      { companyId: 'c2', purchaseOrderRef: { in: ['PO-1'] } },
+    ] } }));
+    expect(db.paymentRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ OR: [
+      { companyId: 'c1', purchaseOrderNumber: { in: ['PO-1'] } },
+      { companyId: 'c2', purchaseOrderNumber: { in: ['PO-1'] } },
+    ] }) }));
+  });
 
   it('lets a buyer take a request and tells the requester', async () => {
     const out = await R.assignOfficer('pr1', {}, buyer);

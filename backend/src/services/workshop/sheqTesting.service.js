@@ -1,8 +1,11 @@
 import prisma from '../../config/prisma.js';
+import { Prisma } from '@prisma/client';
 import ApiError from '../../utils/ApiError.js';
 import { notify } from '../notification.service.js';
 import { sheqDecisionCheck, AWAITING_SHEQ_STATUSES } from './job.service.js';
+import { completionCheck, jobCardSettings } from './jobCard.service.js';
 import { releaseVehicleFromCaseHold, reapplyVehicleHoldStatus, activeHoldsFor } from '../sheq/dispatchHold.service.js';
+import { decideOperationalApproval, notifyOperationalApprovers, operationalLevels, startOperationalApproval } from '../approvals/operational.service.js';
 
 // After Workshop completes a job the truck goes to SHEQ for testing. SHEQ
 // either releases it to Fleet (job closed) or sends the same job card back to
@@ -33,20 +36,26 @@ async function vehicleLabel(job) {
   return v?.registrationNumber || 'truck';
 }
 
-/** Workshop marked the job Completed: queue it for SHEQ testing. */
+export async function prepareSheqRelease(tx, companyId, actor) {
+  const levels = await operationalLevels(tx, companyId, 'workshopRelease');
+  return { sentToSheqAt: new Date(), completedById: actor.id, testPassed: false, releaseApproval: startOperationalApproval(levels, 'workshopRelease') ?? Prisma.DbNull };
+}
+
+const tellReleaseLevel = (job) => notifyOperationalApprovers(job.releaseApproval, job.companyId, job.completedById, {
+  title: `Workshop release ${job.jobNumber} awaiting approval`, link: '/sheq/workshop-releases', type: 'SHEQ',
+}).catch(() => null);
+
+/** Workshop marked the job Completed: notify the first SHEQ reviewer. */
 export async function sendJobToSheq(job, actor) {
-  const updated = await prisma.workshopJob.update({ where: { id: job.id }, data: {
-    sentToSheqAt: new Date(), completedById: actor?.id || job.completedById, testPassed: false,
-  } });
   const reg = await vehicleLabel(job);
-  const sheq = await usersInRoles(job.companyId, ['SHEQ_MANAGER', 'SHEQ_OFFICER']);
-  await tell(sheq.map((u) => u.id), {
+  if (job.releaseApproval) await tellReleaseLevel(job);
+  else await tell((await usersInRoles(job.companyId, ['SHEQ_MANAGER', 'SHEQ_OFFICER'])).map((u) => u.id), {
     type: 'SHEQ', severity: 'ACTION_REQUIRED', link: '/sheq/workshop-releases',
     title: `Test & release ${reg} · ${job.jobNumber}`,
     message: `Workshop completed ${job.jobNumber}${job.reworkCount ? ` (rework ${job.reworkCount})` : ''}. Test the truck, then release it to Fleet or send it back to Workshop.`,
   });
   await noteOnCase(job, `Workshop completed ${job.jobNumber} — truck ${reg} is waiting for SHEQ testing.`, actor?.id);
-  return updated;
+  return job;
 }
 
 /** Vehicle status once a job is released: inspection and other open jobs still own the truck. */
@@ -63,14 +72,14 @@ async function nextVehicleStatus(job, db = prisma) {
  * decision. Two SHEQ users deciding at once: the second one gets a 409
  * before any hold, link or truck side effect runs twice.
  */
-async function claimSheqDecision(job, data) {
+async function claimSheqDecision(job, change) {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT id FROM "WorkshopJob" WHERE id = ${job.id} FOR UPDATE`;
     const current = await tx.workshopJob.findUnique({ where: { id: job.id } });
     if (!current || !AWAITING_SHEQ_STATUSES.includes(current.status)) {
       throw ApiError.conflict('Another SHEQ user has just decided this job card. Refresh to see the result.');
     }
-    return tx.workshopJob.update({ where: { id: job.id }, data });
+    return tx.workshopJob.update({ where: { id: job.id }, data: change(current) });
   });
 }
 
@@ -92,16 +101,20 @@ export async function sheqDecideJob(jobId, { decision, comment, releaseCaseHold 
       'reason-required': 'Say what SHEQ found so Workshop knows what to repair',
     }[check.reason]);
   }
+  if (d === 'RELEASE' && job.sheqReturnedAt) {
+    const inspection = completionCheck(job, await jobCardSettings(job.companyId));
+    if (!inspection.ok) throw ApiError.badRequest(inspection.reason);
+  }
   const note = String(comment || '').trim();
   const reg = await vehicleLabel(job);
   const workshopUsers = (await usersInRoles(job.companyId, ['DEPARTMENT_MANAGER', 'WORKSHOP_MANAGER'])).map((u) => u.id);
   if (job.assignedToId) workshopUsers.push(job.assignedToId);
 
   if (d === 'SEND_BACK') {
-    const updated = await claimSheqDecision(job, {
+    const updated = await claimSheqDecision(job, () => ({
       status: 'UNDER_REPAIR', testPassed: false, reworkCount: { increment: 1 },
       sheqReturnReason: note, sheqReturnedAt: new Date(), sheqReturnedById: actor.id,
-    });
+    }));
     await prisma.workshopJobStatusHistory.create({ data: {
       jobId: job.id, fromStatus: job.status, toStatus: 'UNDER_REPAIR', byUserId: actor.id, reason: `Sent back by SHEQ: ${note}`,
     } }).catch(() => {});
@@ -113,10 +126,19 @@ export async function sheqDecideJob(jobId, { decision, comment, releaseCaseHold 
     return updated;
   }
 
-  const updated = await claimSheqDecision(job, {
-    status: 'RELEASED', testPassed: true, sheqReleasedById: actor.id, sheqReleasedAt: new Date(),
-    releasedById: actor.id, releasedAt: new Date(), releaseNotes: note || job.releaseNotes || null,
+  const updated = await claimSheqDecision(job, (current) => {
+    const approval = decideOperationalApproval(current.releaseApproval, actor, current.completedById, { note });
+    if (!approval.final) return { releaseApproval: approval.progress };
+    return {
+      status: 'RELEASED', testPassed: true, sheqReleasedById: actor.id, sheqReleasedAt: new Date(),
+      releasedById: actor.id, releasedAt: new Date(), releaseNotes: note || current.releaseNotes || null,
+      ...(approval.progress && { releaseApproval: approval.progress }),
+    };
   });
+  if (updated.status !== 'RELEASED') {
+    await tellReleaseLevel(updated);
+    return updated;
+  }
   await prisma.workshopJobStatusHistory.create({ data: {
     jobId: job.id, fromStatus: job.status, toStatus: 'RELEASED', byUserId: actor.id,
     reason: `SHEQ tested and released to Fleet${note ? `: ${note}` : ''}`,

@@ -2,7 +2,7 @@ import multer from 'multer';
 import prisma from '../config/prisma.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
-import { accessibleCompanyIds, invalidateCompanyCache } from '../utils/companyScope.js';
+import { accessibleCompanyIds, activeCompanyWhere, canAccessCompany, invalidateCompanyCache } from '../utils/companyScope.js';
 import { logActivity } from '../utils/activity.js';
 import { cached, TTL } from '../utils/ttlCache.js';
 import { storeFile, deleteFile, keyFromUrl } from '../services/storage.service.js';
@@ -13,14 +13,14 @@ import {
   relinkPreservedRecords,
 } from '../services/companyArchive.service.js';
 
-const BRANDING_FIELDS = [
+const OPTIONAL_PROFILE_FIELDS = [
+  'tin', 'vrn',
+  'legalEntityType', 'registrationNumber', 'businessType', 'currency', 'description',
   'brandPrimary', 'brandSecondary', 'brandAccent',
   'addressLine1', 'addressLine2', 'street', 'city', 'country',
   'poBox', 'telephone', 'email', 'website',
   'facebookUrl', 'instagramUrl', 'linkedinUrl',
 ];
-
-const activeCompanyWhere = { deletedAt: null, isActive: true };
 
 const archiveInclude = {
   deletedBy: { select: { id: true, firstName: true, lastName: true, email: true } },
@@ -32,7 +32,7 @@ const companyInclude = {
 };
 const switcherSelect = {
   id: true, name: true, shortName: true, logoUrl: true,
-  brandPrimary: true, brandSecondary: true,
+  brandPrimary: true, brandSecondary: true, brandAccent: true,
 };
 
 export const uploadLogo = multer({
@@ -66,8 +66,9 @@ export const setCompanyLogo = asyncHandler(async (req, res) => {
 // caller can actually access; ?archived=1 for delete history (ICT_ADMIN+ only).
 export const listCompanies = asyncHandler(async (req, res) => {
   const archived = req.query.archived === '1' || req.query.archived === 'true';
-  if (archived && !['SUPER_ADMIN', 'ICT_ADMIN'].includes(req.user?.role)) {
-    throw ApiError.forbidden('Only administrators can view deleted company history');
+  const inactive = !archived && (req.query.inactive === '1' || req.query.inactive === 'true');
+  if ((archived || inactive) && !['SUPER_ADMIN', 'ICT_ADMIN'].includes(req.user?.role)) {
+    throw ApiError.forbidden('Only company administrators can view inactive or deleted companies');
   }
 
   if (archived) {
@@ -88,10 +89,10 @@ export const listCompanies = asyncHandler(async (req, res) => {
   // list (with its user/asset counts) is read once and shared; each caller gets
   // its own slice. Writes to Company, User or Asset clear it (cacheWatch.js).
   const ids = await accessibleCompanyIds(req.user);
-  const switcher = req.query.view === 'switcher';
-  const key = switcher ? 'companies:switcher' : 'companies:list:full';
+  const switcher = !inactive && req.query.view === 'switcher';
+  const key = inactive ? 'companies:list:inactive' : switcher ? 'companies:switcher' : 'companies:list:full';
   const all = await cached(key, TTL.COMPANY_LIST, () => prisma.company.findMany({
-    where: activeCompanyWhere,
+    where: inactive ? { deletedAt: null, isActive: false } : activeCompanyWhere,
     orderBy: { name: 'asc' },
     ...(switcher ? { select: switcherSelect } : { include: companyInclude }),
   }));
@@ -103,10 +104,10 @@ export const listCompanies = asyncHandler(async (req, res) => {
 export const createCompany = asyncHandler(async (req, res) => {
   const { name, shortName, code } = req.body;
   const optional = {};
-  for (const f of BRANDING_FIELDS) {
+  for (const f of OPTIONAL_PROFILE_FIELDS) {
     if (req.body[f] !== undefined) optional[f] = String(req.body[f] || '').trim() || null;
   }
-  const exists = await prisma.company.findFirst({ where: { name: name.trim(), ...activeCompanyWhere } });
+  const exists = await prisma.company.findUnique({ where: { name: name.trim() } });
   if (exists) throw ApiError.conflict('A company with that name already exists');
 
   const company = await prisma.company.create({
@@ -124,13 +125,13 @@ export const updateCompany = asyncHandler(async (req, res) => {
   const data = {};
   if (req.body.name !== undefined) {
     const clash = await prisma.company.findFirst({
-      where: { name: req.body.name.trim(), NOT: { id: company.id }, ...activeCompanyWhere },
+      where: { name: req.body.name.trim(), NOT: { id: company.id } },
     });
     if (clash) throw ApiError.conflict('Another company already uses that name');
     data.name = req.body.name.trim();
   }
   if (req.body.shortName !== undefined) data.shortName = req.body.shortName?.trim() || null;
-  for (const f of BRANDING_FIELDS) {
+  for (const f of OPTIONAL_PROFILE_FIELDS) {
     if (req.body[f] !== undefined) data[f] = String(req.body[f] || '').trim() || null;
   }
   if (req.body.code !== undefined) data.code = req.body.code?.trim() || null;
@@ -139,6 +140,28 @@ export const updateCompany = asyncHandler(async (req, res) => {
   invalidateCompanyCache();
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'Company', entityId: company.id });
   res.json({ success: true, data: updated });
+});
+
+export const setCompanyStatus = asyncHandler(async (req, res) => {
+  const { isActive } = req.body || {};
+  if (typeof isActive !== 'boolean') throw ApiError.badRequest('Provide a company status');
+  const id = req.params.id;
+  if (!(await canAccessCompany(req.user, id))) throw ApiError.notFound('Company not found');
+
+  const { company, changed } = await prisma.$transaction(async (tx) => {
+    const updated = await tx.company.updateMany({ where: { id, deletedAt: null, isActive: !isActive }, data: { isActive } });
+    const company = await tx.company.findFirst({ where: { id, deletedAt: null }, include: companyInclude });
+    if (!company) throw ApiError.notFound('Company not found');
+    return { company, changed: updated.count === 1 };
+  });
+  if (changed) {
+    invalidateCompanyCache();
+    await logActivity({
+      userId: req.user.id, action: isActive ? 'REACTIVATE' : 'DEACTIVATE', entity: 'Company', entityId: id,
+      metadata: { name: company.name }, ipAddress: req.ip,
+    });
+  }
+  res.json({ success: true, data: company });
 });
 
 // DELETE /api/companies/:id — snapshot to history, remove from active table, allow restore.
@@ -228,9 +251,9 @@ export const restoreCompany = asyncHandler(async (req, res) => {
   if (!archive) throw ApiError.notFound('Deleted company not found in history');
 
   const clash = await prisma.company.findFirst({
-    where: { name: archive.name, NOT: { id: archive.companyId }, ...activeCompanyWhere },
+    where: { name: archive.name, NOT: { id: archive.companyId } },
   });
-  if (clash) throw ApiError.conflict('An active company already uses that name. Rename it before restoring.');
+  if (clash) throw ApiError.conflict('Another company already uses that name. Rename it before restoring.');
 
   const snapshot = companySnapshot(archive);
 

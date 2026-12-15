@@ -80,6 +80,10 @@ const trucks = {
   rows: Array.from({ length: 12 }, (_, i) => truckRow(i)),
 };
 const PAYLOADS = {
+  '/finance/payables/stock-receipts': [{
+    receiptNo: 'GRN-001', purchaseOrderNo: 'PO-001', receivedAt: '2026-11-16', supplierName: 'Fixture supplier',
+    currency: 'TZS', value: 75000, lines: 1, isGrn: true,
+  }],
   '/approvals/inbox': { mine: [{ id: 'x1', waitingSince: new Date(Date.now() - 26 * 3600000).toISOString() }], others: [{ id: 'x2' }, { id: 'x3' }] },
   '/finance/trucks': trucks,
   '/finance/journal': { documents: 2, alreadyExported: 1, missing: ['TAX_OUTPUT'], unbalanced: [], totals: { debit: 1180, credit: 1180 }, lines: [
@@ -209,7 +213,7 @@ const { DepotsTab, CardsTab, VouchersTab, StatementsTab } = await import('./Fuel
 const { moduleForPath, moduleForNavEntry } = await import('../../utils/moduleAccess.js');
 const { NAV } = await import('../../components/layout/navConfig.js');
 
-const show = (el) => render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter>{el}</MemoryRouter></ThemeProvider>);
+const show = (el, path = '/') => render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter initialEntries={[path]}>{el}</MemoryRouter></ThemeProvider>);
 
 describe('Finance module', () => {
   it('shows contribution, receivables, accounts and alerts on the dashboard', async () => {
@@ -322,6 +326,14 @@ describe('Finance module', () => {
     expect(screen.getByText('JOB-12')).toBeInTheDocument();
   });
 
+  it('opens the Stores receipts tab from a goods received notification link', async () => {
+    show(<Payables />, '/finance/payables?tab=stores');
+    const tab = await screen.findByRole('button', { name: /Stores receipts to bill/ });
+    expect(tab).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Goods received into Stores with no bill')).toBeInTheDocument();
+    expect(await screen.findByText('GRN-001')).toBeInTheDocument();
+  });
+
   it('shows the cash position, flow by source and lets movements be ticked off', async () => {
     show(<CashBank />);
     await waitFor(() => expect(screen.getByText('Receipt RCT-1 · Customer A')).toBeInTheDocument());
@@ -349,6 +361,8 @@ describe('Finance module', () => {
   });
 
   it('edits settings with an unsaved-changes bar and closes months with pending items', async () => {
+    const { api } = await import('../../api/client.js');
+    api.post.mockRejectedValueOnce({ response: { status: 409, data: { details: { blockers: { total: 5, pendingExpenses: 2, pendingBills: 1, unpostedGlDocuments: 2 } } } } });
     show(<FinanceSettings />);
     await waitFor(() => expect(screen.getByLabelText('Default invoice tax')).toHaveValue(18));
     expect(screen.getByText('18% invoice tax · 30 day terms')).toBeInTheDocument();
@@ -363,6 +377,7 @@ describe('Finance module', () => {
     expect(screen.getByText('3 items still pending')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close month' }));
     expect(await screen.findByText('Expenses awaiting approval')).toBeInTheDocument();
+    expect(screen.getByText('Documents awaiting G/L posting')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close anyway' })).toBeInTheDocument();
   });
 

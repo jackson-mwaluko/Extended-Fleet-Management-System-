@@ -576,15 +576,15 @@ export default function FinanceSettings() {
                         <Stack spacing={0.25}>
                           <Typography variant="caption" fontWeight={800} color="warning.dark">{b.total} item{b.total === 1 ? '' : 's'} still pending</Typography>
                           <Typography variant="caption" color="text.secondary">
-                            {[b.pendingExpenses ? `${b.pendingExpenses} expenses` : null, b.pendingBills ? `${b.pendingBills} bills` : null, b.unissuedInvoices ? `${b.unissuedInvoices} invoices` : null].filter(Boolean).join(' · ')}
+                            {[b.pendingExpenses ? `${b.pendingExpenses} expenses` : null, b.pendingBills ? `${b.pendingBills} bills` : null, b.unissuedInvoices ? `${b.unissuedInvoices} invoices` : null, b.pendingJournals ? `${b.pendingJournals} journals` : null].filter(Boolean).join(' · ')}
                           </Typography>
                         </Stack>
                       ) : (
-                        <Typography variant="caption" color="text.secondary">{current ? 'Closes after the month ends' : 'Nothing pending: ready to close'}</Typography>
+                        <Typography variant="caption" color="text.secondary">{current ? 'Closes after the month ends' : 'Review the G/L before closing'}</Typography>
                       )}
                     </Box>
                     {!closed && !current && CLOSE_ROLES.includes(role) && (
-                      <Button size="small" variant={b.total ? 'outlined' : 'contained'} startIcon={<LockIcon />} onClick={() => (b.total ? setClosing(p) : close(p))} sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 800, boxShadow: 'none' }}>
+                      <Button size="small" variant={b.total ? 'outlined' : 'contained'} startIcon={<LockIcon />} onClick={() => close(p)} sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 800, boxShadow: 'none' }}>
                         Close month
                       </Button>
                     )}
@@ -611,7 +611,7 @@ export default function FinanceSettings() {
               <Box sx={{ width: 44, height: 44, borderRadius: '10px', display: 'grid', placeItems: 'center', color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.14), flexShrink: 0 }}><BookIcon /></Box>
               <Box sx={{ flex: 1 }}>
                 <Typography fontWeight={850}>Accounting export</Typography>
-                <Typography variant="body2" color="text.secondary">FleetOps controls operational finance; your accounting system keeps the general ledger and statutory reports. Export invoices, receipts, supplier bills, payments and expenses for import.</Typography>
+                <Typography variant="body2" color="text.secondary">Export invoices, receipts, supplier bills, payments and expenses for import into your accounting system.</Typography>
               </Box>
               <Button variant="contained" startIcon={<DownloadIcon />} onClick={() => downloadExport('accounting', params, toast)} sx={actionButtonSx}>Export for accounting</Button>
             </Stack>
@@ -668,8 +668,8 @@ export default function FinanceSettings() {
       <Dialog open={!!closing} onClose={() => setClosing(null)} fullWidth maxWidth="xs" PaperProps={{ sx: { borderRadius: '20px' } }}>
         <DialogTitle sx={{ fontWeight: 850 }}>Close {closing ? monthName(closing.period) : ''}?</DialogTitle>
         <DialogContent>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>These items in the month are still pending. Settle them first, or close anyway: they can then only be posted to an open month.</Typography>
-          {[['pendingExpenses', 'Expenses awaiting approval'], ['pendingBills', 'Supplier bills awaiting approval'], ['unissuedInvoices', 'Invoices not yet issued']].map(([k, label]) => (
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Review these items before closing. A forced close leaves them pending until the period is reopened or corrections are recorded in an open period.</Typography>
+          {[['pendingExpenses', 'Expenses awaiting approval'], ['pendingBills', 'Supplier bills awaiting approval'], ['unissuedInvoices', 'Invoices not yet issued'], ['pendingJournals', 'Journals awaiting approval'], ['unpostedGlDocuments', 'Documents awaiting G/L posting']].map(([k, label]) => (
             <Stack key={k} direction="row" justifyContent="space-between" sx={{ py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
               <Typography variant="body2">{label}</Typography>
               <Typography variant="body2" fontWeight={800} color={closing?.blockers?.[k] ? 'warning.dark' : 'text.secondary'}>{closing?.blockers?.[k] || 0}</Typography>

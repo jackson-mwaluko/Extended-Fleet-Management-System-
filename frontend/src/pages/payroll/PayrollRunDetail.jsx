@@ -28,6 +28,14 @@ const SEV_TONE = { INFORMATION: 'info', WARNING: 'warning', HIGH_RISK: 'error', 
 const words = (s) => String(s || '').replaceAll('_', ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 const btn = hrButtonSx;
 const RUN_TONE = { APPROVED: 'success', PAID: 'success', COMPLETED: 'success', REVIEW_REQUIRED: 'warning', CANCELLED: 'error', REVERSED: 'error', LOCKED: 'primary', PAYSLIPS_GENERATED: 'primary', PAYMENT_FILE_GENERATED: 'primary' };
+const APPROVAL_STAGE = {
+  HR_REVIEW: ['HR review', 'payroll.hr.approve'],
+  FINANCE_REVIEW: ['Finance review', 'payroll.finance.approve'],
+  GENERAL_MANAGER_REVIEW: ['General Manager review', 'payroll.gm.approve'],
+  FINAL_APPROVAL: ['Final approval', 'payroll.final.approve'],
+  GCFO_FINAL_APPROVAL: ['GCFO approval', 'payroll.final.approve'],
+  GCEO_FINAL_APPROVAL: ['GCEO approval', 'payroll.final.approve'],
+};
 
 export default function PayrollRunDetail() {
   const { id } = useParams();
@@ -39,6 +47,7 @@ export default function PayrollRunDetail() {
   // Which names show beside each person (payroll, licence/NIDA, account): the company's choice.
   const display = useApiData('/payroll/display-settings');
   const [run, setRun] = useState(null);
+  const [approvalWorkflow, setApprovalWorkflow] = useState(null);
   const [lines, setLines] = useState([]);
   const [exceptions, setExceptions] = useState([]);
   const [slips, setSlips] = useState([]);
@@ -50,7 +59,10 @@ export default function PayrollRunDetail() {
   const [decision, setDecision] = useState({ stage: '', decision: 'APPROVED', comment: '' });
 
   const load = useCallback(() => {
-    api.get(`/payroll/runs/${id}/preview`).then((r) => { const d = r.data.data; setRun(d.run); setLines(d.lines || []); setExceptions(d.exceptions || []); }).catch(() => {});
+    api.get(`/payroll/runs/${id}/preview`).then((r) => {
+      const d = r.data.data;
+      setRun(d.run); setLines(d.lines || []); setExceptions(d.exceptions || []); setApprovalWorkflow(d.approvalWorkflow);
+    }).catch(() => {});
     if (canSlips) api.get('/payroll/payslips', { params: { payrollRunId: id } }).then((r) => setSlips(r.data?.data || [])).catch(() => setSlips([]));
   }, [id, canSlips]);
   useEffect(load, [load]);
@@ -87,20 +99,9 @@ export default function PayrollRunDetail() {
   const totals = [['PAYE', run.totalPaye], ['NSSF (EE)', run.totalNssfEmployee], ['NSSF (ER)', run.totalNssfEmployer], ['SDL', run.totalSdl], ['WCF', run.totalWcf]];
   const blocking = exceptions.filter((e) => e.severity === 'BLOCKING' && e.status === 'OPEN').length;
   const canReview = can('payroll.run.review');
-  const stageForStatus = {
-    PENDING_HR_REVIEW: 'HR_REVIEW',
-    PENDING_FINANCE_REVIEW: 'FINANCE_REVIEW',
-    PENDING_GENERAL_MANAGER_REVIEW: 'GENERAL_MANAGER_REVIEW',
-    PENDING_FINAL_APPROVAL: 'FINAL_APPROVAL',
-  };
-  const permissionForStage = {
-    HR_REVIEW: 'payroll.hr.approve',
-    FINANCE_REVIEW: 'payroll.finance.approve',
-    GENERAL_MANAGER_REVIEW: 'payroll.gm.approve',
-    FINAL_APPROVAL: 'payroll.final.approve',
-  };
-  const currentStage = stageForStatus[run.status] || '';
-  const canDecideCurrentStage = !!currentStage && can(permissionForStage[currentStage]);
+  const approvalSteps = approvalWorkflow?.steps ?? [];
+  const currentStage = approvalSteps.find((step) => step.eligible && can(APPROVAL_STAGE[step.stage]?.[1]))?.stage;
+  const restartApproval = approvalWorkflow?.restartRequired;
   const openDecision = () => {
     setDecision({ stage: currentStage, decision: 'APPROVED', comment: '' });
     setDecideOpen(true);
@@ -120,13 +121,24 @@ export default function PayrollRunDetail() {
 
       <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 2, rowGap: 1 }}>
         {can('payroll.run.calculate') && ['DRAFT', 'CALCULATED', 'REVIEW_REQUIRED', 'CALCULATING'].includes(run.status) && <Button variant="contained" sx={btn} onClick={calculate} disabled={busy}>Calculate</Button>}
-        {canReview && ['CALCULATED', 'REVIEW_REQUIRED'].includes(run.status) && <Button variant="outlined" sx={btn} onClick={submit} disabled={busy || blocking > 0}>Submit for review</Button>}
-        {canDecideCurrentStage && <Button variant="contained" color="success" sx={btn} onClick={openDecision} disabled={busy}>Record {currentStage.replaceAll('_', ' ').toLowerCase()} decision</Button>}
-        {can('payroll.lock') && run.status === 'APPROVED' && <Button variant="contained" color="primary" sx={btn} onClick={lock} disabled={busy}>Lock</Button>}
+        {canReview && (restartApproval || ['CALCULATED', 'REVIEW_REQUIRED'].includes(run.status)) && <Button variant="outlined" sx={btn} onClick={submit} disabled={busy || blocking > 0}>{restartApproval ? 'Restart approval' : 'Submit for review'}</Button>}
+        {currentStage && <Button variant="contained" color="success" sx={btn} onClick={openDecision} disabled={busy}>Record {APPROVAL_STAGE[currentStage][0]} decision</Button>}
+        {can('payroll.lock') && run.status === 'APPROVED' && !restartApproval && <Button variant="contained" color="primary" sx={btn} onClick={lock} disabled={busy}>Lock</Button>}
         {can('payroll.run.review') && busyRow && <Button variant="outlined" sx={btn} onClick={payslips} disabled={busy}>{run.status === 'LOCKED' ? 'Generate payslips' : 'Regenerate payslips'}</Button>}
         {can('payroll.bankfile.generate') && busyRow && <Button variant="outlined" sx={btn} onClick={bankFile} disabled={busy}>Bank file</Button>}
         {can('payroll.reverse') && busyRow && <Button variant="outlined" color="error" sx={btn} onClick={reverse} disabled={busy}>Reverse</Button>}
       </Stack>
+
+      {restartApproval && <Alert severity="warning" sx={{ mb: 2, borderRadius: '12px', fontSize: TYPE.body }}>Restart approval to apply this company’s final approval requirements to the run.</Alert>}
+      {!restartApproval && approvalSteps.length > 0 && !['CALCULATED', 'REVIEW_REQUIRED', 'CANCELLED'].includes(run.status) && (
+        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" aria-label="Approval progress" sx={{ mb: 2 }}>
+          {approvalSteps.map((step) => (
+            <Pill key={step.stage} tone={step.pending ? 'warning' : step.decision === 'APPROVED' ? 'success' : 'neutral'}>
+              {APPROVAL_STAGE[step.stage]?.[0] || words(step.stage)} · {step.pending ? 'Awaiting decision' : step.decision === 'PENDING' ? 'Upcoming' : words(step.decision)}
+            </Pill>
+          ))}
+        </Stack>
+      )}
 
       {blocking > 0 && <Alert severity="error" sx={{ mb: 2, borderRadius: '12px', fontSize: TYPE.body }}>{blocking} blocking exception(s). Fix the cause (salary structure, statutory rule, deductions) and recalculate before submitting.</Alert>}
 
@@ -261,15 +273,13 @@ export default function PayrollRunDetail() {
       <Dialog open={decideOpen} onClose={() => setDecideOpen(false)} fullWidth maxWidth="xs" PaperProps={dialogPaper}>
         <DialogTitle sx={dialogTitleSx}>Record approval decision</DialogTitle>
         <DialogContent>
-          <Alert severity="info" sx={{ mt: 1, mb: 1, borderRadius: '12px', fontSize: TYPE.body }}>
-            Current approval stage: <strong>{currentStage ? currentStage.replaceAll('_', ' ') : 'NOT AVAILABLE'}</strong>. FleetOps does not allow users to choose or skip approval stages.
-          </Alert>
+          <Alert severity="info" sx={{ mt: 1, mb: 1, borderRadius: '12px', fontSize: TYPE.body }}>{APPROVAL_STAGE[decision.stage]?.[0]}</Alert>
           <TextField select fullWidth margin="normal" label="Decision" value={decision.decision} onChange={(e) => setDecision({ ...decision, decision: e.target.value })} sx={hrFieldSx}>
             {['APPROVED', 'RETURNED', 'REJECTED'].map((d) => <MenuItem key={d} value={d} sx={{ fontSize: TYPE.body }}>{d}</MenuItem>)}
           </TextField>
           <TextField fullWidth margin="normal" label="Comment" value={decision.comment} onChange={(e) => setDecision({ ...decision, comment: e.target.value })} sx={hrFieldSx} />
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2 }}><Button variant="outlined" color="inherit" sx={btn} onClick={() => setDecideOpen(false)}>Cancel</Button><Button variant="contained" sx={btn} onClick={decide}>Submit</Button></DialogActions>
+        <DialogActions sx={{ px: 3, py: 2 }}><Button variant="outlined" color="inherit" sx={btn} onClick={() => setDecideOpen(false)}>Cancel</Button><Button variant="contained" sx={btn} onClick={decide} disabled={busy}>Submit</Button></DialogActions>
       </Dialog>
     </Box>
   );

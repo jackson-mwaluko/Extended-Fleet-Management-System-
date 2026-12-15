@@ -6,7 +6,7 @@
  * Every text size is a plain number from the shared TYPE scale, so the page
  * follows the person's Text size setting.
  */
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Box, Card, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Button, Stack, TextField, DialogContent, MenuItem, Skeleton,
 } from '@mui/material';
@@ -72,16 +72,20 @@ export default function TeamAttendance() {
   const { user } = useAuth();
   const canManage = can(user, 'attendance.team.manage') || can(user, 'attendance.hr.manage');
   const canOt = canApproveOvertime(user);
+  const canReviewHr = canOt && can(user, 'attendance.hr.manage');
   const tabs = ['Day board', ...(canManage ? ['Corrections'] : []), ...(canOt ? ['Overtime'] : [])];
   const [tab, setTab] = useState(0);
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [rows, setRows] = useState([]);
   const [corrections, setCorrections] = useState([]);
   const [overtime, setOvertime] = useState([]);
+  const [overtimeStage, setOvertimeStage] = useState('MANAGER');
+  const overtimeLoad = useRef(0);
   const [seen, setSeen] = useState({}); // which queues have been loaded, for the approvals figure
   const [loading, setLoading] = useState(true);
   const [entry, setEntry] = useState(null);
-  const [review, setReview] = useState(null); // { kind:'correction'|'overtime', item }
+  const [review, setReview] = useState(null);
+  const [savingOvertime, setSavingOvertime] = useState(false);
   const [proof, setProof] = useState(null); // the record whose selfies are open
 
   const label = tabs[tab];
@@ -90,9 +94,19 @@ export default function TeamAttendance() {
     setLoading(true);
     if (label === 'Day board') api.get(`/attendance/day?date=${date}`).then((r) => setRows(r.data?.data || [])).catch(() => setRows([])).finally(() => setLoading(false));
     else if (label === 'Corrections') api.get('/attendance/corrections/queue?stage=SUPERVISOR').then((r) => setCorrections(r.data?.data || [])).catch(() => setCorrections([])).finally(() => { setSeen((s) => ({ ...s, corrections: true })); setLoading(false); });
-    else if (label === 'Overtime') api.get('/attendance/overtime/queue?stage=MANAGER').then((r) => setOvertime(r.data?.data || [])).catch(() => setOvertime([])).finally(() => { setSeen((s) => ({ ...s, overtime: true })); setLoading(false); });
+    else if (label === 'Overtime') {
+      const request = ++overtimeLoad.current;
+      api.get(`/attendance/overtime/queue?stage=${overtimeStage}`)
+        .then((r) => { if (request === overtimeLoad.current) setOvertime(r.data?.data || []); })
+        .catch(() => { if (request === overtimeLoad.current) setOvertime([]); })
+        .finally(() => {
+          if (request !== overtimeLoad.current) return;
+          setSeen((s) => ({ ...s, overtime: true }));
+          setLoading(false);
+        });
+    }
     else setLoading(false);
-  }, [label, date]);
+  }, [label, date, overtimeStage]);
   useEffect(load, [load]);
 
   const saveEntry = async () => {
@@ -106,12 +120,24 @@ export default function TeamAttendance() {
   };
 
   const decideCorrection = async (id, decision) => {
-    try { await api.post(`/attendance/corrections/${id}/decide`, { stage: 'SUPERVISOR', decision }); toast.success(`Correction ${decision.toLowerCase()}`); setReview(null); load(); }
+    try { await api.post(`/attendance/corrections/${id}/decide`, { stage: 'SUPERVISOR', decision }); toast.success(`Correction ${decision.toLowerCase()}`); load(); }
     catch (e) { toast.error(e.response?.data?.message || 'Action failed'); }
   };
-  const decideOvertime = async (id, decision) => {
-    try { await api.post(`/attendance/overtime/${id}/decide`, { stage: 'MANAGER', decision }); toast.success(`Overtime ${decision.toLowerCase()}`); setReview(null); load(); }
+  const openOvertime = (item, decision) => {
+    const pending = item.approvals?.filter((step) => step.decision === 'PENDING');
+    setReview({ item, decision, stage: overtimeStage, needsRate: decision === 'APPROVED' && pending?.length === 1, rate: item.hourlyRate ?? '' });
+  };
+  const decideOvertime = async () => {
+    setSavingOvertime(true);
+    try {
+      const { item, decision, stage, needsRate, rate } = review;
+      const r = await api.post(`/attendance/overtime/${item.id}/decide`, { stage, decision, ...(needsRate && { hourlyRate: Number(rate) }) });
+      toast.success(r.data?.data?.status === 'PENDING_HR' ? 'Overtime sent to HR for review' : `Overtime ${decision.toLowerCase()}`);
+      setReview(null);
+      load();
+    }
     catch (e) { toast.error(e.response?.data?.message || 'Action failed'); }
+    finally { setSavingOvertime(false); }
   };
 
   const day = daySummary(rows);
@@ -221,6 +247,17 @@ export default function TeamAttendance() {
           {label === 'Overtime' && (
             <>
               <PanelTitle icon={OvertimeIcon} title="Overtime" subtitle="Overtime requests waiting for your approval." />
+              {canReviewHr && (
+                <TextField select label="Approval stage" value={overtimeStage} size="small" onChange={(event) => {
+                  ++overtimeLoad.current;
+                  setOvertime([]);
+                  setLoading(true);
+                  setOvertimeStage(event.target.value);
+                }} sx={{ ...hrFieldSx, minWidth: 190, mb: 2 }}>
+                  <MenuItem value="MANAGER">Manager review</MenuItem>
+                  <MenuItem value="HR">HR review</MenuItem>
+                </TextField>
+              )}
               {loading ? loadingRows
                 : overtime.length === 0 ? <Empty>No pending overtime.</Empty>
                   : (
@@ -233,7 +270,7 @@ export default function TeamAttendance() {
                             <TableCell><Who employee={o.employee} /></TableCell>
                             <TableCell><TagPill tone="primary">{String(o.type || '').replace(/_/g, ' ')}</TagPill></TableCell>
                             <TableCell align="right">{hrs(o.hours)}</TableCell>
-                            <TableCell align="right">{approveReject(() => decideOvertime(o.id, 'REJECTED'), () => decideOvertime(o.id, 'APPROVED'))}</TableCell>
+                            <TableCell align="right">{approveReject(() => openOvertime(o, 'REJECTED'), () => openOvertime(o, 'APPROVED'))}</TableCell>
                           </TableRow>
                         ))}</TableBody>
                       </Table>
@@ -260,6 +297,29 @@ export default function TeamAttendance() {
           )}
         </DialogContent>
         <DialogActions><Button onClick={() => setEntry(null)} sx={hrButtonSx}>Cancel</Button><Button variant="contained" disabled={!entry?.employeeId} onClick={saveEntry} sx={hrButtonSx}>Save</Button></DialogActions>
+      </Dialog>
+      <Dialog open={!!review} onClose={() => { if (!savingOvertime) setReview(null); }} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontSize: TYPE.section, fontWeight: 850 }}>{review?.decision === 'REJECTED' ? 'Reject overtime' : 'Approve overtime'}</DialogTitle>
+        <DialogContent sx={dialogText}>
+          {review && (
+            <Stack spacing={2} sx={{ mt: 1 }}>
+              <Box>{name(review.item.employee)} · {hrs(review.item.hours)} hours</Box>
+              {review.needsRate && (
+                <TextField autoFocus fullWidth required label="Base hourly rate" type="number" size="small" value={review.rate}
+                  inputProps={{ min: 0.01, step: 0.01 }}
+                  onChange={(event) => setReview({ ...review, rate: event.target.value })}
+                  helperText={`Use the payroll currency. The ${Number(review.item.multiplier)}× overtime multiplier is applied automatically.`} />
+              )}
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setReview(null)} disabled={savingOvertime} sx={hrButtonSx}>Cancel</Button>
+          <Button variant="contained" color={review?.decision === 'REJECTED' ? 'error' : 'primary'} onClick={decideOvertime}
+            disabled={savingOvertime || (review?.needsRate && !(Number(review.rate) >= 0.01))} sx={hrButtonSx}>
+            {review?.decision === 'REJECTED' ? 'Reject' : 'Approve'}
+          </Button>
+        </DialogActions>
       </Dialog>
       <PunchProofDialog record={proof} onClose={() => setProof(null)} />
     </Box>

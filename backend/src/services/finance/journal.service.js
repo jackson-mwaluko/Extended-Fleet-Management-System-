@@ -33,6 +33,7 @@ import { PAYROLL_POSTING_KEYS, LIABILITY } from '../payroll/finance.service.js';
 import { postingMap } from '../payments/categories.js';
 import { applyClaimAccounts, loadClaimDocs, loadInsuranceDocs } from '../insurance/accounting.js';
 import { applyStockReceiptAccounts, loadStockDocs, serviceLegs, stockLegs } from '../stores/accounting.js';
+import { invoiceCancellationDate, issuedInvoiceWhere } from './invoicePosting.js';
 
 // Accounts only manual journals use (fixed assets, loans, capital, accruals…),
 // with where each sits in the statements.
@@ -108,12 +109,15 @@ function entry(doc, date, memo, currency, legs) {
 export function buildJournal(docs, { from = null, to = null } = {}) {
   const out = [];
   for (const i of docs.invoices || []) {
-    out.push(...entry(`INVOICE:${i.id}`, i.issueDate, `Invoice ${i.number} · ${i.customerName}`, i.currency, [
+    const legs = [
       { key: 'AR', side: 'D', amount: i.total },
       // Revenue is what the customer is billed: the subtotal after any discount.
       { key: 'REVENUE', side: 'C', amount: Number(i.subtotal) - Number(i.discountAmount || 0) },
       { key: 'TAX_OUTPUT', side: 'C', amount: i.taxAmount },
-    ]));
+    ];
+    out.push(...entry(`INVOICE:${i.id}`, i.issueDate, `Invoice ${i.number} · ${i.customerName}`, i.currency, legs));
+    const cancelledAt = invoiceCancellationDate(i);
+    if (cancelledAt) out.push(...entry(`INVOICE_CANCEL:${i.id}`, cancelledAt, `Cancelled invoice ${i.number}`, i.currency, legs.map((leg) => ({ ...leg, side: leg.side === 'D' ? 'C' : 'D' }))));
   }
   for (const r of docs.receipts || []) {
     const cash = r.accountId ? `CASH:${r.accountId}` : 'SUSPENSE';
@@ -186,6 +190,13 @@ export function buildJournal(docs, { from = null, to = null } = {}) {
     out.push(...entry(`CASH:${c.id}`, c.txnDate, c.description, c.currency, [
       { key: `CASH:${c.accountId}`, side: c.direction === 'IN' ? 'D' : 'C', amount: c.amount },
       { key: 'SUSPENSE', side: c.direction === 'IN' ? 'C' : 'D', amount: c.amount },
+    ]));
+  }
+  for (const c of docs.manualCashReversals || []) {
+    const cashIn = c.direction === 'IN';
+    out.push(...entry(`CASH_REVERSAL:${c.sourceId}`, c.txnDate, c.description, c.currency, [
+      { key: `CASH:${c.accountId}`, side: cashIn ? 'D' : 'C', amount: c.amount },
+      { key: 'SUSPENSE', side: cashIn ? 'C' : 'D', amount: c.amount },
     ]));
   }
   // Manual journals: posted as entered once approved; a reversal posts the mirror on its day.
@@ -280,41 +291,41 @@ export function applyGl(lines, glMap) {
 }
 
 /** Load every postable document in a window for the given companies. */
-export async function loadJournalDocs(companyWhere, from, to) {
+export async function loadJournalDocs(companyWhere, from, to, db = prisma) {
   const range = { gte: from, lte: to };
   const [invoices, receipts, bills, payments, expenses, fuel, tripExpenses, earnings, depot, cash] = await Promise.all([
-    prisma.finInvoice.findMany({ where: { ...companyWhere, status: { notIn: ['DRAFT', 'APPROVED', 'CANCELLED'] }, issueDate: range } }),
-    prisma.finReceipt.findMany({ where: { ...companyWhere, OR: [{ receivedAt: range }, { reversedAt: range }] } }),
-    prisma.finSupplierBill.findMany({ where: { ...companyWhere, status: { in: ['APPROVED', 'PARTIALLY_PAID', 'PAID'] }, billDate: range } }),
-    prisma.finSupplierPayment.findMany({ where: { ...companyWhere, OR: [{ paidAt: range }, { reversedAt: range }] } }),
-    prisma.finExpense.findMany({ where: { ...companyWhere, status: { in: ['APPROVED', 'REVERSED'] }, OR: [{ expenseDate: range }, { reversedAt: range }] } }),
-    prisma.fuelTransaction.findMany({ where: { ...companyWhere, filledAt: range } }),
-    prisma.tripExpense.findMany({ where: { ...companyWhere, status: { in: APPROVED_PAYABLE }, OR: [{ expenseDate: range }, { expenseDate: null, createdAt: range }] } }),
-    prisma.fleetEarning.findMany({ where: { ...companyWhere, status: { in: APPROVED_PAYABLE }, createdAt: range } }),
-    prisma.fuelDepotMovement.findMany({ where: { ...companyWhere, type: { in: ['RECEIPT', 'DIP_ADJUSTMENT'] }, movedAt: range }, include: { depot: { select: { currency: true } } } }).catch(() => []),
-    prisma.finCashTransaction.findMany({ where: { ...companyWhere, sourceType: { in: ['MANUAL', 'TRANSFER'] }, txnDate: range } }),
+    db.finInvoice.findMany({ where: { AND: [companyWhere, issuedInvoiceWhere, { OR: [{ issueDate: range }, { status: 'CANCELLED', updatedAt: range }] }] } }),
+    db.finReceipt.findMany({ where: { ...companyWhere, OR: [{ receivedAt: range }, { reversedAt: range }] } }),
+    db.finSupplierBill.findMany({ where: { ...companyWhere, status: { in: ['APPROVED', 'PARTIALLY_PAID', 'PAID'] }, billDate: range } }),
+    db.finSupplierPayment.findMany({ where: { ...companyWhere, OR: [{ paidAt: range }, { reversedAt: range }] } }),
+    db.finExpense.findMany({ where: { ...companyWhere, status: { in: ['APPROVED', 'REVERSED'] }, OR: [{ expenseDate: range }, { reversedAt: range }] } }),
+    db.fuelTransaction.findMany({ where: { ...companyWhere, filledAt: range } }),
+    db.tripExpense.findMany({ where: { ...companyWhere, status: { in: APPROVED_PAYABLE }, OR: [{ expenseDate: range }, { expenseDate: null, createdAt: range }] } }),
+    db.fleetEarning.findMany({ where: { ...companyWhere, status: { in: APPROVED_PAYABLE }, createdAt: range } }),
+    db.fuelDepotMovement.findMany({ where: { ...companyWhere, type: { in: ['RECEIPT', 'DIP_ADJUSTMENT'] }, movedAt: range }, include: { depot: { select: { currency: true } } } }).catch(() => []),
+    db.finCashTransaction.findMany({ where: { ...companyWhere, sourceType: { in: ['MANUAL', 'TRANSFER', 'REVERSAL'] }, txnDate: range } }),
   ]);
   // Company fines, and a driver's fine the company paid and recovers through payroll (a recovery plan exists).
-  const recoveredFines = await prisma.employeeDeductionAssignment.findMany({ where: { ...companyWhere, sourceType: 'FINE' }, select: { sourceId: true } }).catch(() => []);
+  const recoveredFines = await db.employeeDeductionAssignment.findMany({ where: { ...companyWhere, sourceType: 'FINE' }, select: { sourceId: true } }).catch(() => []);
   const recoveredFineIds = [...new Set(recoveredFines.map((x) => x.sourceId).filter(Boolean))];
   const [fines, recoveries] = await Promise.all([
-    prisma.fine.findMany({ where: { ...companyWhere, createdAt: range, status: { not: 'CANCELLED' }, approvalStatus: { notIn: ['REJECTED', 'DRAFT'] }, OR: [{ responsibleParty: 'COMPANY' }, ...(recoveredFineIds.length ? [{ id: { in: recoveredFineIds } }] : [])] } }).catch(() => []),
-    prisma.fuelLossRecovery.findMany({ where: { ...companyWhere, createdAt: range, source: { not: 'PAYROLL' } }, include: { lossCase: { select: { number: true, currency: true } } } }).catch(() => []),
+    db.fine.findMany({ where: { ...companyWhere, createdAt: range, status: { not: 'CANCELLED' }, approvalStatus: { notIn: ['REJECTED', 'DRAFT'] }, OR: [{ responsibleParty: 'COMPANY' }, ...(recoveredFineIds.length ? [{ id: { in: recoveredFineIds } }] : [])] } }).catch(() => []),
+    db.fuelLossRecovery.findMany({ where: { ...companyWhere, createdAt: range, source: { not: 'PAYROLL' } }, include: { lossCase: { select: { number: true, currency: true } } } }).catch(() => []),
   ]);
   // Read through an async wrapper: a server whose Prisma client predates the
-  // manual-journals table has no prisma.finJournalEntry, and that must cost
+  // manual-journals table has no db.finJournalEntry, and that must cost
   // only the journals, never the whole report.
-  const manualJournals = await (async () => prisma.finJournalEntry.findMany({ where: { ...companyWhere, status: { in: ['POSTED', 'REVERSED'] }, OR: [{ entryDate: range }, { reversedAt: range }] } }))().catch(() => []);
-  const payroll = await loadPayrollDocs(companyWhere, range).catch(() => ({ payrollJournals: [], payrollLiabilities: [], payrollBatches: [] }));
-  const paymentDocs = await loadPaymentRequestDocs(companyWhere, range).catch(() => ({ paymentRequests: [], paymentExecutions: [] }));
-  const insuranceDocs = await loadInsuranceDocs(companyWhere, range).catch(() => ({ insuranceAccruals: [], insuranceRecognitions: [], insuranceCancellations: [] }));
-  const claimDocs = await loadClaimDocs(companyWhere, range).catch(() => ({ claimApprovals: [], claimSettlements: [], claimWriteOffs: [] }));
-  const insuredBills = await applyClaimAccounts(bills).catch(() => bills);
-  const claimBills = await applyStockReceiptAccounts(insuredBills).catch(() => insuredBills);
-  const stockDocs = await loadStockDocs(companyWhere, range).catch(() => ({ stockMovements: [], grnServiceLines: [] }));
+  const manualJournals = await (async () => db.finJournalEntry.findMany({ where: { ...companyWhere, status: { in: ['POSTED', 'REVERSED'] }, OR: [{ entryDate: range }, { reversedAt: range }] } }))().catch(() => []);
+  const payroll = await loadPayrollDocs(companyWhere, range, db).catch(() => ({ payrollJournals: [], payrollLiabilities: [], payrollBatches: [] }));
+  const paymentDocs = await loadPaymentRequestDocs(companyWhere, range, db).catch(() => ({ paymentRequests: [], paymentExecutions: [] }));
+  const insuranceDocs = await loadInsuranceDocs(companyWhere, range, new Date(), db).catch(() => ({ insuranceAccruals: [], insuranceRecognitions: [], insuranceCancellations: [] }));
+  const claimDocs = await loadClaimDocs(companyWhere, range, db).catch(() => ({ claimApprovals: [], claimSettlements: [], claimWriteOffs: [] }));
+  const insuredBills = await applyClaimAccounts(bills, db).catch(() => bills);
+  const claimBills = await applyStockReceiptAccounts(insuredBills, db).catch(() => insuredBills);
+  const stockDocs = await loadStockDocs(companyWhere, range, db).catch(() => ({ stockMovements: [], grnServiceLines: [] }));
   const [vehicles, trips] = await Promise.all([
-    prisma.vehicle.findMany({ where: { id: { in: [...new Set([...fuel, ...fines].map((f) => f.vehicleId).filter(Boolean))] } }, select: { id: true, registrationNumber: true } }),
-    prisma.trip.findMany({ where: { id: { in: [...new Set([...fuel, ...tripExpenses].map((f) => f.tripId).filter(Boolean))] } }, select: { id: true, number: true } }),
+    db.vehicle.findMany({ where: { id: { in: [...new Set([...fuel, ...fines].map((f) => f.vehicleId).filter(Boolean))] } }, select: { id: true, registrationNumber: true } }),
+    db.trip.findMany({ where: { id: { in: [...new Set([...fuel, ...tripExpenses].map((f) => f.tripId).filter(Boolean))] } }, select: { id: true, number: true } }),
   ]);
   const reg = new Map(vehicles.map((v) => [v.id, v.registrationNumber]));
   const tno = new Map(trips.map((t) => [t.id, t.number]));
@@ -323,6 +334,13 @@ export async function loadJournalDocs(companyWhere, from, to) {
     const row = transfers.get(t.transferGroup) || { group: t.transferGroup, txnDate: t.txnDate, description: t.description, currency: t.currency, amount: Number(t.amount) };
     if (t.direction === 'OUT') row.fromAccountId = t.accountId; else row.toAccountId = t.accountId;
     transfers.set(t.transferGroup, row);
+  }
+  const cashReversals = cash.filter((row) => row.sourceType === 'REVERSAL' && row.sourceId);
+  const manualIds = new Set(cash.filter((row) => row.sourceType === 'MANUAL').map((row) => row.id));
+  const earlierSources = [...new Set(cashReversals.map((row) => row.sourceId).filter((id) => !manualIds.has(id)))];
+  if (earlierSources.length) {
+    const originals = await db.finCashTransaction.findMany({ where: { ...companyWhere, sourceType: 'MANUAL', id: { in: earlierSources } }, select: { id: true } });
+    for (const row of originals) manualIds.add(row.id);
   }
   return {
     invoices, receipts, bills: claimBills, payments, expenses,
@@ -333,6 +351,7 @@ export async function loadJournalDocs(companyWhere, from, to) {
     depotAdjustments: depot.filter((d) => d.type === 'DIP_ADJUSTMENT' && Number(d.totalCost) !== 0).map((d) => ({ ...d, currency: d.depot.currency })),
     transfers: [...transfers.values()].filter((t) => t.fromAccountId && t.toAccountId),
     manualCash: cash.filter((x) => x.sourceType === 'MANUAL'),
+    manualCashReversals: cashReversals.filter((row) => manualIds.has(row.sourceId)),
     fines: fines.map((f) => ({ ...f, vehicle: reg.get(f.vehicleId) })),
     manualJournals,
     lossRecoveries: recoveries.map((x) => ({ ...x, caseNumber: x.lossCase?.number, currency: x.lossCase?.currency || 'TZS' })),
@@ -348,13 +367,13 @@ export async function loadJournalDocs(companyWhere, from, to) {
  * Payment requests approved or cancelled in the window, and payments made or
  * reversed in it, with each category's accounts for its company.
  */
-export async function loadPaymentRequestDocs(companyWhere, range) {
-  const steps = await prisma.paymentStatusHistory.findMany({ where: { ...companyWhere, action: { in: ['APPROVED', 'CANCEL'] }, createdAt: range }, include: { request: true } });
+export async function loadPaymentRequestDocs(companyWhere, range, db = prisma) {
+  const steps = await db.paymentStatusHistory.findMany({ where: { ...companyWhere, action: { in: ['APPROVED', 'CANCEL'] }, createdAt: range }, include: { request: true } });
   const [executions, reversals] = await Promise.all([
-    prisma.paymentExecution.findMany({ where: { ...companyWhere, paymentDate: range }, include: { request: true } }),
-    prisma.paymentReversal.findMany({ where: { ...companyWhere, reversalDate: range, executionId: { not: null } } }),
+    db.paymentExecution.findMany({ where: { ...companyWhere, paymentDate: range }, include: { request: true } }),
+    db.paymentReversal.findMany({ where: { ...companyWhere, reversalDate: range, executionId: { not: null } } }),
   ]);
-  const reversedExec = reversals.length ? await prisma.paymentExecution.findMany({ where: { id: { in: reversals.map((r) => r.executionId) } }, include: { request: true } }) : [];
+  const reversedExec = reversals.length ? await db.paymentExecution.findMany({ where: { id: { in: reversals.map((r) => r.executionId) } }, include: { request: true } }) : [];
   const companies = [...new Set([...steps.map((s) => s.request.companyId), ...executions.map((e) => e.companyId), ...reversedExec.map((e) => e.companyId)])];
   const maps = new Map(await Promise.all(companies.map(async (c) => [c, await postingMap(c)])));
   const accountsOf = (req) => {
@@ -371,7 +390,7 @@ export async function loadPaymentRequestDocs(companyWhere, range) {
     byRequest.set(r.id, row);
   }
   const allExec = [...new Map([...executions, ...reversedExec].map((e) => [e.id, e])).values()];
-  const cash = allExec.length ? await prisma.finCashTransaction.findMany({ where: { sourceType: 'PAYMENT_REQUEST', sourceId: { in: allExec.map((e) => e.id) } }, select: { sourceId: true, accountId: true } }) : [];
+  const cash = allExec.length ? await db.finCashTransaction.findMany({ where: { sourceType: 'PAYMENT_REQUEST', sourceId: { in: allExec.map((e) => e.id) } }, select: { sourceId: true, accountId: true } }) : [];
   const accountOf = new Map(cash.map((c) => [c.sourceId, c.accountId]));
   const reversedAt = new Map(reversals.map((r) => [r.executionId, r.reversalDate]));
   const inRange = (d) => d && new Date(d) >= new Date(range.gte) && new Date(d) <= new Date(range.lte);
@@ -386,17 +405,17 @@ export async function loadPaymentRequestDocs(companyWhere, range) {
 }
 
 /** Payroll journals posted or reversed in the window, and payroll payments made in it. */
-async function loadPayrollDocs(companyWhere, range) {
-  const reversed = await prisma.payrollRun.findMany({ where: { ...companyWhere, reversedAt: range }, select: { id: true } });
-  const journals = await prisma.payrollJournal.findMany({
+async function loadPayrollDocs(companyWhere, range, db = prisma) {
+  const reversed = await db.payrollRun.findMany({ where: { ...companyWhere, reversedAt: range }, select: { id: true } });
+  const journals = await db.payrollJournal.findMany({
     where: { ...companyWhere, OR: [{ postingDate: range }, ...(reversed.length ? [{ payrollRunId: { in: reversed.map((r) => r.id) } }] : [])] },
     include: { lines: true },
   });
-  const runs = await prisma.payrollRun.findMany({ where: { id: { in: journals.map((j) => j.payrollRunId) } }, select: { id: true, reference: true, reversedAt: true } });
+  const runs = await db.payrollRun.findMany({ where: { id: { in: journals.map((j) => j.payrollRunId) } }, select: { id: true, reference: true, reversedAt: true } });
   const runOf = new Map(runs.map((r) => [r.id, r]));
   const [payrollLiabilities, payrollBatches] = await Promise.all([
-    prisma.payrollLiability.findMany({ where: { ...companyWhere, status: { in: ['PAID', 'RECONCILED'] }, paidAt: range } }),
-    prisma.payrollPaymentBatch.findMany({ where: { ...companyWhere, status: 'PAID', paidAt: range } }),
+    db.payrollLiability.findMany({ where: { ...companyWhere, status: { in: ['PAID', 'RECONCILED'] }, paidAt: range } }),
+    db.payrollPaymentBatch.findMany({ where: { ...companyWhere, status: 'PAID', paidAt: range } }),
   ]);
   return {
     payrollJournals: journals.map((j) => ({ ...j, runReference: runOf.get(j.payrollRunId)?.reference, reversedAt: runOf.get(j.payrollRunId)?.reversedAt || null })),

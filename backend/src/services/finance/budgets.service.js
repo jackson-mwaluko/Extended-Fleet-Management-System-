@@ -28,6 +28,7 @@ import { POSTING_KEYS } from './journal.service.js';
 import { classify, loadBooks } from './statements.service.js';
 import { converterFor } from './ledger.service.js';
 import { postingMap } from '../payments/categories.js';
+import { customAccountDetails, customAccountKey } from './glAccounts.service.js';
 
 export const BUDGET_STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'SUPERSEDED'];
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
@@ -37,17 +38,22 @@ const PENDING_REQUEST = ['SUBMITTED', 'PENDING_FINANCE_MANAGER', 'PENDING_GENERA
 const DEAD_BILL = ['REJECTED', 'CANCELLED'];
 
 /** The accounts a budget can hold: every income and expense posting key. */
-export function budgetAccounts() {
-  return POSTING_KEYS.map(([key]) => ({ key, ...classify(key) }))
+export function budgetAccounts(custom = []) {
+  return [...POSTING_KEYS.map(([key]) => ({ key, ...classify(key) })), ...custom.map((account) => ({ key: customAccountKey(account.id), ...customAccountDetails(account) }))]
     .filter((a) => a.type === 'INCOME' || a.type === 'EXPENSE')
     .map((a) => ({ key: a.key, label: a.label, type: a.type, group: a.group }));
 }
-const ACCOUNT_BY_KEY = () => new Map(budgetAccounts().map((a) => [a.key, a]));
+export async function loadBudgetAccounts(companyWhere) {
+  const custom = await prisma.finGlAccount.findMany({ where: { ...companyWhere, type: { in: ['INCOME', 'EXPENSE'] } }, select: { id: true, name: true, type: true } });
+  return budgetAccounts(custom);
+}
+
+const accountIndex = (accounts) => new Map(accounts.map((a) => [a.key, a]));
 
 /** Validate lines: [{ accountKey, month, amount, note }] (pure). Zero lines are dropped. */
-export function cleanLines(lines) {
+export function cleanLines(lines, accountList = budgetAccounts()) {
   if (!Array.isArray(lines)) throw ApiError.badRequest('Lines must be a list');
-  const accounts = ACCOUNT_BY_KEY();
+  const accounts = accountIndex(accountList);
   const seen = new Set();
   const out = [];
   for (const l of lines) {
@@ -67,15 +73,15 @@ export function cleanLines(lines) {
 }
 
 /** Signed P&L amount per account per month of a year from journal lines (pure): income and expense both positive. */
-export function actualsByMonth(lines, year) {
-  const accounts = ACCOUNT_BY_KEY();
+export function actualsByMonth(lines, year, accountList = budgetAccounts()) {
+  const accounts = accountIndex(accountList);
   const out = new Map();
   for (const l of lines) {
     const a = accounts.get(l.key);
     if (!a) continue;
     const d = new Date(l.date);
-    if (d.getFullYear() !== year) continue;
-    const m = d.getMonth() + 1;
+    if (d.getUTCFullYear() !== year) continue;
+    const m = d.getUTCMonth() + 1;
     const v = a.type === 'INCOME' ? D(l.cr).minus(D(l.dr)) : D(l.dr).minus(D(l.cr));
     const row = out.get(l.key) || {};
     row[m] = round2(D(row[m] || 0).plus(v));
@@ -86,10 +92,10 @@ export function actualsByMonth(lines, year) {
 
 /** How far into the year the report counts actuals: 0 for a future year, 12 for a past one. */
 export function monthsElapsed(year, now = new Date()) {
-  const y = now.getFullYear();
+  const y = now.getUTCFullYear();
   if (year < y) return 12;
   if (year > y) return 0;
-  return now.getMonth() + 1;
+  return now.getUTCMonth() + 1;
 }
 
 /**
@@ -97,8 +103,8 @@ export function monthsElapsed(year, now = new Date()) {
  * budgetLines: [{ accountKey, month, amount }]; actuals: Map key → { month: amount };
  * committed: Map key → amount. elapsed: months counted (the current one included).
  */
-export function budgetReport(budgetLines, actuals, committed, elapsed) {
-  const accounts = ACCOUNT_BY_KEY();
+export function budgetReport(budgetLines, actuals, committed, elapsed, accountList = budgetAccounts()) {
+  const accounts = accountIndex(accountList);
   const plan = new Map();
   for (const l of budgetLines) {
     const row = plan.get(l.accountKey) || {};
@@ -181,17 +187,20 @@ async function commitmentsByAccount(companyId, convert) {
 }
 
 /** The full report for one budget version. */
-export async function budgetVsActual(budget, { now = new Date() } = {}) {
+export async function budgetVsActual(budget, { now = new Date(), accountList } = {}) {
   const year = budget.fiscalYear;
   const { convert, currency } = await converterFor(budget.companyId, budget.currency);
   const elapsed = monthsElapsed(year, now);
+  const currentYear = now.getUTCFullYear();
+  const cutoff = year === currentYear ? now : new Date(Date.UTC(year + 1, 0, 1) - 1);
   const books = elapsed > 0
-    ? await loadBooks({ companyId: budget.companyId }, { to: new Date(year, 11, 31, 23, 59, 59, 999), convert })
+    ? await loadBooks({ companyId: budget.companyId }, { to: cutoff, convert })
     : { lines: [], unconverted: {} };
-  const actuals = actualsByMonth(books.lines, year);
+  const accounts = accountList || await loadBudgetAccounts({ companyId: budget.companyId });
+  const actuals = actualsByMonth(books.lines, year, accounts);
   // Commitments only matter for the year in progress.
-  const commitments = year === now.getFullYear() ? await commitmentsByAccount(budget.companyId, convert) : { byAccount: new Map(), unconverted: {} };
-  const report = budgetReport(budget.lines || [], actuals, commitments.byAccount, elapsed);
+  const commitments = year === currentYear ? await commitmentsByAccount(budget.companyId, convert) : { byAccount: new Map(), unconverted: {} };
+  const report = budgetReport(budget.lines || [], actuals, commitments.byAccount, elapsed, accounts);
   return {
     currency, year, elapsed,
     ...report,
@@ -218,6 +227,7 @@ export async function createBudget({ companyId, fiscalYear, name, assumptions, o
   if (!yearOk(year)) throw ApiError.badRequest('Choose a year');
   let lines = [];
   let copiedInputs = null;
+  const accounts = start === 'BLANK' ? budgetAccounts() : await loadBudgetAccounts({ companyId });
   if (start === 'COPY') {
     if (!basedOnId) throw ApiError.badRequest('Choose the version to copy');
     const src = await loadBudget(basedOnId);
@@ -229,7 +239,7 @@ export async function createBudget({ companyId, fiscalYear, name, assumptions, o
     if (!Number.isFinite(uplift) || uplift < -100 || uplift > 500) throw ApiError.badRequest('The change must be between -100% and 500%');
     const { convert } = await converterFor(companyId);
     const books = await loadBooks({ companyId }, { to: new Date(year - 1, 11, 31, 23, 59, 59, 999), convert });
-    const act = actualsByMonth(books.lines, year - 1);
+    const act = actualsByMonth(books.lines, year - 1, accounts);
     for (const [key, months] of act) {
       for (const [m, v] of Object.entries(months)) {
         const amount = round2(Math.max(0, v) * (1 + uplift / 100));
@@ -249,7 +259,7 @@ export async function createBudget({ companyId, fiscalYear, name, assumptions, o
         ...(copiedInputs ? { builderInputs: copiedInputs } : {}),
       },
     });
-    if (lines.length) await tx.finBudgetLine.createMany({ data: cleanLines(lines).map((l) => ({ ...l, budgetId: b.id })) });
+    if (lines.length) await tx.finBudgetLine.createMany({ data: cleanLines(lines, accounts).map((l) => ({ ...l, budgetId: b.id })) });
     return b;
   });
 }
@@ -261,7 +271,7 @@ export async function createBudget({ companyId, fiscalYear, name, assumptions, o
  */
 export async function updateBudget(budget, { name, assumptions, ownerId, lines, baseUpdatedAt }) {
   if (budget.status !== 'DRAFT') throw ApiError.conflict('Only a draft can be changed: make a new version instead');
-  const clean = lines === undefined ? null : cleanLines(lines);
+  const clean = lines === undefined ? null : cleanLines(lines, await loadBudgetAccounts({ companyId: budget.companyId }));
   const base = baseUpdatedAt ? new Date(baseUpdatedAt) : null;
   if (base && Number.isNaN(base.getTime())) throw ApiError.badRequest('baseUpdatedAt is not a valid date');
   return prisma.$transaction(async (tx) => {

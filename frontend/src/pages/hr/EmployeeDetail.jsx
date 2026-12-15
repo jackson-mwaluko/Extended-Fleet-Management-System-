@@ -563,9 +563,9 @@ export default function EmployeeDetail() {
 
   const openEdit = async () => {
     setMenu(null);
-    const safe = async (url) => { try { const { data } = await api.get(url); return data.data || []; } catch { return []; } };
+    const safe = async (url, config) => { try { const { data } = await (config ? api.get(url, config) : api.get(url)); return data.data || []; } catch { return []; } };
     const [companies, departments, branches, positions, jobGrades, employmentTypes, managers, fleetSetup] = await Promise.all([
-      safe('/companies'), safe('/departments'), safe('/hr/branches'), safe('/hr/positions'),
+      safe('/companies', { params: { view: 'switcher' } }), safe('/departments'), safe('/hr/branches'), safe('/hr/positions'),
       safe('/hr/job-grades'), safe('/hr/employment-types'), safe('/hr/employees/lookups/managers'), safe('/hr/employees/lookups/fleet-setup'),
     ]);
     const fleet = Array.isArray(fleetSetup) ? {} : fleetSetup;

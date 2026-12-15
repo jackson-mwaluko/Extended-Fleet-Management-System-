@@ -5,7 +5,7 @@
 import { ViewCurrencySelect } from './fxRates.jsx';
 import TripInvoiceDialog from './TripInvoiceDialog.jsx';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import LedgerIcon from '@mui/icons-material/MenuBookOutlined';
 import { ledgerFor } from './_books.jsx';
 import {
@@ -249,12 +249,13 @@ export default function Receivables() {
   const theme = useTheme();
   // ?tab=ready comes from the "Ready to bill" notice and the dashboard.
   const navigate = useNavigate();
+  const [search] = useSearchParams();
   const initialQ = (() => { try { return new URLSearchParams(window.location.search).get('q') || ''; } catch { return ''; } })();
   const [tab, setTab] = useState(() => { try { return new URLSearchParams(window.location.search).get('tab') === 'ready' && !initialQ ? 'ready' : 'invoices'; } catch { return 'invoices'; } });
   const [view, setView] = useState(() => { const v = (() => { try { return new URLSearchParams(window.location.search).get('view'); } catch { return null; } })(); return STATUS_VIEWS.some(([k]) => k === v) ? v : (initialQ ? 'all' : 'OPEN'); });
   const [q, setQ] = useState(initialQ);
   const [currency, setCurrency] = useState('');
-  const [openId, setOpenId] = useState(null);
+  const [openId, setOpenId] = useState(() => search.get('invoice'));
   const [selected, setSelected] = useState([]);
   const [creating, setCreating] = useState(false);
   const [billing, setBilling] = useState(false);

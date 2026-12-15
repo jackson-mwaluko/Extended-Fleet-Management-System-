@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { cached, invalidate } from '../utils/ttlCache.js';
 
 // Retired product modules — kept for route/API guards but never enabled in UI.
 export const RETIRED_MODULE_KEYS = ['treasury'];
@@ -18,7 +19,7 @@ export const moduleSettingKey = (moduleKey, companyId = null) => companyId
   : `module.${moduleKey}.enabled`;
 
 const CACHE_TTL_MS = 15_000;
-const cache = new Map();
+const CACHE_PREFIX = 'module-visibility:';
 
 const settingBoolean = (value, fallback = true) => {
   if (value == null) return fallback;
@@ -30,11 +31,11 @@ const settingBoolean = (value, fallback = true) => {
  * Company values override global product defaults. Missing values default true
  * so existing installations remain backward compatible after upgrading.
  */
-export async function getModuleVisibility(companyId = null) {
-  const cacheKey = companyId || 'GLOBAL';
-  const hit = cache.get(cacheKey);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+export function getModuleVisibility(companyId = null) {
+  return cached(`${CACHE_PREFIX}company:${companyId ?? ''}`, CACHE_TTL_MS, () => readModuleVisibility(companyId));
+}
 
+async function readModuleVisibility(companyId) {
   const globalKeys = MODULE_KEYS.map((key) => moduleSettingKey(key));
   const companyKeys = companyId ? MODULE_KEYS.map((key) => moduleSettingKey(key, companyId)) : [];
   const rows = await prisma.setting.findMany({
@@ -56,19 +57,22 @@ export async function getModuleVisibility(companyId = null) {
     value[key] = set == null ? value[parent] : settingBoolean(set, true);
   }
   for (const key of RETIRED_MODULE_KEYS) value[key] = false;
-  cache.set(cacheKey, { at: Date.now(), value });
   return value;
 }
 
 export function invalidateModuleVisibilityCache() {
-  cache.clear();
+  invalidate(CACHE_PREFIX);
 }
 
 /**
  * For background jobs: which companies have a module switched on?
  * Returns a predicate over companyId plus `any`, from one settings read.
  */
-export async function moduleEnabledResolver(moduleKey) {
+export function moduleEnabledResolver(moduleKey) {
+  return cached(`${CACHE_PREFIX}resolver:${moduleKey}`, CACHE_TTL_MS, () => readEnabledResolver(moduleKey));
+}
+
+async function readEnabledResolver(moduleKey) {
   const optIn = OPT_IN_MODULE_KEYS.has(moduleKey);
   const rows = await prisma.setting.findMany({
     where: { OR: [{ key: moduleSettingKey(moduleKey) }, { key: { startsWith: 'company.', endsWith: `.module.${moduleKey}.enabled` } }] },

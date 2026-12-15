@@ -54,9 +54,6 @@ export const createDocumentPaymentRequest = asyncHandler(async (req, res) => {
   const cover = await prisma.insurancePolicyAsset.findFirst({ where: { complianceDocumentId: doc.id }, select: { policy: { select: { reference: true, policyNumber: true } } } }).catch(() => null);
   if (cover) throw ApiError.conflict(`This insurance comes from policy ${cover.policy.policyNumber || cover.policy.reference}: pay its premium from the policy's instalments in Insurance`);
   const b = req.body || {};
-  const open = await prisma.paymentRequest.findFirst({ where: { sourceRecordType: SOURCE, sourceRecordId: doc.id, status: { in: ['SUBMITTED', 'RETURNED', 'APPROVED', 'READY_FOR_PAYMENT', 'PARTIALLY_PAID'] }, deletedAt: null }, select: { number: true } });
-  // A second request while one is open is an additional amount (a penalty, a higher fee): it says so and goes one band higher.
-  if (open && b.additional !== true) throw ApiError.conflict(`${open.number} is already open for this document. Request it as an additional amount if more money is needed.`);
   const label = await documentLabel(doc);
   const category = categoryForComplianceDoc(doc);
   const row = await createPaymentRequest({
@@ -64,7 +61,7 @@ export const createDocumentPaymentRequest = asyncHandler(async (req, res) => {
     source: { type: SOURCE, id: doc.id, label, department: category === 'INSURANCE_PREMIUM' ? 'INSURANCE' : 'COMPLIANCE' },
     description: b.description || `${b.additional ? 'Additional amount for' : 'Renewal of'} ${pretty(doc.typeCode || doc.kind)}`,
     justification: b.justification || null, amount: b.amount, currency: b.currency || 'TZS',
-    dueDate: b.dueDate || doc.expiryDate || null, payee: b.payee || null, isEmergency: b.isEmergency === true, additional: !!open,
+    dueDate: b.dueDate || doc.expiryDate || null, payee: b.payee || null, isEmergency: b.isEmergency === true, additional: b.additional === true,
     documents: Array.isArray(b.documents) ? b.documents : [], actor: req.user,
   });
   res.status(201).json({ success: true, data: (await describeRequests([row], req.user))[0] });

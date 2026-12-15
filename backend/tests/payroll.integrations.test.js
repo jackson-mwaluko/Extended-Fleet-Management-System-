@@ -24,6 +24,7 @@ vi.mock('../src/config/prisma.js', () => {
     employeeDeductionAssignment: { findFirst: fn(), create: fn() },
   };
   db.$transaction = vi.fn(async (cb) => cb(db));
+  db.$queryRaw = vi.fn();
   return { default: db };
 });
 vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn() }));

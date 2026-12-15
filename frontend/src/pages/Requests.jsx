@@ -42,6 +42,7 @@ export default function Requests() {
   const [decision, setDecision] = useState(null); // { mode: 'approve'|'reject', request }
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
+  const intermediate = decision?.request.approval && decision.request.approval.done + 1 < decision.request.approval.total;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -60,8 +61,8 @@ export default function Requests() {
     if (decision.mode === 'reject' && !comment.trim()) { toast.error('Please add a reason for rejecting'); return; }
     setSaving(true);
     try {
-      await api.post(`/asset-requests/${decision.request.id}/${decision.mode}`, { comment }, { _silent: true });
-      toast.success(decision.mode === 'approve' ? 'Request approved & device assigned' : 'Request rejected');
+      const { data } = await api.post(`/asset-requests/${decision.request.id}/${decision.mode}`, { comment }, { _silent: true });
+      toast.success(decision.mode === 'reject' ? 'Request rejected' : data.data?.status === 'PENDING' ? 'Approval recorded. The next reviewer was notified.' : 'Request approved & device assigned');
       setDecision(null); setComment(''); load();
     } catch (e) {
       toast.error(e.response?.data?.message || 'Could not complete that action');
@@ -147,18 +148,19 @@ export default function Requests() {
 
                   <Grid item xs={6} md={2}>
                     <StatusChip value={r.status} />
+                    {r.status === 'PENDING' && r.approval?.next && <Typography variant="caption" color="text.secondary" display="block">Level {r.approval.done + 1} of {r.approval.total} · {r.approval.next}</Typography>}
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>{new Date(r.createdAt).toLocaleDateString()}</Typography>
                   </Grid>
 
                   <Grid item xs={6} md={2}>
                     <Stack direction="row" spacing={1} justifyContent="flex-end">
-                      {isApprover && r.status === 'PENDING' && (
+                      {(r.approval?.canAct ?? isApprover) && r.status === 'PENDING' && (
                         <>
                           <Button size="small" variant="contained" disableElevation color="success" startIcon={<CheckCircleIcon />} onClick={() => { setComment(''); setDecision({ mode: 'approve', request: r }); }} sx={btnSx}>Approve</Button>
                           <Button size="small" variant="outlined" color="error" startIcon={<CancelIcon />} onClick={() => { setComment(''); setDecision({ mode: 'reject', request: r }); }} sx={btnSx}>Reject</Button>
                         </>
                       )}
-                      {!isStaff && r.status === 'PENDING' && (
+                  {!isStaff && r.status === 'PENDING' && (
                         <Button size="small" color="error" onClick={() => cancelMine(r)} sx={btnSx}>Cancel</Button>
                       )}
                     </Stack>
@@ -183,7 +185,7 @@ export default function Requests() {
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             {decision?.request?.asset?.name} ({decision?.request?.asset?.assetCode}) for {fullName(decision?.request?.requester)}.
-            {decision?.mode === 'approve' ? ' Approving will assign this device to them and create a handover record.' : ''}
+            {decision?.mode === 'approve' ? intermediate ? 'The request goes to the next reviewer.' : ' Approving will assign this device to them and create a handover record.' : ''}
           </Typography>
           <TextField
             label={decision?.mode === 'approve' ? 'Note (optional)' : 'Reason for rejection'}
@@ -194,7 +196,7 @@ export default function Requests() {
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={() => setDecision(null)} sx={btnSx}>Cancel</Button>
           <Button variant="contained" disableElevation color={decision?.mode === 'approve' ? 'success' : 'error'} onClick={decide} disabled={saving} sx={{ borderRadius: 3, textTransform: 'none', fontWeight: 800 }}>
-            {saving ? 'Working…' : decision?.mode === 'approve' ? 'Approve & assign' : 'Reject'}
+            {saving ? 'Working…' : decision?.mode === 'approve' ? intermediate ? 'Approve level' : 'Approve & assign' : 'Reject'}
           </Button>
         </DialogActions>
       </Dialog>

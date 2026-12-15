@@ -39,6 +39,7 @@ vi.mock('../src/config/prisma.js', () => {
       findFirst: vi.fn(async ({ where }) => ({ id: `cat-${where.code}`, code: where.code })),
       create: vi.fn(async ({ data }) => ({ id: `cat-${data.code}`, ...data })),
     },
+    complianceDocument: { findUnique: vi.fn(async () => ({ isCurrent: true })) },
     paymentRequest: {
       findFirst: vi.fn(async ({ where }) => [...db.requests.values()].filter((r) => matches(r, where)).sort((a, b) => b.number.localeCompare(a.number))[0] || null),
       findUnique: vi.fn(async ({ where }) => db.requests.get(where.id) || null),
@@ -73,12 +74,16 @@ vi.mock('../src/config/prisma.js', () => {
     finCashTransaction: { findMany: vi.fn(async ({ where }) => db.cash.filter((c) => c.sourceId === where.sourceId && where.sourceType.in.includes(c.sourceType))) },
   };
   client.$transaction = vi.fn(async (fn) => fn(client));
+  client.$queryRaw = vi.fn(async () => []);
   return { default: client };
 });
 vi.mock('../src/services/notification.service.js', () => ({ notify: vi.fn(async (n) => { db.notes.push(n); return n; }) }));
 vi.mock('../src/utils/companyScope.js', () => ({ accessibleCompanyIds: vi.fn(async () => ['cA']) }));
 vi.mock('../src/utils/activity.js', () => ({ logActivity: vi.fn(async () => {}) }));
-vi.mock('../src/services/finance/guards.js', () => ({ assertPeriodOpen: vi.fn(async () => {}) }));
+vi.mock('../src/services/finance/guards.js', async (importOriginal) => ({
+  ...await importOriginal(),
+  assertPeriodOpen: vi.fn(async () => {}),
+}));
 vi.mock('../src/controllers/finance/cashController.js', () => ({
   recordCashMovement: vi.fn(async (_tx, m) => { const row = { id: id('cash'), ...m }; db.cash.push(row); return row; }),
 }));
@@ -151,7 +156,7 @@ describe('approval under the payment chain', () => {
 
   it('numbers requests in sequence', async () => {
     await raise();
-    const b = await raise();
+    const b = await raise({ source: { type: 'COMPLIANCE_DOCUMENT', id: 'doc2' } });
     expect(b.number.endsWith('00002')).toBe(true);
   });
 
@@ -187,6 +192,7 @@ describe('approval under the payment chain', () => {
       { upTo: null, levels: [{ roles: ['FINANCE_MANAGER'], userIds: [] }, { roles: ['GCFO'], userIds: [] }] },
     ], emergency: { roles: [], userIds: [] } }, people.sa, { kind: 'payment' });
     expect((await raise()).riskFlags.chain).toHaveLength(1);
+    await expect(raise()).rejects.toMatchObject({ statusCode: 409 });
     expect((await raise({ additional: true })).riskFlags.chain).toHaveLength(2);
   });
 
@@ -206,8 +212,8 @@ describe('approval under the payment chain', () => {
 });
 
 describe('Finance: schedule, pay in parts, reverse', () => {
-  const approved = async () => {
-    const r = await raise();
+  const approved = async (extra) => {
+    const r = await raise(extra);
     await svc.approvePaymentRequest(r.id, people.fm);
     return svc.approvePaymentRequest(r.id, people.gcfo);
   };
@@ -255,7 +261,7 @@ describe('Finance: schedule, pay in parts, reverse', () => {
     await expect(svc.cancelPaymentRequest(r.id, people.clerk, {})).rejects.toThrow(/reason/);
     await svc.recordPayment(r.id, people.fo, { amount: 1000, accountId: 'bank1' });
     await expect(svc.cancelPaymentRequest(r.id, people.clerk, { reason: 'No longer needed' })).rejects.toThrow(/reverse the payments/);
-    const other = await approved();
+    const other = await approved({ source: { type: 'COMPLIANCE_DOCUMENT', id: 'doc2' } });
     const c = await svc.cancelPaymentRequest(other.id, people.clerk, { reason: 'Vehicle sold' });
     expect(c.status).toBe('CANCELLED');
     const cancel = db.history.find((h) => h.requestId === other.id && h.action === 'CANCEL');

@@ -73,6 +73,19 @@ describe('Job card panels', () => {
     expect(screen.getByText(/emergency purchase PRQ-2026-00007: pending approval/)).toBeInTheDocument();
   });
 
+  it('starts with unchecked items when SHEQ requires a fresh inspection', () => {
+    const job = {
+      ...baseJob,
+      completion: { ok: false, needsFreshInspection: true },
+      finalInspection: { at: '2026-12-15T09:00:00Z', passed: true, roadTest: true, items: [{ code: 'BRAKES', ok: true }, { code: 'LEAKS', ok: true }] },
+    };
+    wrap(<InspectionPanel job={job} Panel={Panel} canEdit onChanged={vi.fn()} />);
+    expect(screen.getByText('Fresh inspection required')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect again' }));
+    expect(screen.getByLabelText('Brakes tested')).not.toBeChecked();
+    expect(screen.getByLabelText('No leaks')).not.toBeChecked();
+  });
+
   it('reports a breakdown with a roadside repair cost', async () => {
     http.post.mockResolvedValueOnce({ data: { data: { job: { id: 'j9', jobNumber: 'WJ-00009' }, purchase: { number: 'PRQ-2026-00008' } } } });
     const onDone = vi.fn();

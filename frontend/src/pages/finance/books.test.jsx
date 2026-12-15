@@ -56,6 +56,8 @@ const overview = {
   dso: 56, dpo: 17, burn: -500000, runwayMonths: null, cashFlow: { totalIn: 20000000, totalOut: 18000000, net: 2000000 },
   costMix: [{ label: 'Fuel', amount: 8000000 }], trend: [{ month: '2026-11', revenue: 24000000, costs: 16000000, netProfit: 8000000, cashIn: 20000000, cashOut: 18000000, cash: 9000000 }],
   topCustomers: [{ name: 'Acme Mining', amount: 14000000, share: 58.3 }], topSuppliers: [{ name: 'Tyres Ltd', amount: 2000000, share: 100 }],
+  totalInvoiced: 28320000,
+  quotationPipeline: { openValue: 9000000, unconverted: [], stages: [{ status: 'DRAFT', count: 1, amount: 2000000 }, { status: 'ACCEPTED', count: 2, amount: 7000000 }] },
 };
 const financeDash = {
   currency: 'TZS', from: '2026-12-01', to: '2026-12-12',
@@ -195,6 +197,15 @@ describe('bank reconciliation', () => {
 });
 
 describe('financial statements', () => {
+  it('switches to the posted G/L basis and uses it for PDF exports', async () => {
+    const { api } = await import('../../api/client.js');
+    show(<FinancialStatements />, '/finance/statements?kind=trial-balance&from=2026-11-01&to=2026-11-30');
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Data source' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Posted G/L entries' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/finance/statements/trial-balance', expect.objectContaining({ params: expect.objectContaining({ source: 'gl', from: '2026-11-01', to: '2026-11-30' }) })));
+    fireEvent.click(screen.getByRole('button', { name: 'Print' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/finance/statements/trial-balance', expect.objectContaining({ params: expect.objectContaining({ source: 'gl', format: 'pdf' }), responseType: 'blob' })));
+  });
   it('shows profit and loss against the period before', async () => {
     show(<FinancialStatements />);
     expect(await screen.findByText('Gross profit')).toBeInTheDocument();
@@ -253,7 +264,27 @@ describe('business overview', () => {
 
   it('lists the accounting pages in the Finance menu', () => {
     const items = NAV.find((g) => g.group === 'Finance').children.find((s) => s.section === 'Accounting').items.map((i) => i.label);
-    expect(items).toEqual(['Business Overview', 'Financial Statements', 'Budgets', 'Manual Journals', 'Customer Ledger', 'Vendor Ledger', 'Bank Reconciliation']);
+    expect(items).toEqual(['Business Overview', 'Financial Statements', 'Budgets', 'Chart of Accounts', 'Manual Journals', 'G/L Entries', 'G/L Registers', 'Customer Ledger', 'Vendor Ledger', 'Job Ledger', 'Customer Quotations', 'Bank Reconciliation']);
+  });
+
+  it('shows invoiced and pipeline values and drills into accepted quotations', async () => {
+    showRouted(<BusinessOverview />, '/finance/overview');
+    expect(await screen.findByText('Total invoiced')).toBeInTheDocument();
+    expect(screen.getByText('Open pipeline value')).toBeInTheDocument();
+    expect(screen.getByText('28,320,000.00')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Accepted' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/finance/customer-quotes?');
+    expect(screen.getByTestId('where')).toHaveTextContent('status=ACCEPTED');
+  });
+
+  it('requests the selected period as a printable PDF', async () => {
+    const { api } = await import('../../api/client.js');
+    show(<BusinessOverview />);
+    await screen.findByText('Total invoiced');
+    fireEvent.click(screen.getByRole('button', { name: 'Print Business Overview' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/finance/overview', expect.objectContaining({
+      params: expect.objectContaining({ from: expect.any(String), to: expect.any(String), format: 'pdf' }), responseType: 'blob',
+    })));
   });
 });
 

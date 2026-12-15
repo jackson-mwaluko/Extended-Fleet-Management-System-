@@ -47,8 +47,8 @@ const SIDES = {
     subtitle: 'What each customer owes: invoices issued, receipts and reversals, with a running balance.',
     billed: ['invoiced', 'Invoiced'], paid: ['received', 'Received'], balanceLabel: 'Owed to us', open: 'openInvoices',
     page: '/finance/receivables', pageLabel: 'Receivables', other: ['vendors', 'Vendor ledger'],
-    types: { INVOICE: 'Invoice', RECEIPT: 'Receipt', RECEIPT_REVERSAL: 'Receipt reversed' },
-    tones: { INVOICE: 'primary', RECEIPT: 'success', RECEIPT_REVERSAL: 'error' },
+    types: { INVOICE: 'Invoice', INVOICE_CANCEL: 'Invoice cancelled', RECEIPT: 'Receipt', RECEIPT_REVERSAL: 'Receipt reversed' },
+    tones: { INVOICE: 'primary', INVOICE_CANCEL: 'error', RECEIPT: 'success', RECEIPT_REVERSAL: 'error' },
   },
   vendors: {
     title: 'Vendor Ledger', icon: VendorIcon, party: 'Vendor', parties: 'vendors',
@@ -98,8 +98,8 @@ function LedgerBook({ book, cfg }) {
     <Box sx={{ mb: 3 }}>
       <Grid container spacing={1.25} sx={{ mb: 2 }}>
         <Grid item xs={6} md={3}><Tile label="Brought forward" value={amt(book.opening)} currency={book.currency} color={theme.palette.text.secondary} /></Grid>
-        <Grid item xs={6} md={3}><Tile label={`${cfg.billed[1]} (debit)`} value={amt(book.debit)} currency={book.currency} color={theme.palette.primary.main} /></Grid>
-        <Grid item xs={6} md={3}><Tile label={`${cfg.paid[1]} (credit)`} value={amt(book.credit)} currency={book.currency} color={theme.palette.success.main} /></Grid>
+        <Grid item xs={6} md={3}><Tile label={cfg.billed[1]} value={amt(book[cfg.billed[0]] ?? (cfg.parties === 'customers' ? book.debit : book.credit))} currency={book.currency} color={theme.palette.primary.main} /></Grid>
+        <Grid item xs={6} md={3}><Tile label={cfg.paid[1]} value={amt(book[cfg.paid[0]] ?? (cfg.parties === 'customers' ? book.credit : book.debit))} currency={book.currency} color={theme.palette.success.main} /></Grid>
         <Grid item xs={6} md={3}><Tile label={cfg.balanceLabel} value={amt(book.closing)} currency={book.currency} color="#7c3aed" strong /></Grid>
       </Grid>
 

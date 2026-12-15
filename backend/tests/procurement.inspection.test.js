@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => {
   const state = { grn: null, events: [], order: null, grnValue: 0, otherBills: [], moves: [] };
   const tx = {
-    goodsReceiptLine: { update: vi.fn(async ({ where, data }) => Object.assign(state.grn.lines.find((l) => l.id === where.id), data)) },
+    goodsReceiptLine: { updateMany: vi.fn(async ({ where, data }) => {
+      const rows = state.grn.lines.filter((l) => where.id.in.includes(l.id) && l.returnStatus === where.returnStatus);
+      rows.forEach((line) => Object.assign(line, data));
+      return { count: rows.length };
+    }) },
     purchaseEvent: { create: vi.fn(async ({ data }) => { state.events.push(data); }) },
   };
   return {
@@ -51,6 +55,10 @@ describe('inspecting a delivery', () => {
     expect(I.inspectionStatusOf([{ qty: 2, rejected: 1 }])).toBe('PARTIAL');
     expect(I.inspectionStatusOf([{ qty: 0, rejected: 3 }, { qty: 0, rejected: 1 }])).toBe('REJECTED');
   });
+
+  it('rejects a repeated order line before receiving any stock', () => {
+    expect(() => I.inspectLines(lines, [{ orderLineId: 'ol1', quantity: 3 }, { orderLineId: 'ol1', quantity: 3 }])).toThrow(/line once/);
+  });
 });
 
 describe('returning rejected goods', () => {
@@ -63,6 +71,14 @@ describe('returning rejected goods', () => {
     expect(db.state.grn.lines[0]).toMatchObject({ returnStatus: 'RETURNED', returnRef: 'RN-55' });
     expect(db.state.events[0]).toMatchObject({ action: 'RETURNED_TO_SUPPLIER', requisitionId: 'pr1', orderId: 'o1', comment: 'GRN-1: 1 line returned (RN-55) · Collected by driver' });
     await expect(I.markReturned('g1', { reference: 'RN-56' }, { id: 'k' })).rejects.toMatchObject({ statusCode: 409 }); // nothing left
+  });
+
+  it('only records one supplier return when two people confirm together', async () => {
+    db.state.grn = { id: 'g1', companyId: 'c1', number: 'GRN-1', order: { id: 'o1', requisitionId: 'pr1' }, lines: [{ id: 'l1', returnStatus: 'TO_RETURN' }] };
+    const results = await Promise.allSettled(['RN-1', 'RN-2'].map((reference) => I.markReturned('g1', { reference }, { id: 'keeper' })));
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected').reason.statusCode).toBe(409);
+    expect(db.state.events).toHaveLength(1);
   });
 });
 

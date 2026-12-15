@@ -6,9 +6,16 @@ import prisma from '../config/prisma.js';
 // Existing operational roles retain their module policies. Executives must
 // satisfy the same explicit matrix permission shown by navigation.
 export const executiveModuleAccess = (module) => asyncHandler(async (req, _res, next) => {
-  if (!['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(req.user?.role)) return next();
-  // These legacy logs have no company column, so they require explicit group scope.
-  if (module === 'governance' && !(await resolveCompanyAccess(req.user.id)).group) throw ApiError.forbidden('Global audit history requires group-wide company access');
+  const executive = ['GCEO', 'GCFO', 'GENERAL_MANAGER'].includes(req.user?.role);
+  if (module === 'governance') {
+    // The audit register and activity log are group-wide records.
+    const permissions = await resolveUserPermissions(req.user.id, req.actingCompanyId);
+    if (!permHas(permissions, 'system.audit.view')) throw ApiError.forbidden('Audit access is required');
+    if (req.user.role !== 'SUPER_ADMIN' && !(await resolveCompanyAccess(req.user.id)).group) throw ApiError.forbidden('Global audit history requires group-wide company access');
+    if (executive && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) throw ApiError.forbidden('Executive access to this module is read-only');
+    return next();
+  }
+  if (!executive) return next();
   const path = req.path;
   const resource = String(req.baseUrl || '').split('/').pop();
   if (module === 'ict' && resource === 'asset-requests'
@@ -30,7 +37,6 @@ export const executiveModuleAccess = (module) => asyncHandler(async (req, _res, 
     toners: ['ict.asset.manage', 'ict.inventory.manage'], 'asset-requests': ['ict.asset.view', 'ict.asset.manage'],
   };
   const permission = module === 'ict' ? (ictPermissions[resource] || ['ict.dashboard.view'])
-    : module === 'governance' ? 'system.audit.view'
     : module === 'workshop' || module === 'stores' ? 'workshop.view'
     : path.startsWith('/settings') ? 'sheq.settings.manage'
       : /\.(pdf|docx|xlsx)$/.test(path) || path.startsWith('/management-report') ? 'sheq.report.export'

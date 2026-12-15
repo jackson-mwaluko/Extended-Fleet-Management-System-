@@ -24,14 +24,42 @@ import { invalidateFinanceReads } from '../middleware/financeReadCache.js';
 const ACCESS_CACHES = {
   FleetAccessGrant: ['fleetaccess:'],
   FleetAccessDelegation: ['fleetaccess:'],
-  User: ['useraccess:', 'fleetaccess:', 'companies:list:'],
+  User: ['useraccess:', 'fleetaccess:'],
   Company: ['companies:'],
-  Asset: ['companies:list:'],
   UserCompanyAccess: ['useraccess:'],
   Employee: ['fleetaccess:'],
 };
 
 const WRITES = new Set(['create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany']);
+const UPDATES = new Set(['update', 'updateMany']);
+const USER_PREFERENCES = new Set(['lastLoginAt', 'displayCurrency', 'usdTzsRate', 'usdTzsRateUpdatedAt', 'preferredLanguage', 'notifyInApp', 'notifyEmail', 'avatarUrl', 'avatarKey']);
+
+function changesCompanyCounts({ model, action, args }) {
+  if (model !== 'User' && model !== 'Asset') return false;
+  return !UPDATES.has(action) || Object.keys(args?.data || {}).some((field) => field === 'companyId' || field === 'company');
+}
+
+function preferencesOnly({ model, action, args }) {
+  return model === 'User' && UPDATES.has(action) && args?.data && Object.keys(args.data).every((field) => USER_PREFERENCES.has(field));
+}
+
+function settingKeys({ action, args }) {
+  const key = args?.where?.key;
+  if (typeof key === 'string') {
+    const newKey = args?.data?.key;
+    if (newKey && typeof newKey !== 'string') return null;
+    return newKey ? [key, newKey] : [key];
+  }
+  if (action === 'deleteMany' && Array.isArray(key?.in) && key.in.every((value) => typeof value === 'string')) return key.in;
+  if (action === 'create') return typeof args?.data?.key === 'string' ? [args.data.key] : null;
+  return null;
+}
+
+function invalidateSettings(params) {
+  const keys = settingKeys(params);
+  if (!keys || keys.some((key) => key.startsWith('maintenance.'))) invalidate('maintenance:');
+  if (!keys || keys.some((key) => /^(?:company\..+\.)?module\.[^.]+\.enabled$/.test(key))) invalidate('module-visibility:');
+}
 
 /* Writes here never change a dashboard figure. */
 export const QUIET_TABLES = new Set([
@@ -85,13 +113,15 @@ export function installCacheWatch(client) {
     const started = Date.now();
     const result = await next(params);
     tally(params.model, params.action, Date.now() - started);
-    if (WRITES.has(params.action) && ACCESS_CACHES[params.model]) for (const prefix of ACCESS_CACHES[params.model]) invalidate(prefix);
-    // The signed-in identity (middleware/auth.js): drop that user's copy, or
-    // everyone's when the write is not by id, so a role change or deactivation
-    // takes effect on the next request however it was made.
-    if (WRITES.has(params.action) && params.model === 'User') {
-      const id = params.args?.where?.id;
-      invalidate(typeof id === 'string' ? `auth:user:${id}` : 'auth:user:');
+    if (WRITES.has(params.action)) {
+      const userPreferences = preferencesOnly(params);
+      if (!userPreferences) for (const prefix of ACCESS_CACHES[params.model] || []) invalidate(prefix);
+      if (changesCompanyCounts(params)) invalidate('companies:list:');
+      if (params.model === 'User' && !userPreferences) {
+        const id = params.args?.where?.id;
+        invalidate(typeof id === 'string' ? `auth:user:${id}` : 'auth:user:');
+      }
+      if (params.model === 'Setting') invalidateSettings(params);
     }
     if (shouldRefreshDashboards(params.model, params.action)) { dataChanged(); invalidateFinanceReads(); }
     else if (affectsFinanceReads(params)) invalidateFinanceReads();

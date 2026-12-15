@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const db = vi.hoisted(() => ({ journals: new Map(), cash: [] }));
+const db = vi.hoisted(() => ({ journals: new Map(), cash: [], accounts: new Map() }));
 
 vi.mock('../src/config/prisma.js', () => {
   const journal = {
@@ -16,7 +16,26 @@ vi.mock('../src/config/prisma.js', () => {
     }),
   };
   const client = {
+    $queryRaw: vi.fn(),
+    finPeriod: { findUnique: vi.fn(async () => null) },
     finJournalEntry: journal,
+    finGlAccount: {
+      findMany: vi.fn(async ({ where }) => [...db.accounts.values()].filter((account) => (
+        account.companyId === where.companyId && (where.isActive === undefined || account.isActive === where.isActive)
+      ))),
+      create: vi.fn(async ({ data }) => {
+        if ([...db.accounts.values()].some((account) => account.companyId === data.companyId && account.code === data.code)) throw Object.assign(new Error('Duplicate'), { code: 'P2002' });
+        const account = { id: `a${db.accounts.size + 1}`, isActive: true, ...data };
+        db.accounts.set(account.id, account);
+        return account;
+      }),
+      update: vi.fn(async ({ where, data }) => {
+        const account = db.accounts.get(where.id);
+        if (account?.companyId !== where.companyId) throw Object.assign(new Error('Missing'), { code: 'P2025' });
+        Object.assign(account, data);
+        return account;
+      }),
+    },
     finAccount: {
       findMany: vi.fn(async () => [{ id: 'bank1', name: 'CRDB', currency: 'TZS', kind: 'BANK' }]),
       findUnique: vi.fn(async () => ({ id: 'bank1', companyId: 'c1', isActive: true, currency: 'TZS', name: 'CRDB' })),
@@ -28,7 +47,7 @@ vi.mock('../src/config/prisma.js', () => {
 });
 vi.mock('../src/services/finance/guards.js', async (orig) => ({
   ...(await orig()),
-  writeCompany: vi.fn(async () => 'c1'),
+  writeCompany: vi.fn(async (req) => req.user.companyId),
   loadOwned: vi.fn(async (_req, _d, id) => db.journals.get(id)),
   assertPeriodOpen: vi.fn(async () => {}),
   assertApprovalAuthority: vi.fn(async () => {}),
@@ -37,8 +56,9 @@ vi.mock('../src/services/finance/guards.js', async (orig) => ({
 vi.mock('../src/services/finance/ledger.service.js', async (orig) => ({ ...(await orig()), getFinanceSettings: vi.fn(async () => ({ reportingCurrency: 'TZS' })) }));
 
 const jv = await import('../src/controllers/finance/journalsController.js');
+const chart = await import('../src/controllers/finance/glAccountsController.js');
 const { buildJournal, unbalanced } = await import('../src/services/finance/journal.service.js');
-const { classify } = await import('../src/services/finance/statements.service.js');
+const { classify, convertLines, balanceSheet } = await import('../src/services/finance/statements.service.js');
 
 const run = (handler, req) => new Promise((resolve) => {
   const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(body) { resolve({ status: this.statusCode, body }); } };
@@ -47,9 +67,36 @@ const run = (handler, req) => new Promise((resolve) => {
 const officer = { id: 'off', role: 'FINANCE_OFFICER', companyId: 'c1' };
 const manager = { id: 'mgr', role: 'FINANCE_MANAGER', companyId: 'c1' };
 
-beforeEach(() => { db.journals.clear(); db.cash.length = 0; });
+beforeEach(() => { db.journals.clear(); db.accounts.clear(); db.cash.length = 0; });
 
 describe('manual journals', () => {
+  it('uses company accounts in journals and keeps historical balances after deactivation', async () => {
+    const body = { code: ' fx-100 ', name: 'Equipment deposit', type: 'ASSET' };
+    const created = await run(chart.createAccount, { user: manager, body });
+    expect(created.status).toBe(201);
+    const { id, key } = created.body.data;
+    expect(created.body.data).toMatchObject({ code: 'FX-100', isActive: true });
+    const duplicate = await run(chart.createAccount, { user: manager, body });
+    expect(duplicate.error.statusCode).toBe(409);
+    const foreignEdit = await run(chart.updateAccount, { user: { ...manager, companyId: 'c2' }, params: { id }, body: { name: 'Changed', isActive: false } });
+    expect(foreignEdit.error.statusCode).toBe(404);
+
+    const journal = { memo: 'Supplier deposit', lines: [{ key, debit: 100 }, { key: 'CASH:bank1', credit: 100 }] };
+    const made = await run(jv.createJournal, { user: officer, body: journal });
+    expect(made.status).toBe(201);
+    const posted = await run(jv.postJournal, { user: manager, params: { id: made.body.data.id } });
+    expect(posted.body.data.status).toBe('POSTED');
+
+    const edited = await run(chart.updateAccount, { user: manager, params: { id }, body: { ...body, type: 'EXPENSE', isActive: false } });
+    expect(edited.body.data).toMatchObject({ type: 'ASSET', isActive: false });
+    const inactive = await run(jv.createJournal, { user: officer, body: journal });
+    expect(inactive.error.message).toMatch(/choose an account/);
+    const entries = buildJournal({ manualJournals: [posted.body.data] });
+    const { lines } = convertLines(entries, (amount) => amount);
+    const report = balanceSheet(lines, new Map([[key, db.accounts.get(id)]]), { to: new Date() });
+    expect(report.assets.groups).toContainEqual(expect.objectContaining({ group: 'Other assets', total: 100 }));
+    expect(report.balanced).toBe(true);
+  });
   it('refuses unbalanced or one-sided lines', async () => {
     const bad = await run(jv.createJournal, { user: officer, body: { memo: 'x', lines: [{ key: 'DEPRECIATION', debit: 100 }, { key: 'ACCUM_DEPRECIATION', credit: 90 }] } });
     expect(bad.error.message).toMatch(/must be equal/);

@@ -12,8 +12,9 @@ import ApiError from '../../utils/ApiError.js';
 import { ACCOUNT_KINDS } from '../../services/finance/constants.js';
 import { D, monthsBetween, periodOf, rangeFromQuery, round2 } from '../../services/finance/money.js';
 import { converterFor } from '../../services/finance/ledger.service.js';
+import { lockReconciliationAccount, recHistory } from '../../services/finance/bankRec.service.js';
 import {
-  assertPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, writeCompany,
+  assertPostingPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, writeCompany,
 } from '../../services/finance/guards.js';
 
 /**
@@ -21,9 +22,10 @@ import {
  * active, belong to the company and be in the same currency as the money.
  */
 export async function recordCashMovement(tx, { companyId, accountId, direction, amount, currency, txnDate, description, reference = null, sourceType = 'MANUAL', sourceId = null, transferGroup = null, userId = null }) {
+  await assertPostingPeriodOpen(tx, companyId, txnDate);
   const account = await tx.finAccount.findUnique({ where: { id: accountId } });
   if (!account || account.companyId !== companyId) throw ApiError.badRequest('Account not found in this company');
-  if (!account.isActive) throw ApiError.badRequest(`Account ${account.name} is closed`);
+  if (!account.isActive && sourceType !== 'REVERSAL') throw ApiError.badRequest(`Account ${account.name} is closed`);
   if (String(account.currency).toUpperCase() !== String(currency).toUpperCase()) {
     throw ApiError.badRequest(`Account ${account.name} is in ${account.currency}; this amount is in ${currency}`);
   }
@@ -59,18 +61,21 @@ export const createAccount = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req, body.companyId);
   const name = String(body.name || '').trim();
   if (!name) throw ApiError.badRequest('Account name is required');
-  const account = await prisma.finAccount.create({
-    data: {
+  const openingBalance = Number(body.openingBalance || 0);
+  const openingDate = dateOr(body.openingDate);
+  const account = await prisma.$transaction(async (tx) => {
+    if (openingBalance !== 0) await assertPostingPeriodOpen(tx, companyId, openingDate);
+    return tx.finAccount.create({ data: {
       companyId,
       name,
       kind: ACCOUNT_KINDS.includes(body.kind) ? body.kind : 'BANK',
       bankName: body.bankName || null,
       accountNumber: body.accountNumber || null,
       currency: ccy(body.currency),
-      openingBalance: Number(body.openingBalance || 0),
-      openingDate: dateOr(body.openingDate),
+      openingBalance,
+      openingDate,
       createdById: req.user.id,
-    },
+    } });
   });
   await audit(req, 'CREATE', 'FinAccount', account.id, { name, currency: account.currency });
   res.status(201).json({ success: true, data: account });
@@ -107,7 +112,6 @@ export const createTransaction = asyncHandler(async (req, res) => {
   const description = String(body.description || '').trim();
   if (!description) throw ApiError.badRequest('Description is required');
   const txnDate = dateOr(body.txnDate);
-  await assertPeriodOpen(account.companyId, txnDate);
   const row = await prisma.$transaction((tx) => recordCashMovement(tx, {
     companyId: account.companyId, accountId: account.id, direction: body.direction, amount: money(body.amount), currency: account.currency,
     txnDate, description, reference: body.reference, sourceType: 'MANUAL', userId: req.user.id,
@@ -124,7 +128,6 @@ export const transfer = asyncHandler(async (req, res) => {
   if (src.currency !== dst.currency) throw ApiError.badRequest('Both accounts must be in the same currency');
   const amount = money(body.amount);
   const txnDate = dateOr(body.txnDate);
-  await assertPeriodOpen(src.companyId, txnDate);
   const group = randomUUID();
   const memo = String(body.description || '').trim() || `Transfer ${src.name} → ${dst.name}`;
   await prisma.$transaction(async (tx) => {
@@ -141,14 +144,16 @@ export const reverseTransaction = asyncHandler(async (req, res) => {
   if (!reason) throw ApiError.badRequest('A reason is required');
   const txn = await loadOwned(req, 'finCashTransaction', req.params.id);
   if (txn.sourceType !== 'MANUAL') throw ApiError.conflict('Reverse this from its receipt, payment or expense instead');
-  const done = await prisma.finCashTransaction.findFirst({ where: { sourceType: 'REVERSAL', sourceId: txn.id } });
-  if (done) throw ApiError.conflict('This movement is already reversed');
   const now = new Date();
-  await assertPeriodOpen(txn.companyId, now);
-  await prisma.$transaction((tx) => recordCashMovement(tx, {
-    companyId: txn.companyId, accountId: txn.accountId, direction: txn.direction === 'IN' ? 'OUT' : 'IN', amount: Number(txn.amount), currency: txn.currency,
-    txnDate: now, description: `Reversal: ${txn.description} (${reason})`, reference: txn.reference, sourceType: 'REVERSAL', sourceId: txn.id, userId: req.user.id,
-  }));
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "FinCashTransaction" WHERE id = ${txn.id} FOR UPDATE`;
+    const done = await tx.finCashTransaction.findFirst({ where: { companyId: txn.companyId, sourceType: 'REVERSAL', sourceId: txn.id } });
+    if (done) throw ApiError.conflict('This movement is already reversed');
+    await recordCashMovement(tx, {
+      companyId: txn.companyId, accountId: txn.accountId, direction: txn.direction === 'IN' ? 'OUT' : 'IN', amount: Number(txn.amount), currency: txn.currency,
+      txnDate: now, description: `Reversal: ${txn.description} (${reason})`, reference: txn.reference, sourceType: 'REVERSAL', sourceId: txn.id, userId: req.user.id,
+    });
+  });
   await audit(req, 'REVERSE', 'FinCashTransaction', txn.id, { reason });
   res.json({ success: true });
 });
@@ -159,9 +164,21 @@ export const reconcile = asyncHandler(async (req, res) => {
   if (!ids.length) throw ApiError.badRequest('Choose at least one movement');
   const reconciled = req.body?.reconciled !== false;
   const companyWhere = await financeScope(req);
-  const result = await prisma.finCashTransaction.updateMany({
-    where: { ...companyWhere, id: { in: ids } },
-    data: reconciled ? { reconciled: true, reconciledAt: new Date(), reconciledById: req.user.id } : { reconciled: false, reconciledAt: null, reconciledById: null },
+  const result = await prisma.$transaction(async (tx) => {
+    const where = { ...companyWhere, id: { in: ids } };
+    const movements = await tx.finCashTransaction.findMany({ where, select: { accountId: true } });
+    const accounts = [...new Set(movements.map(({ accountId }) => accountId))].sort();
+    const selected = new Set(ids);
+    for (const accountId of accounts) {
+      await lockReconciliationAccount(tx, accountId);
+      const history = await recHistory(accountId, tx);
+      const onStatement = history.some((statement) => statement.itemIds?.some((id) => selected.has(id)));
+      if (onStatement) throw ApiError.conflict('This selection includes a movement on a completed bank reconciliation. Use Bank Reconciliation to undo the statement first.');
+    }
+    return tx.finCashTransaction.updateMany({
+      where,
+      data: reconciled ? { reconciled: true, reconciledAt: new Date(), reconciledById: req.user.id } : { reconciled: false, reconciledAt: null, reconciledById: null },
+    });
   });
   await audit(req, reconciled ? 'RECONCILE' : 'UNRECONCILE', 'FinCashTransaction', null, { count: result.count });
   res.json({ success: true, data: { count: result.count } });
@@ -180,30 +197,34 @@ export const cashSummary = asyncHandler(async (req, res) => {
   const { from, to } = rangeFromQuery(req.query);
   const one = req.query.accountId ? String(req.query.accountId) : null;
   const accounts = await prisma.finAccount.findMany({
-    where: { ...companyWhere, isActive: true, ...(one ? { id: one } : {}) },
+    where: { ...companyWhere, ...(one ? { id: one } : {}) },
     include: { transactions: { select: { direction: true, amount: true, currency: true, txnDate: true, sourceType: true, reconciled: true } } },
   });
   const signed = (t) => (convert(t.amount, t.currency, t.txnDate) || 0) * (t.direction === 'IN' ? 1 : -1);
-  const opening = (a) => convert(a.openingBalance, a.currency, a.openingDate) || 0;
+  const accountOpening = accounts.map((account) => ({ txnDate: account.openingDate || account.createdAt || new Date(0), value: convert(account.openingBalance, account.currency, account.openingDate || account.createdAt) || 0, kind: account.kind }));
+  const openingAt = (date) => accountOpening.filter((a) => a.txnDate <= date).reduce((sum, a) => sum + a.value, 0);
   const all = accounts.flatMap((a) => a.transactions);
   const flows = (list) => list.filter((t) => one || t.sourceType !== 'TRANSFER');
   const inRange = (t, f, e) => t.txnDate >= f && t.txnDate <= e;
   const sumIn = (list) => round2(list.filter((t) => t.direction === 'IN').reduce((x, t) => x + (convert(t.amount, t.currency, t.txnDate) || 0), 0));
   const sumOut = (list) => round2(list.filter((t) => t.direction === 'OUT').reduce((x, t) => x + (convert(t.amount, t.currency, t.txnDate) || 0), 0));
-  const balanceAt = (d) => round2(accounts.reduce((x, a) => x + opening(a), 0) + all.filter((t) => t.txnDate <= d).reduce((x, t) => x + signed(t), 0));
+  const balanceAt = (d) => round2(openingAt(d) + all.filter((t) => t.txnDate <= d).reduce((x, t) => x + signed(t), 0));
 
   const period = all.filter((t) => inRange(t, from, to));
   const span = to.getTime() - from.getTime();
   const prevTo = new Date(from.getTime() - 1);
   const prevFrom = new Date(prevTo.getTime() - span);
   const prev = all.filter((t) => inRange(t, prevFrom, prevTo));
-  const unrec = all.filter((t) => !t.reconciled);
+  const now = new Date();
+  const current = all.filter((t) => t.txnDate <= now);
+  const unrec = current.filter((t) => !t.reconciled);
   const byKind = {};
-  for (const a of accounts) byKind[a.kind] = round2((byKind[a.kind] || 0) + opening(a) + a.transactions.reduce((x, t) => x + signed(t), 0));
+  for (const row of accountOpening.filter((a) => a.txnDate <= now)) byKind[row.kind] = (byKind[row.kind] || 0) + row.value;
+  for (const a of accounts) byKind[a.kind] = round2((byKind[a.kind] || 0) + a.transactions.filter((t) => t.txnDate <= now).reduce((x, t) => x + signed(t), 0));
 
   const totals = {
-    balance: round2(accounts.reduce((x, a) => x + opening(a), 0) + all.reduce((x, t) => x + signed(t), 0)),
-    reconciledBalance: round2(accounts.reduce((x, a) => x + opening(a), 0) + all.filter((t) => t.reconciled).reduce((x, t) => x + signed(t), 0)),
+    balance: balanceAt(now),
+    reconciledBalance: round2(openingAt(now) + current.filter((t) => t.reconciled).reduce((x, t) => x + signed(t), 0)),
     openingBalance: balanceAt(new Date(from.getTime() - 1)),
     closingBalance: balanceAt(to),
     inflow: sumIn(flows(period)),
@@ -211,18 +232,18 @@ export const cashSummary = asyncHandler(async (req, res) => {
     movements: period.length,
     unreconciled: unrec.length,
     unreconciledValue: round2(unrec.reduce((x, t) => x + Math.abs(convert(t.amount, t.currency, t.txnDate) || 0), 0)),
-    accounts: accounts.length,
+    accounts: accounts.filter((account) => account.isActive !== false).length,
   };
   totals.net = round2(totals.inflow - totals.outflow);
   const previous = { from: prevFrom, to: prevTo, inflow: sumIn(flows(prev)), outflow: sumOut(flows(prev)) };
   previous.net = round2(previous.inflow - previous.outflow);
 
-  // Day by day (EAT), or month by month beyond ~2 months.
+  // Use the same calendar boundaries as the period and its closing balance.
   const daily = span <= 62 * 864e5;
-  const bucketOf = (d) => (daily ? new Date(new Date(d).getTime() + 3 * 36e5).toISOString().slice(0, 10) : periodOf(d));
+  const bucketOf = (d) => (daily ? d.toISOString().slice(0, 10) : periodOf(d));
   const buckets = [];
   if (daily) {
-    for (let t = new Date(from.getTime() + 3 * 36e5); t <= new Date(to.getTime() + 3 * 36e5); t = new Date(t.getTime() + 864e5)) buckets.push(t.toISOString().slice(0, 10));
+    for (let t = new Date(bucketOf(from)); t <= to; t = new Date(t.getTime() + 864e5)) buckets.push(bucketOf(t));
   } else buckets.push(...monthsBetween(from, to));
   const seriesBy = new Map(buckets.map((b) => [b, { bucket: b, inflow: 0, outflow: 0, balance: null }]));
   for (const t of flows(period)) {
@@ -232,10 +253,10 @@ export const cashSummary = asyncHandler(async (req, res) => {
   }
   // Running balance at the end of each bucket (every movement, transfers included: they net to zero).
   let running = totals.openingBalance;
-  const sorted = [...period].sort((a, b) => a.txnDate - b.txnDate);
+  const sorted = [...period.map((entry) => ({ txnDate: entry.txnDate, value: signed(entry) })), ...accountOpening.filter((entry) => inRange(entry, from, to))].sort((a, b) => a.txnDate - b.txnDate);
   let i = 0;
   const points = [...seriesBy.values()].map((b) => {
-    while (i < sorted.length && bucketOf(sorted[i].txnDate) <= b.bucket) { running += signed(sorted[i]); i += 1; }
+    while (i < sorted.length && bucketOf(sorted[i].txnDate) <= b.bucket) { running += sorted[i].value; i += 1; }
     return { ...b, inflow: round2(b.inflow), outflow: round2(b.outflow), balance: round2(running) };
   });
 

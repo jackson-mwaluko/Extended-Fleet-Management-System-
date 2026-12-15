@@ -1,4 +1,4 @@
-import { assertMileageReleased } from './tripStart.service.js';
+import { assertDepartureSafety, assertMileageReleased, checkTonnes } from './tripStart.service.js';
 import { OPEN_TRIP_STATUSES, assertTruckAvailable, truckTripConflict } from './tripAvailability.service.js';
 import { assertNoSheqHold } from '../sheq/dispatchHold.service.js';
 import prisma from '../../config/prisma.js';
@@ -341,9 +341,8 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
   const loadingDate = assertDateNotFuture(payload.loadingDate || new Date(), 'Loading date');
   assertDateOnOrAfter(loadingDate, trip.allocationDate, 'Loading date');
 
-  const actualTonnage = payload.actualTonnage != null ? Number(payload.actualTonnage) : null;
   // Tonnage is recorded for every shipment (container or loose), for history and variance.
-  if (!Number.isFinite(actualTonnage) || actualTonnage <= 0) throw ApiError.badRequest('Loaded tonnage is required');
+  const actualTonnage = checkTonnes(payload.actualTonnage);
 
   const priced = rateForRecording(trip, payload, { canOverrideRate });
   const qty = billableQtyForTrip(trip, actualTonnage, priced.rateBasis);
@@ -398,8 +397,10 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
 export async function startCargoTransit(tripId, actor, { reason, at, mileageOverride } = {}) {
   const trip = assertCargoTrip(await prisma.trip.findUnique({ where: { id: tripId } }));
   assertCargoTransition(trip.status, 'IN_TRANSIT');
-  // Finance releases the driver's mileage before the truck may leave.
-  if (trip.status === 'LOADED') await assertMileageReleased(trip, actor, { override: mileageOverride });
+  if (trip.status === 'LOADED') {
+    await assertMileageReleased(trip, actor, { override: mileageOverride });
+    await assertDepartureSafety(trip);
+  }
   const when = at ? new Date(at) : new Date();
 
   return prisma.$transaction(async (tx) => {
@@ -434,10 +435,7 @@ export async function recordCargoOffload(tripId, payload, actor, { canOverrideRa
   const loadDate = loadingRec?.loadedAt || trip.allocationDate;
   if (loadDate) assertDateOnOrAfter(offloadedDate, loadDate, 'Offloaded date');
 
-  const deliveredTonnage = payload.deliveredTonnage != null ? Number(payload.deliveredTonnage) : null;
-  if (!Number.isFinite(deliveredTonnage) || deliveredTonnage <= 0) {
-    throw ApiError.badRequest('Delivered tonnage is required');
-  }
+  const deliveredTonnage = checkTonnes(payload.deliveredTonnage, { kind: 'Delivered' });
 
   const loadedTonnage = Number(loadingRec?.actualTonnage ?? trip.loadedTonnes ?? 0);
   const priced = rateForRecording(trip, payload, { canOverrideRate });

@@ -61,6 +61,7 @@ export default function SheqWorkshopReleases() {
     try {
       const { data: r } = await api.post(`/workshop/jobs/${job.id}/sheq-decision`, { decision, comment: note.trim(), releaseCaseHold: liftHold }, { _silent: true });
       if (decision === 'SEND_BACK') toast.success(`${job.vehicle?.registrationNumber || job.jobNumber} sent back to Workshop`);
+      else if (AWAITING.includes(r.data?.status)) toast.success('Level approved. The truck is still waiting for release.');
       else if (r.data?.stillHeldBy?.length) toast.warning(`Released — but ${r.data.stillHeldBy[0]} still holds the truck`);
       else toast.success(`${job.vehicle?.registrationNumber || job.jobNumber} released to Fleet`);
       setDialog(null); load();
@@ -75,6 +76,7 @@ export default function SheqWorkshopReleases() {
   const critical = waiting.filter((j) => j.safetyCritical).length;
   const rows = tab === 'waiting' ? waiting : tab === 'released' ? released : sentBack;
   const sending = dialog?.decision === 'SEND_BACK';
+  const intermediate = dialog?.job.approval && dialog.job.approval.done + 1 < dialog.job.approval.total;
 
   return (
     <SheqShell
@@ -125,6 +127,7 @@ export default function SheqWorkshopReleases() {
                       {job.safetyCritical && <Pill color={d.tone('error')} icon={HealthAndSafetyRoundedIcon}>Safety-critical</Pill>}
                       {!!job.reworkCount && <Pill color={d.tone('warning')} icon={ReplayRoundedIcon}>Rework {job.reworkCount}</Pill>}
                       {job.sourceReport && <Pill color={d.tone('secondary')} icon={ReportProblemRoundedIcon}>Case {job.sourceReport.reportNumber}</Pill>}
+                      {awaiting && job.approval?.next && <Typography variant="caption" color="text.secondary">Level {job.approval.done + 1} of {job.approval.total} · {job.approval.next}</Typography>}
                     </>
                   )}
                   title={job.defect || job.description || 'No defect recorded'}
@@ -142,7 +145,7 @@ export default function SheqWorkshopReleases() {
                     <>
                       {awaiting && canDecide && (
                         <>
-                          <Button variant="contained" color="success" disableElevation startIcon={<CheckCircleRoundedIcon />} onClick={() => openDecision(job, 'RELEASE')} sx={pillBtnSx}>Pass &amp; release</Button>
+                          {(job.approval?.canAct ?? true) && <Button variant="contained" color="success" disableElevation startIcon={<CheckCircleRoundedIcon />} onClick={() => openDecision(job, 'RELEASE')} sx={pillBtnSx}>{job.approval && job.approval.done + 1 < job.approval.total ? 'Approve level' : 'Pass & release'}</Button>}
                           <Button variant="outlined" color="error" startIcon={<ReplayRoundedIcon />} onClick={() => openDecision(job, 'SEND_BACK')} sx={pillBtnSx}>Send back</Button>
                         </>
                       )}
@@ -164,19 +167,19 @@ export default function SheqWorkshopReleases() {
       <Dialog open={!!dialog} onClose={() => !saving && setDialog(null)} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: '22px' } }}>
         {dialog && (<>
           <DialogTitle sx={{ fontWeight: 800 }}>
-            {sending ? 'Send back to Workshop' : 'Pass & release to Fleet'} · {dialog.job.vehicle?.registrationNumber || dialog.job.jobNumber}
+            {sending ? 'Send back to Workshop' : intermediate ? 'Approve release level' : 'Pass & release to Fleet'} · {dialog.job.vehicle?.registrationNumber || dialog.job.jobNumber}
           </DialogTitle>
           <DialogContent dividers>
             <Stack spacing={2}>
               <Alert severity={sending ? 'warning' : 'success'} sx={{ borderRadius: '14px' }}>
                 {sending
                   ? `${dialog.job.jobNumber} goes back to Workshop as Under repair on the same job card. Workshop sees your reason.`
-                  : `${dialog.job.jobNumber} closes and the truck becomes available to Fleet for trip allocation.`}
+                  : intermediate ? `${dialog.job.jobNumber} moves to the next reviewer. The truck stays in Workshop control.` : `${dialog.job.jobNumber} closes and the truck becomes available to Fleet for trip allocation.`}
               </Alert>
               <TextField autoFocus multiline minRows={3} required={sending}
                 label={sending ? 'What did SHEQ find? (required)' : 'Test findings (optional)'}
                 value={note} onChange={(e) => setNote(e.target.value)} />
-              {!sending && dialog.job.sourceReport?.dispatchHold && (
+              {!sending && !intermediate && dialog.job.sourceReport?.dispatchHold && (
                 <FormControlLabel control={<Checkbox checked={liftHold} onChange={(e) => setLiftHold(e.target.checked)} />}
                   label={`Also lift the truck hold from SHEQ case ${dialog.job.sourceReport.reportNumber}`} />
               )}
@@ -186,7 +189,7 @@ export default function SheqWorkshopReleases() {
             <Button onClick={() => setDialog(null)} disabled={saving} sx={pillBtnSx}>Cancel</Button>
             <Button variant="contained" color={sending ? 'error' : 'success'} disableElevation onClick={save} disabled={saving || (sending && !note.trim())}
               startIcon={saving ? <CircularProgress size={16} color="inherit" /> : null} sx={pillBtnSx}>
-              {sending ? 'Send back' : 'Release to Fleet'}
+              {sending ? 'Send back' : intermediate ? 'Approve level' : 'Release to Fleet'}
             </Button>
           </DialogActions>
         </>)}

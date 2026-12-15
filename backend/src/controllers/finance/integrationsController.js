@@ -14,6 +14,7 @@ import { importStatement, normReg } from '../../services/finance/fuelStatement.s
 import { issueFuel, receiveFuel, recordDip } from '../../services/finance/fuelDepot.service.js';
 import { computeMissingGps, computeTripGps } from '../../services/finance/gpsDistance.service.js';
 import { POSTING_KEYS, applyGl, buildJournal, loadJournalDocs, unbalanced } from '../../services/finance/journal.service.js';
+import { customAccountKey } from '../../services/finance/glAccounts.service.js';
 import { linkIssue } from '../../services/fuel/issue.service.js';
 import { stationByName } from '../../services/fuel/station.service.js';
 
@@ -297,17 +298,23 @@ export const getGl = asyncHandler(async (req, res) => {
 export const saveGl = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req, req.body?.companyId);
   const rows = Array.isArray(req.body?.mappings) ? req.body.mappings : [];
-  let n = 0;
+  const updates = [];
+  let mapped = 0;
   for (const r of rows) {
     const key = String(r.key || '').trim();
     if (!key) continue;
     const glCode = String(r.glCode || '').trim();
-    if (!glCode) { await prisma.finGlMapping.deleteMany({ where: { companyId, key } }); continue; }
-    await prisma.finGlMapping.upsert({ where: { companyId_key: { companyId, key } }, update: { glCode, glName: r.glName || null, updatedById: req.user.id }, create: { companyId, key, glCode, glName: r.glName || null, updatedById: req.user.id } });
-    n += 1;
+    if (!glCode) {
+      updates.push(prisma.finGlMapping.deleteMany({ where: { companyId, key } }));
+      continue;
+    }
+    const values = { glCode, glName: r.glName || null, updatedById: req.user.id };
+    updates.push(prisma.finGlMapping.upsert({ where: { companyId_key: { companyId, key } }, update: values, create: { companyId, key, ...values } }));
+    mapped += 1;
   }
-  await audit(req, 'UPDATE', 'FinGlMapping', companyId, { mapped: n });
-  res.json({ success: true, data: { mapped: n } });
+  if (updates.length) await prisma.$transaction(updates);
+  await audit(req, 'UPDATE', 'FinGlMapping', companyId, { mapped });
+  res.json({ success: true, data: { mapped } });
 });
 
 async function journalFor(req, companyId) {
@@ -318,7 +325,11 @@ async function journalFor(req, companyId) {
   const exported = new Set(batches.flatMap((b) => b.documents || []));
   const includeExported = String(req.query.includeExported || req.body?.includeExported) === 'true';
   const fresh = includeExported ? all : all.filter((l) => !exported.has(l.doc));
-  const { lines, missing } = applyGl(fresh, await glMap(companyId));
+  const [map, accounts] = await Promise.all([
+    glMap(companyId), prisma.finGlAccount.findMany({ where: { companyId }, select: { id: true, code: true, name: true } }),
+  ]);
+  for (const account of accounts) map.set(customAccountKey(account.id), { glCode: account.code, glName: account.name });
+  const { lines, missing } = applyGl(fresh, map);
   const alreadyExported = new Set(all.filter((l) => exported.has(l.doc)).map((l) => l.doc)).size;
   return { from, to, lines, missing, unbalanced: unbalanced(lines), alreadyExported };
 }

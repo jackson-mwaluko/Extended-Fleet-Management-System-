@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,8 @@ vi.mock('../../api/client.js', () => ({
   api: {
     get: vi.fn(async (url) => ({ data: { data: url === '/approvals/people'
       ? [{ id: 'd1', name: 'Grace Director', role: 'EMPLOYEE' }, { id: 'o1', name: 'Peter Ops', role: 'OPERATIONS_MANAGER' }]
-      : { companyId: 'cA', expense: chain, payment: chain, paymentDepartments: { ...http.depts }, roles: { OPERATIONS_MANAGER: 'Operations Manager', DIRECTOR: 'Director' }, companies: [{ id: 'cA', name: 'Alpha' }] } } })),
+      : { companyId: 'cA', expense: chain, payment: chain, paymentDepartments: { ...http.depts }, roles: { OPERATIONS_MANAGER: 'Operations Manager', DIRECTOR: 'Director', WORKSHOP_MANAGER: 'Workshop Manager' },
+        operationalRoles: { stockIssue: ['WORKSHOP_MANAGER'] }, companies: [{ id: 'cA', name: 'Alpha' }] } } })),
     put: (...a) => http.put(...a),
   },
   getActingCompany: () => null,
@@ -48,5 +49,31 @@ describe('approval chains (Super Admin)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use the Payment requests chain' }));
     await waitFor(() => expect(http.put).toHaveBeenCalledTimes(2));
     expect(http.put.mock.calls[1][1].paymentDepartments).toEqual({ COMPLIANCE: null });
+  });
+
+  it('uses the company payroll configuration and shows the separate operational workflows', async () => {
+    http.put.mockClear();
+    render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter><ApprovalChains /></MemoryRouter></ThemeProvider>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Payroll' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'HR review' }));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Final approval mode' }));
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Group CFO then Group CEO' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(http.put).toHaveBeenCalledWith('/approvals/chains', { companyId: 'cA', payroll: expect.objectContaining({ requireHrReview: false, approvalMode: 'GCFO_THEN_GCEO' }) }, { _silent: true }));
+    for (const [tab, label] of [['Workshop', 'Parts and tools from Stores'], ['ICT', 'Asset requests'], ['SHEQ', 'Controlled documents']]) {
+      fireEvent.click(screen.getByRole('tab', { name: tab }));
+      expect(screen.getByRole('combobox', { name: 'Workflow' })).toHaveTextContent(label);
+    }
+  });
+
+  it('saves ordered Stores withdrawal levels without changing the purchase chain', async () => {
+    http.put.mockClear();
+    render(<ThemeProvider theme={buildTheme('light')}><MemoryRouter><ApprovalChains /></MemoryRouter></ThemeProvider>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Stores' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Set approval chain' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Role(s)' }), { target: { value: 'Workshop' } });
+    fireEvent.click(await screen.findByRole('option', { name: 'Workshop Manager' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(http.put).toHaveBeenCalledWith('/approvals/chains', { companyId: 'cA', operational: { stockIssue: [{ roles: ['WORKSHOP_MANAGER'], userIds: [], label: '' }] } }, { _silent: true }));
   });
 });

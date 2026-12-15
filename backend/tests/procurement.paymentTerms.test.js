@@ -5,17 +5,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => {
   const state = { requests: [], applied: [], payments: [], bills: [], orders: [] };
   const tx = {
+    $queryRaw: vi.fn(async () => []),
+    paymentRequest: { findMany: vi.fn(async () => state.requests) },
     finSupplierBill: {
       findUnique: vi.fn(async ({ where }) => state.bills.find((b) => b.id === where.id)),
       update: vi.fn(async ({ where, data }) => Object.assign(state.bills.find((b) => b.id === where.id), data)),
     },
-    finSupplierPayment: { create: vi.fn(async ({ data }) => { state.payments.push(data); return data; }) },
+    finSupplierPayment: { create: vi.fn(async ({ data }) => { state.payments.push(data); return data; }), findMany: vi.fn(async () => state.applied) },
   };
   return {
     state, ...tx,
     $transaction: vi.fn(async (fn) => fn(tx)),
-    paymentRequest: { findMany: vi.fn(async () => state.requests) },
-    finSupplierPayment: { ...tx.finSupplierPayment, findMany: vi.fn(async () => state.applied) },
     finSupplierBill: { ...tx.finSupplierBill, findMany: vi.fn(async () => state.bills) },
     purchaseOrder: { findMany: vi.fn(async () => state.orders) },
     purchaseRequisition: { findMany: vi.fn(async () => []) },
@@ -107,14 +107,14 @@ describe('advances', () => {
     db.state.bills = [{ id: 'b1', companyId: 'c1', purchaseOrderRef: 'PO-1', amount: 1000, amountPaid: 0, currency: 'TZS', status: 'APPROVED' }];
     const nextNumber = vi.fn(async () => 'PAY-9');
     const settledStatus = (amount, paid) => (paid >= amount ? 'PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'APPROVED');
-    expect(await T.applyAdvancesToBill(db.state.bills[0], { id: 'fm' }, { nextNumber, settledStatus })).toBe(300);
+    expect(await T.applyAdvancesToBill(db, db.state.bills[0], { id: 'fm' }, { nextNumber, settledStatus })).toBe(300);
     expect(db.state.payments[0]).toMatchObject({ billId: 'b1', amount: 300, method: 'ADVANCE', accountId: null, reference: 'Advance on PO-1' });
     expect(db.state.bills[0]).toMatchObject({ amountPaid: 300, status: 'PARTIALLY_PAID' });
     db.state.applied = [{ amount: 300, bill: { purchaseOrderRef: 'PO-1' } }];
-    expect(await T.applyAdvancesToBill(db.state.bills[0], { id: 'fm' }, { nextNumber, settledStatus })).toBe(0); // nothing left to apply
+    expect(await T.applyAdvancesToBill(db, db.state.bills[0], { id: 'fm' }, { nextNumber, settledStatus })).toBe(0); // nothing left to apply
     db.state.requests[0].riskFlags = { category: 'GENERAL' };
     db.state.applied = [];
-    expect(await T.applyAdvancesToBill({ ...db.state.bills[0], amountPaid: 0 }, { id: 'fm' }, { nextNumber, settledStatus })).toBe(0); // not an advance
+    expect(await T.applyAdvancesToBill(db, { ...db.state.bills[0], amountPaid: 0 }, { id: 'fm' }, { nextNumber, settledStatus })).toBe(0); // not an advance
   });
 });
 
@@ -147,8 +147,8 @@ describe('what Finance sees', () => {
     db.state.requests = [{ id: 'r1', number: 'PMT-1', status: 'PAID', totalAmount: 300, paidAmount: 300, purchaseOrderNumber: 'PO-1', riskFlags: { category: 'SUPPLIER_ADVANCE' } }];
     db.state.applied = [{ amount: 300, bill: { purchaseOrderRef: 'PO-1' } }];
     db.state.bills = [
-      { id: 'b1', number: 'BILL-1', status: 'PARTIALLY_PAID', amount: 1000, amountPaid: 400, purchaseOrderRef: 'PO-1' }, // 300 advance + 100 cash
-      { id: 'b2', number: 'BILL-2', status: 'PAID', amount: 500, amountPaid: 500, purchaseOrderRef: 'PO-2' },
+      { id: 'b1', companyId: 'c1', number: 'BILL-1', status: 'PARTIALLY_PAID', amount: 1000, amountPaid: 400, purchaseOrderRef: 'PO-1' }, // 300 advance + 100 cash
+      { id: 'b2', companyId: 'c1', number: 'BILL-2', status: 'PAID', amount: 500, amountPaid: 500, purchaseOrderRef: 'PO-2' },
     ];
     const rows = await T.supplierObligations({ companyId: 'c1' }, { now: new Date('2026-12-20') });
     expect(rows.map((r) => r.number)).toEqual(['PO-1']); // PO-2 is settled

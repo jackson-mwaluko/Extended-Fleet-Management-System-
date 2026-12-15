@@ -285,12 +285,17 @@ export function RequisitionDrawer({ requisition: r, can, userId, onClose, onChan
   const open = ['APPROVED', 'PARTIALLY_ISSUED'].includes(r.status);
   const run = async (key, fn, done) => {
     setBusy(key);
-    try { const res = await fn(); toast.success(done); onChanged(res?.data?.data); } catch (e) { toast.error(errText(e, 'Could not do that')); } finally { setBusy(''); }
+    try {
+      const res = await fn();
+      toast.success(key === 'approve' && res?.data?.data?.status === 'SUBMITTED' ? 'Approval recorded. The next reviewer was notified.' : done);
+      onChanged(res?.data?.data);
+    } catch (e) { toast.error(errText(e, 'Could not do that')); } finally { setBusy(''); }
   };
   const canIssue = can.operateAll || can.keeperOf?.includes(r.warehouseId);
   const mine = r.requestedById === userId;
   // A PPE requisition may also be approved by the SHEQ Manager.
   can = { ...can, approve: r.purpose === 'PPE' ? (can.approvePpe ?? can.approve) : can.approve };
+  const canReview = r.approval ? r.approval.canAct : can.approve && !mine;
   const issueLines = useMemo(() => r.lines.map((l) => ({ lineId: l.id, quantity: Number(issueQty[l.id] ?? l.reserved) })).filter((x) => x.quantity > 0), [r.lines, issueQty]);
   return (
     <PanelShell onClose={onClose} width={{ xs: '100%', sm: 620 }}>
@@ -304,6 +309,7 @@ export function RequisitionDrawer({ requisition: r, can, userId, onClose, onChan
         {r.priority === 'URGENT' ? ' · URGENT' : ''}
       </Typography>
       <Typography variant="caption" color="text.secondary">Raised by {r.requestedByName || '—'} on {day(r.createdAt)}{r.approvedByName ? ` · approved by ${r.approvedByName}` : ''}</Typography>
+      {r.status === 'SUBMITTED' && r.approval?.next && <Alert severity="info" sx={{ mt: 1.5 }}>Level {r.approval.done + 1} of {r.approval.total} · {r.approval.next}</Alert>}
       {r.rejectionReason && <Alert severity="error" sx={{ mt: 1.5 }}>Rejected: {r.rejectionReason}</Alert>}
       {r.notes && <Typography variant="body2" sx={{ mt: 1, whiteSpace: 'pre-wrap' }}>{r.notes}</Typography>}
       {open && r.shortLines > 0 && <Alert severity="warning" sx={{ mt: 1.5 }}>{r.shortLines} item{r.shortLines === 1 ? ' is' : 's are'} short in the store. They are reserved automatically when stock is received.</Alert>}
@@ -329,15 +335,15 @@ export function RequisitionDrawer({ requisition: r, can, userId, onClose, onChan
       </Stack>
 
       <Stack direction="row" spacing={1} sx={{ mt: 2.5, flexWrap: 'wrap', rowGap: 1 }}>
-        {r.status === 'SUBMITTED' && can.approve && !mine && <Button variant="contained" disableElevation disabled={!!busy} onClick={() => run('approve', () => api.post(`/stores/requisitions/${r.id}/approve`, {}), 'Approved and reserved')} sx={btn}>Approve</Button>}
-        {r.status === 'SUBMITTED' && can.approve && !mine && <Button color="error" disabled={!!busy} onClick={() => setReject('')} sx={btn}>Reject</Button>}
+        {r.status === 'SUBMITTED' && canReview && <Button variant="contained" disableElevation disabled={!!busy} onClick={() => run('approve', () => api.post(`/stores/requisitions/${r.id}/approve`, {}), 'Approved and reserved')} sx={btn}>Approve</Button>}
+        {r.status === 'SUBMITTED' && canReview && <Button color="error" disabled={!!busy} onClick={() => setReject('')} sx={btn}>Reject</Button>}
         {open && canIssue && <Button variant="contained" disableElevation disabled={!!busy || !issueLines.length} onClick={() => run('issue', () => api.post(`/stores/requisitions/${r.id}/issue`, { lines: issueLines }), 'Issued')} sx={btn}>Issue</Button>}
         {open && r.shortLines > 0 && onBuyShortage && <Button variant="outlined" disabled={!!busy} onClick={() => onBuyShortage(r)} sx={btn}>Buy the shortage</Button>}
         {open && canIssue && r.shortLines > 0 && <Button disabled={!!busy} onClick={() => run('reserve', () => api.post(`/stores/requisitions/${r.id}/reserve`, {}), 'Checked the store again')} sx={btn}>Reserve again</Button>}
         {['SUBMITTED', 'APPROVED', 'PARTIALLY_ISSUED'].includes(r.status) && (mine || can.approve) && (
           <Button color="inherit" disabled={!!busy} onClick={() => run('close', () => api.post(`/stores/requisitions/${r.id}/close`, {}), 'Closed')} sx={{ textTransform: 'none' }}>{r.lines.some((l) => Number(l.issuedQty) > 0) ? 'Close (nothing more needed)' : 'Cancel requisition'}</Button>
         )}
-        {r.status === 'SUBMITTED' && mine && !can.approve && <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>Waiting for a Workshop or Department Manager to approve.</Typography>}
+        {r.status === 'SUBMITTED' && mine && !r.approval && !can.approve && <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>Waiting for a Workshop or Department Manager to approve.</Typography>}
       </Stack>
 
       {r.movements?.length > 0 && (

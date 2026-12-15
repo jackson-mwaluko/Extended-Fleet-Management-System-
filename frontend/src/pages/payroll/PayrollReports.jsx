@@ -47,7 +47,7 @@ export default function PayrollReports() {
   useEffect(() => {
     Promise.all([
       api.get('/payroll/periods', { _silent: true }).then((r) => r.data?.data || []).catch(() => []),
-      api.get('/companies', { _silent: true }).then((r) => r.data?.data || []).catch(() => []),
+      api.get('/companies', { params: { view: 'switcher' }, _silent: true }).then((r) => r.data?.data || []).catch(() => []),
     ]).then(([periods, all]) => {
       const nameOf = new Map(all.map((c) => [c.id, c.name]));
       const ids = [...new Set(periods.map((p) => p.companyId).filter(Boolean))];

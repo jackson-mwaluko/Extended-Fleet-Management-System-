@@ -72,11 +72,12 @@ const positive = (v, what = 'Quantity') => {
 async function lockRow(tx, table, id) {
   if (typeof tx.$executeRawUnsafe !== 'function' || !id) return;
   // Table names are fixed constants below, never user input.
-  if (!['StockBalance', 'MaterialRequisition', 'StockCount', 'WorkshopJob'].includes(table)) throw new Error('lockRow: unknown table');
+  if (!['StockBalance', 'MaterialRequisition', 'StockCount', 'StoreWarehouse', 'WorkshopJob'].includes(table)) throw new Error('lockRow: unknown table');
   await tx.$executeRawUnsafe(`SELECT id FROM "${table}" WHERE id = $1 FOR UPDATE`, id);
 }
 export const lockRequisition = (tx, id) => lockRow(tx, 'MaterialRequisition', id);
 export const lockCount = (tx, id) => lockRow(tx, 'StockCount', id);
+export const lockWarehouse = (tx, id) => lockRow(tx, 'StoreWarehouse', id);
 export const lockJob = (tx, id) => lockRow(tx, 'WorkshopJob', id);
 
 /** A store item of this company, or a clear error. */

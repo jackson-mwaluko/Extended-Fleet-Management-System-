@@ -55,8 +55,8 @@ export async function maxNumericSuffix(model, field, numberPrefix, { where = {},
 }
 
 /** Next asset handover document number, e.g. HND-00042. */
-export async function nextHandoverNo() {
-  const n = await reserveSequenceValue({ key: 'HANDOVER_DOC', seed: () => maxNumericSuffix('handover', 'documentNo', 'HND-') });
+export async function nextHandoverNo(db = prisma) {
+  const n = await reserveSequenceValue({ key: 'HANDOVER_DOC', db, seed: () => maxNumericSuffix('handover', 'documentNo', 'HND-', { db }) });
   return `HND-${String(n).padStart(5, '0')}`;
 }
 

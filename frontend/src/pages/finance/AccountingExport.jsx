@@ -4,7 +4,7 @@
  * CSV) for the accounting / ERP system. Exported documents are remembered
  * and left out of later exports, so nothing is posted twice.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Alert, Box, Button, Card, Grid, IconButton, InputAdornment, LinearProgress, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
@@ -25,20 +25,20 @@ import JournalIcon from '@mui/icons-material/ListAltOutlined';
 import CodeIcon from '@mui/icons-material/AccountTreeOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryRounded';
 import SearchIcon from '@mui/icons-material/SearchRounded';
-import SaveIcon from '@mui/icons-material/SaveOutlined';
+import GlCodeEditor from './GlCodeEditor.jsx';
+import { canEditAccountingSetup } from './accountingAccess.js';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { Deck } from '../../components/dashboard/commandUi.jsx';
 import {
-  errorText, fmt, fmtDate, isoDay, usePeriod,
+  fmt, fmtDate, isoDay, usePeriod,
 } from './_ui.jsx';
 import {
   CountPills, DateField, KpiCard, ModernTable, PageHeader, PresetPills, SegmentTabs, actionButtonSx, cardSx, iconButtonSx, pageFieldSx,
 } from './modernUi.jsx';
 
-const EDIT = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO'];
 const DOC_LABEL = {
   INVOICE: 'Invoice', RECEIPT: 'Customer receipt', BILL: 'Supplier bill', SUPPLIER_BILL: 'Supplier bill', PAYMENT: 'Supplier payment', SUPPLIER_PAYMENT: 'Supplier payment',
   EXPENSE: 'Expense', FIN_EXPENSE: 'Expense', TRANSFER: 'Transfer', CASH: 'Cash movement', FUEL: 'Fuel', TRIP_EXPENSE: 'Trip expense', REVERSAL: 'Reversal',
@@ -64,29 +64,17 @@ export default function AccountingExport() {
   const { toast } = useToast();
   const { user } = useAuth();
   const theme = useTheme();
-  const canEdit = EDIT.includes(user?.role);
+  const canEdit = canEditAccountingSetup(user);
   const { period, setPeriod, params } = usePeriod('last');
   const gl = useApiData('/finance/gl-mappings');
   const journal = useApiData('/finance/journal', { params: { from: params.from, to: params.to } });
   const batches = useApiData('/finance/journal/batches');
-  const [codes, setCodes] = useState([]);
-  const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState('journal');
   const [docView, setDocView] = useState('all');
   const [q, setQ] = useState('');
   const [onlyMissing, setOnlyMissing] = useState(false);
-  useEffect(() => { if (gl.data) setCodes(gl.data); }, [gl.data]);
   const j = journal.data;
-  const dirty = JSON.stringify(codes) !== JSON.stringify(gl.data || []);
 
-  const saveCodes = async () => {
-    setSaving(true);
-    try {
-      await api.put('/finance/gl-mappings', { mappings: codes }, { _silent: true });
-      toast.success('GL codes saved');
-      gl.refresh(); journal.refresh();
-    } catch (e) { toast.error(errorText(e, 'Could not save')); } finally { setSaving(false); }
-  };
   const download = async (format, reprint = false) => {
     try {
       const res = await api.get('/finance/journal/export', { params: { from: params.from, to: params.to, format, ...(reprint ? { includeExported: 'true' } : {}) }, responseType: 'blob', _silent: true });
@@ -117,9 +105,6 @@ export default function AccountingExport() {
   const needle = q.trim().toLowerCase();
   const shownLines = lines.filter((l) => (docView === 'all' || l.type === docView) && (!needle || `${l.memo} ${l.glCode} ${l.glName || ''}`.toLowerCase().includes(needle)));
   const shownTotals = shownLines.reduce((x, l) => ({ debit: x.debit + Number(l.debit || 0), credit: x.credit + Number(l.credit || 0) }), { debit: 0, credit: 0 });
-  const unmappedCodes = codes.filter((c) => !String(c.glCode || '').trim()).length;
-  const shownCodes = codes.map((c, i) => ({ ...c, _i: i })).filter((c) => (!onlyMissing || !String(c.glCode || '').trim() || missing.includes(c.key)) && (!needle || `${c.label} ${c.key} ${c.glCode} ${c.glName}`.toLowerCase().includes(needle)));
-  const setCode = (i, patch) => setCodes((cs) => cs.map((x, k) => (k === i ? { ...x, ...patch } : x)));
   const TABS = [
     ['journal', `Journal preview (${fmt(lines.length)})`, JournalIcon],
     ['codes', `GL codes${missing.length ? ` · ${missing.length} missing` : ''}`, CodeIcon],
@@ -149,7 +134,7 @@ export default function AccountingExport() {
       </Stack>
       <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 2.5, color: 'text.secondary' }}>
         <InfoIcon sx={{ fontSize: 16 }} />
-        <Typography variant="caption">FleetOps keeps the operational records; your accounting system keeps the ledger and statutory reports. Each export leaves out documents already exported, so nothing is posted twice.</Typography>
+        <Typography variant="caption">Export journals for your accounting system. New exports include documents that are still waiting to be exported.</Typography>
       </Stack>
 
       {journal.error && <Alert severity="error" sx={{ mb: 2 }}>{journal.error}</Alert>}
@@ -262,62 +247,9 @@ export default function AccountingExport() {
         </Card>
       )}
 
-      {tab === 'codes' && (
-        <Card sx={{ ...cardSx, p: 2.25 }}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} sx={{ mb: 2 }}>
-            <Box sx={{ flex: 1 }}>
-              <CountPills
-                items={[['all', 'All postings', 'primary', codes.length], ['missing', 'Needs a code', 'warning', Math.max(unmappedCodes, missing.length)]]}
-                value={onlyMissing ? 'missing' : 'all'}
-                onChange={(v) => setOnlyMissing(v === 'missing')}
-              />
-            </Box>
-            <TextField
-              size="small" placeholder="Search postings or codes" value={q} onChange={(e) => setQ(e.target.value)} sx={{ ...pageFieldSx, minWidth: 230 }}
-              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" sx={{ color: 'text.secondary' }} /></InputAdornment> }}
-            />
-            {canEdit && <Button variant="contained" startIcon={<SaveIcon />} onClick={saveCodes} disabled={saving || !dirty} sx={actionButtonSx}>{saving ? 'Saving…' : 'Save GL codes'}</Button>}
-          </Stack>
-          <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>Each kind of FleetOps posting goes to one account in your chart of accounts. Use the codes exactly as they appear in your accounting system.</Typography>
-          <ModernTable
-            rowKey="key"
-            rows={shownCodes}
-            noun="postings"
-            defaultPageSize={25}
-            empty={onlyMissing ? 'Every posting has a GL code.' : 'No postings.'}
-            columns={[
-              {
-                key: 'label',
-                label: 'FleetOps posting',
-                render: (c) => {
-                  const need = !String(c.glCode || '').trim() || missing.includes(c.key);
-                  return (
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      {need ? <WarnIcon sx={{ fontSize: 18, color: 'warning.main' }} /> : <CheckIcon sx={{ fontSize: 18, color: 'success.main' }} />}
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography fontSize="inherit" fontWeight={700} noWrap sx={{ maxWidth: 300 }} title={c.label}>{c.label}</Typography>
-                        <Typography variant="caption" color="text.secondary">{c.key}</Typography>
-                      </Box>
-                    </Stack>
-                  );
-                },
-              },
-              { key: 'glCode', label: 'GL code', render: (c) => <TextField size="small" placeholder="Code" value={c.glCode || ''} disabled={!canEdit} onChange={(e) => setCode(c._i, { glCode: e.target.value })} inputProps={{ 'aria-label': `GL code for ${c.label}` }} sx={{ ...pageFieldSx, width: 120, '& input': { fontFamily: 'ui-monospace, monospace', fontWeight: 700 } }} /> },
-              { key: 'glName', label: 'Account name', render: (c) => <TextField size="small" placeholder="Account name" value={c.glName || ''} disabled={!canEdit} onChange={(e) => setCode(c._i, { glName: e.target.value })} sx={{ ...pageFieldSx, minWidth: 220 }} /> },
-            ]}
-          />
-          {dirty && canEdit && (
-            <Card sx={{ ...cardSx, position: 'sticky', bottom: 16, mt: 2, p: 1.5, px: 2.25, zIndex: 5, boxShadow: '0 8px 28px rgba(16,24,40,.18)' }}>
-              <Stack direction="row" spacing={1.5} alignItems="center">
-                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'warning.main' }} />
-                <Typography variant="body2" fontWeight={700} sx={{ flex: 1 }}>GL codes changed</Typography>
-                <Button onClick={() => setCodes(gl.data || [])} sx={{ textTransform: 'none', fontWeight: 700 }}>Discard</Button>
-                <Button variant="contained" startIcon={<SaveIcon />} onClick={saveCodes} disabled={saving} sx={{ ...actionButtonSx, height: 36 }}>{saving ? 'Saving…' : 'Save GL codes'}</Button>
-              </Stack>
-            </Card>
-          )}
-        </Card>
-      )}
+      <Box hidden={tab !== 'codes'}>
+        <GlCodeEditor gl={gl} canEdit={canEdit} missing={missing} onlyMissing={onlyMissing} setOnlyMissing={setOnlyMissing} onSaved={journal.refresh} />
+      </Box>
 
       {tab === 'history' && (
         <Card sx={{ ...cardSx, p: 2.25 }}>

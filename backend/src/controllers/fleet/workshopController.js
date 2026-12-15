@@ -1,5 +1,5 @@
 import prisma from '../../config/prisma.js';
-import { sendJobToSheq, sheqDecideJob } from '../../services/workshop/sheqTesting.service.js';
+import { prepareSheqRelease, sendJobToSheq, sheqDecideJob } from '../../services/workshop/sheqTesting.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
@@ -9,6 +9,13 @@ import { STORE_CATEGORIES, adjustStock, defaultWarehouse, issueStock, nextStores
 import { markPayablePaid } from '../../services/fleet/payables.service.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { completionCheck, jobCardSettings, notifyPaymentHold, onJobCompleted, paymentHoldData } from '../../services/workshop/jobCard.service.js';
+import { stockApproval } from '../../services/stores/requisitions.service.js';
+import { decideOperationalApproval, notifyOperationalApprovers, operationalView } from '../../services/approvals/operational.service.js';
+
+const driverStockView = ({ approvalProgress, ...record }, user) => ({ ...record, approval: operationalView(approvalProgress, user, record.requestedById) });
+const tellDriverStockLevel = (row) => notifyOperationalApprovers(row.approvalProgress, row.companyId, row.requestedById, {
+  title: `Driver request for ${row.item.name} awaiting approval`, link: '/workshop/assets',
+}).catch(() => null);
 
 async function guard(req, companyId) {
   if (!companyId) throw ApiError.badRequest('companyId is required');
@@ -119,6 +126,7 @@ export const updateJob = asyncHandler(async (req, res) => {
     await tx.$executeRaw`SELECT id FROM "WorkshopJob" WHERE id = ${job.id} FOR UPDATE`;
     const current = await tx.workshopJob.findUnique({ where: { id: job.id }, select: { status: true } });
     if (!current) throw ApiError.notFound('Job not found');
+    if (data.status === 'COMPLETED' && current.status !== 'COMPLETED') Object.assign(data, await prepareSheqRelease(tx, job.companyId, req.user));
     const row = await tx.workshopJob.update({ where: { id: job.id }, data });
     return { updated: row, previousStatus: current.status };
   });
@@ -286,7 +294,7 @@ export const listWorkshopStockRequests = asyncHandler(async (req, res) => {
   const employees = employeeIds.length ? await prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, lastName: true, employeeNo: true } }) : [];
   const em = new Map(employees.map((e) => [e.id, e]));
   const dm = new Map(drivers.map((d) => [d.id, { ...d, employee: d.employeeId ? em.get(d.employeeId) : null }]));
-  res.json({ success: true, data: rows.map((r) => ({ ...r, driver: dm.get(r.driverId) || null })) });
+  res.json({ success: true, data: rows.map((r) => ({ ...driverStockView(r, req.user), driver: dm.get(r.driverId) || null })) });
 });
 
 export const createWorkshopStockRequest = asyncHandler(async (req, res) => {
@@ -301,15 +309,18 @@ export const createWorkshopStockRequest = asyncHandler(async (req, res) => {
   if (!Number.isInteger(quantityRequested) || quantityRequested < 1) throw ApiError.badRequest('quantityRequested must be at least 1');
   if (!req.body.reason || String(req.body.reason).trim().length < 5) throw ApiError.badRequest('Please explain why the item is needed');
   const trip = req.body.tripId ? await prisma.trip.findFirst({ where: { id: req.body.tripId, driverId: driver.id, deletedAt: null }, select: { id: true, vehicleId: true } }) : null;
+  const approvalProgress = await stockApproval(prisma, driver.companyId, 'JOB');
   const row = await prisma.workshopStockRequest.create({ data: {
     companyId: driver.companyId, itemId: item.id, driverId: driver.id, employeeId: employee.id,
     vehicleId: trip?.vehicleId || driver.assignedVehicleId || null, tripId: trip?.id || null,
     quantityRequested, reason: String(req.body.reason).trim(), requestedById: req.user.id,
     returnRequired: ['WORKSHOP_ASSET', 'TOOL'].includes(item.category),
+    ...(approvalProgress && { approvalProgress }),
   }, include: { item: true } });
-  await notifyWorkshopManagers(driver.companyId, { title: 'New driver Workshop request', message: `${employee.firstName || 'A driver'} requested ${quantityRequested} ${item.unit} of ${item.name}.`, link: '/workshop/assets' });
+  if (approvalProgress) await tellDriverStockLevel(row);
+  else await notifyWorkshopManagers(driver.companyId, { title: 'New driver Workshop request', message: `${employee.firstName || 'A driver'} requested ${quantityRequested} ${item.unit} of ${item.name}.`, link: '/workshop/assets' });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'WorkshopStockRequest', entityId: row.id, metadata: { itemId: item.id, quantityRequested }, ipAddress: req.ip });
-  res.status(201).json({ success: true, data: row });
+  res.status(201).json({ success: true, data: driverStockView(row, req.user) });
 });
 
 export const decideWorkshopStockRequest = asyncHandler(async (req, res) => {
@@ -327,12 +338,15 @@ export const decideWorkshopStockRequest = asyncHandler(async (req, res) => {
     if (!current) throw ApiError.notFound('Workshop request not found');
     if (action === 'REJECT') {
       if (current.status !== 'PENDING') throw ApiError.conflict('This request has already been decided');
+      decideOperationalApproval(current.approvalProgress, req.user, current.requestedById, { reject: true });
       return tx.workshopStockRequest.update({ where: { id: current.id }, data: { status: 'REJECTED', workshopNote: req.body.note, reviewedById: req.user.id, reviewedAt: new Date() }, include: { item: true } });
     }
     if (action === 'APPROVE') {
       if (current.status !== 'PENDING') throw ApiError.conflict('This request has already been decided');
+      const approval = decideOperationalApproval(current.approvalProgress, req.user, current.requestedById, { note: req.body.note });
+      if (!approval.final) return tx.workshopStockRequest.update({ where: { id: current.id }, data: { approvalProgress: approval.progress }, include: { item: true } });
       const quantityApproved = Math.min(current.quantityRequested, Math.max(1, Number(req.body.quantityApproved || current.quantityRequested)));
-      return tx.workshopStockRequest.update({ where: { id: current.id }, data: { status: 'APPROVED', quantityApproved, workshopNote: req.body.note || null, reviewedById: req.user.id, reviewedAt: new Date() }, include: { item: true } });
+      return tx.workshopStockRequest.update({ where: { id: current.id }, data: { status: 'APPROVED', quantityApproved, workshopNote: req.body.note || null, reviewedById: req.user.id, reviewedAt: new Date(), ...(approval.progress && { approvalProgress: approval.progress }) }, include: { item: true } });
     }
     if (action === 'RETURN') {
       if (!current.returnRequired || !['FULFILLED', 'PARTIALLY_FULFILLED'].includes(current.status)) throw ApiError.badRequest('This issued item is not awaiting return');
@@ -345,6 +359,7 @@ export const decideWorkshopStockRequest = asyncHandler(async (req, res) => {
       return tx.workshopStockRequest.update({ where: { id: current.id }, data: { status: 'RETURNED', returnedAt: new Date(), workshopNote: req.body.note || current.workshopNote }, include: { item: true } });
     }
     if (!['PENDING', 'APPROVED', 'PARTIALLY_FULFILLED'].includes(current.status)) throw ApiError.badRequest('This request cannot be fulfilled in its current status');
+    if (current.approvalProgress && current.status === 'PENDING') throw ApiError.conflict('Complete the approval chain before issuing this request');
     const remainingApproved = Number(current.quantityApproved || current.quantityRequested) - current.quantityIssued;
     const issueQty = Math.min(remainingApproved, Math.max(1, Number(req.body.quantityIssued || remainingApproved)));
     if (issueQty < 1) throw ApiError.badRequest('No quantity remains to be issued');
@@ -363,6 +378,11 @@ export const decideWorkshopStockRequest = asyncHandler(async (req, res) => {
       reviewedAt: current.reviewedAt || new Date(), fulfilledById: req.user.id, fulfilledAt: new Date(),
     }, include: { item: true } });
   });
+  if (row.status === 'PENDING') {
+    await tellDriverStockLevel(row);
+    await logActivity({ userId: req.user.id, action: 'APPROVE_STEP', entity: 'WorkshopStockRequest', entityId: row.id });
+    return res.json({ success: true, data: driverStockView(row, req.user) });
+  }
   const driver = await prisma.driverProfile.findUnique({ where: { id: existing.driverId }, select: { employeeId: true } });
   const employee = driver?.employeeId ? await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { userId: true } }) : null;
   if (employee?.userId) {
@@ -370,5 +390,5 @@ export const decideWorkshopStockRequest = asyncHandler(async (req, res) => {
     await notify({ userId: employee.userId, type: 'FLEET', title: `Workshop request ${row.status.toLowerCase().replace(/_/g, ' ')}`, message: `${row.item.name}: ${row.quantityIssued}/${row.quantityApproved || row.quantityRequested} issued.`, link: '/fleet/driver' });
   }
   await logActivity({ userId: req.user.id, action, entity: 'WorkshopStockRequest', entityId: row.id, metadata: { status: row.status }, ipAddress: req.ip });
-  res.json({ success: true, data: row });
+  res.json({ success: true, data: driverStockView(row, req.user) });
 });

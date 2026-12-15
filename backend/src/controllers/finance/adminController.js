@@ -12,19 +12,21 @@ import { getFinanceSettings, settingsKey } from '../../services/finance/ledger.s
 import { companyRatesToTzs } from '../../utils/displayCurrency.js';
 import { storeFile } from '../../services/storage.service.js';
 import { INVOICE_DESIGNS, invoicePreviewPdf } from '../../services/finance/invoicePdf.service.js';
-import { audit, financeScope, writeCompany } from '../../services/finance/guards.js';
+import { audit, financeScope, lockFinancePeriods, writeCompany } from '../../services/finance/guards.js';
 import { BASE_CATEGORIES, loadExpenseCategories } from '../../services/finance/expenseCategories.js';
 import { COST_GROUP_KEYS } from '../../services/finance/constants.js';
+import { pendingPosting, postingCandidates } from '../../services/finance/glRegister.service.js';
 
 /** Things still open in a month that should be settled before it is closed. */
-async function periodBlockers(companyId, period) {
+async function periodBlockers(companyId, period, db = prisma) {
   const range = monthRange(period);
-  const [expenses, bills, drafts] = await Promise.all([
-    prisma.finExpense.count({ where: { companyId, status: { in: ['SUBMITTED', 'VERIFIED'] }, expenseDate: { gte: range.from, lte: range.to } } }),
-    prisma.finSupplierBill.count({ where: { companyId, status: { in: ['SUBMITTED', 'VERIFIED'] }, billDate: { gte: range.from, lte: range.to } } }),
-    prisma.finInvoice.count({ where: { companyId, status: { in: ['DRAFT', 'APPROVED'] }, issueDate: { gte: range.from, lte: range.to } } }),
+  const [expenses, bills, drafts, journals] = await Promise.all([
+    db.finExpense.count({ where: { companyId, status: { in: ['SUBMITTED', 'VERIFIED'] }, expenseDate: { gte: range.from, lte: range.to } } }),
+    db.finSupplierBill.count({ where: { companyId, status: { in: ['SUBMITTED', 'VERIFIED'] }, billDate: { gte: range.from, lte: range.to } } }),
+    db.finInvoice.count({ where: { companyId, status: { in: ['DRAFT', 'APPROVED'] }, issueDate: { gte: range.from, lte: range.to } } }),
+    db.finJournalEntry.count({ where: { companyId, status: 'SUBMITTED', entryDate: { gte: range.from, lte: range.to } } }),
   ]);
-  return { pendingExpenses: expenses, pendingBills: bills, unissuedInvoices: drafts, total: expenses + bills + drafts };
+  return { pendingExpenses: expenses, pendingBills: bills, unissuedInvoices: drafts, pendingJournals: journals, total: expenses + bills + drafts + journals };
 }
 
 export const listPeriods = asyncHandler(async (req, res) => {
@@ -47,18 +49,27 @@ export const listPeriods = asyncHandler(async (req, res) => {
 export const closePeriod = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req, req.body?.companyId);
   const { period } = req.params;
-  if (!monthRange(period)) throw ApiError.badRequest('Period must be YYYY-MM');
+  const range = monthRange(period);
+  if (!range) throw ApiError.badRequest('Period must be YYYY-MM');
   if (period >= periodOf(new Date())) throw ApiError.badRequest('Only a past month can be closed');
-  const blockers = await periodBlockers(companyId, period);
-  if (blockers.total && !req.body?.force) {
-    throw new ApiError(409, `${blockers.total} item(s) in ${period} are still pending. Settle them or close anyway.`, { blockers });
-  }
-  const row = await prisma.finPeriod.upsert({
-    where: { companyId_period: { companyId, period } },
-    update: { status: 'CLOSED', closedById: req.user.id, closedAt: new Date(), notes: req.body?.notes || null },
-    create: { companyId, period, status: 'CLOSED', closedById: req.user.id, closedAt: new Date(), notes: req.body?.notes || null },
-  });
-  await audit(req, 'CLOSE_PERIOD', 'FinPeriod', row.id, { period, companyId, forced: !!blockers.total });
+  const { row, blockers } = await prisma.$transaction(async (tx) => {
+    await lockFinancePeriods(tx, companyId);
+    const selector = { companyId_period: { companyId, period } };
+    const existing = await tx.finPeriod.findUnique({ where: selector });
+    if (existing?.status === 'CLOSED') throw ApiError.conflict('This period is already closed');
+    const sourceBlockers = await periodBlockers(companyId, period, tx);
+    const candidates = await postingCandidates(companyId, range.from, range.to, tx);
+    const gl = await pendingPosting(tx, companyId, candidates);
+    const unpostedGlDocuments = gl.ready.length + gl.waiting;
+    const blockers = { ...sourceBlockers, unpostedGlDocuments, total: sourceBlockers.total + unpostedGlDocuments };
+    if (blockers.total && req.body?.force !== true) {
+      throw new ApiError(409, `${blockers.total} item(s) in ${period} are still pending. Review them before closing.`, { blockers });
+    }
+    const values = { status: 'CLOSED', closedById: req.user.id, closedAt: new Date(), notes: req.body?.notes || null };
+    const row = await tx.finPeriod.upsert({ where: selector, update: values, create: { companyId, period, ...values } });
+    return { row, blockers };
+  }, { timeout: 30000 });
+  await audit(req, 'CLOSE_PERIOD', 'FinPeriod', row.id, { period, companyId, forced: !!blockers.total, blockers });
   res.json({ success: true, data: row });
 });
 
@@ -66,10 +77,13 @@ export const reopenPeriod = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req, req.body?.companyId);
   const reason = String(req.body?.reason || '').trim();
   if (!reason) throw ApiError.badRequest('A reason is required to reopen a closed period');
-  const row = await prisma.finPeriod.findUnique({ where: { companyId_period: { companyId, period: req.params.period } } });
-  if (!row || row.status !== 'CLOSED') throw ApiError.conflict('This period is not closed');
-  const updated = await prisma.finPeriod.update({ where: { id: row.id }, data: { status: 'OPEN', notes: `Reopened: ${reason}` } });
-  await audit(req, 'REOPEN_PERIOD', 'FinPeriod', row.id, { period: row.period, companyId, reason });
+  const updated = await prisma.$transaction(async (tx) => {
+    await lockFinancePeriods(tx, companyId);
+    const row = await tx.finPeriod.findUnique({ where: { companyId_period: { companyId, period: req.params.period } } });
+    if (!row || row.status !== 'CLOSED') throw ApiError.conflict('This period is not closed');
+    return tx.finPeriod.update({ where: { id: row.id }, data: { status: 'OPEN', notes: `Reopened: ${reason}` } });
+  });
+  await audit(req, 'REOPEN_PERIOD', 'FinPeriod', updated.id, { period: updated.period, companyId, reason });
   res.json({ success: true, data: updated });
 });
 

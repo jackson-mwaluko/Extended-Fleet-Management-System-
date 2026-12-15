@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // station account coming off its credit. The database is mocked.
 const store = vi.hoisted(() => new Map());
 const db = vi.hoisted(() => ({
+  company: { findUnique: vi.fn(async () => null) },
   setting: {
     findUnique: vi.fn(async ({ where }) => (store.has(where.key) ? { key: where.key, value: store.get(where.key) } : null)),
     findMany: vi.fn(async ({ where }) => (where?.key?.in || []).filter((k) => store.has(k)).map((k) => ({ key: k, value: store.get(k) }))),

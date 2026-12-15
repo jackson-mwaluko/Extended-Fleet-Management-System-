@@ -10,7 +10,7 @@ import { logActivity } from '../../utils/activity.js';
 import { canAccessCompany } from '../../utils/companyScope.js';
 import { financeScope, writeCompany } from '../../services/finance/guards.js';
 import {
-  annualByAccount, budgetAccounts, budgetVsActual, createBudget, deleteBudget, loadBudget, transitionBudget, updateBudget,
+  annualByAccount, budgetVsActual, createBudget, deleteBudget, loadBudget, loadBudgetAccounts, transitionBudget, updateBudget,
 } from '../../services/finance/budgets.service.js';
 import { applyBuild, cachedBaseline, calculateBudget, cleanDrivers, defaultDrivers, diffAgainst } from '../../services/finance/budgetBuilder.service.js';
 import { aiEnabled, previewOperations, proposeChanges } from '../../services/finance/budgetAi.service.js';
@@ -21,8 +21,7 @@ async function owned(req) {
   if (!(await canAccessCompany(req.user, b.companyId))) throw ApiError.notFound('Budget not found');
   return b;
 }
-const summary = (b) => {
-  const accounts = new Map(budgetAccounts().map((a) => [a.key, a.type]));
+const summary = (b, accounts) => {
   let income = 0; let expense = 0;
   for (const l of b.lines || []) {
     if (accounts.get(l.accountKey) === 'INCOME') income += Number(l.amount); else expense += Number(l.amount);
@@ -37,20 +36,21 @@ const log = (req, action, b, metadata = {}) => logActivity({ userId: req.user.id
 export const listBudgets = asyncHandler(async (req, res) => {
   const companyWhere = await financeScope(req);
   const year = req.query.year ? Number(req.query.year) : undefined;
-  const rows = await prisma.finBudget.findMany({
+  const [accounts, rows] = await Promise.all([loadBudgetAccounts(companyWhere), prisma.finBudget.findMany({
     where: { ...companyWhere, ...(year ? { fiscalYear: year } : {}) },
     include: { lines: { select: { accountKey: true, amount: true } } },
     orderBy: [{ fiscalYear: 'desc' }, { version: 'desc' }],
     take: 200,
-  });
+  })]);
+  const types = new Map(accounts.map((account) => [account.key, account.type]));
   const userIds = [...new Set(rows.flatMap((b) => [b.ownerId, b.submittedById, b.approvedById]).filter(Boolean))];
   const users = userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, firstName: true, lastName: true } }) : [];
   const name = new Map(users.map((u) => [u.id, [u.firstName, u.lastName].filter(Boolean).join(' ')]));
   res.json({
     success: true,
     data: {
-      accounts: budgetAccounts(),
-      budgets: rows.map((b) => ({ ...summary(b), ownerName: name.get(b.ownerId) || null, submittedByName: name.get(b.submittedById) || null, approvedByName: name.get(b.approvedById) || null })),
+      accounts,
+      budgets: rows.map((b) => ({ ...summary(b, types), ownerName: name.get(b.ownerId) || null, submittedByName: name.get(b.submittedById) || null, approvedByName: name.get(b.approvedById) || null })),
     },
   });
 });
@@ -58,14 +58,15 @@ export const listBudgets = asyncHandler(async (req, res) => {
 /** GET /finance/budgets/:id — the version, its lines, and budget against actual. */
 export const getBudget = asyncHandler(async (req, res) => {
   const b = await owned(req);
+  const accounts = await loadBudgetAccounts({ companyId: b.companyId });
   const [report, approved] = await Promise.all([
-    budgetVsActual(b),
+    budgetVsActual(b, { accountList: accounts }),
     b.status === 'APPROVED' ? null : prisma.finBudget.findFirst({ where: { companyId: b.companyId, fiscalYear: b.fiscalYear, status: 'APPROVED' }, include: { lines: true } }),
   ]);
   res.json({
     success: true,
     data: {
-      budget: b, report, accounts: budgetAccounts(),
+      budget: b, report, accounts,
       approved: approved ? { id: approved.id, version: approved.version, name: approved.name, annual: annualByAccount(approved.lines) } : null,
       canApprove: b.status === 'SUBMITTED' && b.submittedById !== req.user.id,
     },

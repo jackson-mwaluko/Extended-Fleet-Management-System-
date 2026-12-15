@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import prisma from '../config/prisma.js';
 import logger from '../config/logger.js';
 
@@ -10,10 +11,8 @@ import logger from '../config/logger.js';
  * escalation runs once per instance: duplicate notifications and two writers
  * racing over the same rows.
  *
- * The claim is one conditional write on a Setting row: "set the last tick to
- * this minute, if it is still older". Postgres applies it to the row
- * atomically, so exactly one instance sees count === 1 and runs the job; the
- * rest skip. Setting writes do not mark dashboards stale (cacheWatch.js).
+ * Jobs on the same schedule share one statement. Each job keeps its own row,
+ * and only the instance that advanced its row receives that job back.
  */
 
 const keyFor = (name) => `job.tick.${name}`;
@@ -25,29 +24,25 @@ export function tickOf(date = new Date()) {
   return d.toISOString();
 }
 
-/**
- * True when this instance owns `tick` of job `name` and should run it.
- * A database error fails open (returns true): the jobs keep their own
- * per-row guards, and a silent stop would be worse than a rare double run.
- */
-export async function claimTick(name, tick = tickOf()) {
-  const key = keyFor(name);
+/** Return the jobs owned by this instance for the tick. */
+export async function claimTicks(names, tick = tickOf()) {
+  const keys = new Map(names.map((name) => [keyFor(name), name]));
+  if (!keys.size) return new Set();
   try {
-    const moved = await prisma.setting.updateMany({ where: { key, value: { lt: tick } }, data: { value: tick } });
-    if (moved.count === 1) return true;
-    const existing = await prisma.setting.findUnique({ where: { key }, select: { key: true } });
-    if (existing) return false; // another instance already has this tick
-    try {
-      await prisma.setting.create({ data: { key, value: tick } });
-      return true;
-    } catch (error) {
-      if (error?.code === 'P2002') return false; // created by another instance just now
-      throw error;
-    }
+    const rows = await prisma.$queryRaw`
+      INSERT INTO "Setting" ("key", "value", "updatedAt")
+      SELECT job_key, ${tick}, CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
+      FROM unnest(ARRAY[${Prisma.join([...keys.keys()])}]::text[]) AS jobs(job_key)
+      ORDER BY job_key
+      ON CONFLICT ("key") DO UPDATE
+      SET "value" = EXCLUDED."value", "updatedAt" = EXCLUDED."updatedAt"
+      WHERE "Setting"."value" < EXCLUDED."value"
+      RETURNING "key"
+    `;
+    return new Set(rows.map(({ key }) => keys.get(key)));
   } catch (error) {
-    logger.warn({ job: name, err: error?.message }, 'Job claim failed; running anyway');
-    return true;
+    // Preserve the fail-open behavior. Jobs still apply their own row guards.
+    logger.warn({ jobs: names, err: error?.message }, 'Job claim failed; running anyway');
+    return new Set(names);
   }
 }
-
-export default { claimTick, tickOf };

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert, Autocomplete, Box, Button, ButtonBase, Chip, DialogContent, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
@@ -211,11 +212,13 @@ export default function ManualJournals() {
   const { user } = useAuth();
   const { toast } = useToast();
   const { period, setPeriod, params } = usePeriod('year');
+  const [search] = useSearchParams();
+  const journalId = search.get('journal');
   const [status, setStatus] = useState('ALL');
   const [creating, setCreating] = useState(false);
   const [ask, setAsk] = useState(null); // { id, action }
   const [open, setOpen] = useState(null);
-  const res = useApiData('/finance/journals', { params });
+  const res = useApiData('/finance/journals', { params: journalId ? { id: journalId } : params });
   const rows = res.data || [];
   const shown = status === 'ALL' ? rows : rows.filter((r) => r.status === status);
   const canRecord = RECORD.includes(user?.role);

@@ -127,7 +127,7 @@ async function collectLines(companyWhere, now) {
   const [invoices, bills, requests, orders, payroll, manual] = await Promise.all([
     prisma.finInvoice.findMany({ where: { ...companyWhere, status: { in: OPEN_INVOICE_STATUSES } }, select: { id: true, number: true, customerName: true, total: true, amountPaid: true, currency: true, dueDate: true } }),
     prisma.finSupplierBill.findMany({ where: { ...companyWhere, status: { in: [...PAYABLE_BILL_STATUSES, ...PENDING_BILL_STATUSES] } }, select: { id: true, number: true, supplierName: true, amount: true, amountPaid: true, currency: true, dueDate: true, status: true } }),
-    prisma.paymentRequest.findMany({ where: { ...companyWhere, status: { in: COMMITTED_REQUEST_STATUSES }, deletedAt: null }, select: { id: true, number: true, description: true, beneficiary: { select: { name: true } }, outstandingAmount: true, currency: true, dueDate: true, paymentDate: true, purchaseOrderNumber: true } }),
+    prisma.paymentRequest.findMany({ where: { ...companyWhere, status: { in: COMMITTED_REQUEST_STATUSES }, deletedAt: null }, select: { id: true, companyId: true, number: true, description: true, beneficiary: { select: { name: true } }, outstandingAmount: true, currency: true, dueDate: true, assignedTreasuryOfficerId: true, purchaseOrderNumber: true } }),
     prisma.purchaseOrder.findMany({ where: { ...companyWhere, status: { in: OPEN_PO_STATUSES } }, select: { id: true, companyId: true, number: true, supplierName: true, total: true, currency: true, expectedAt: true, createdAt: true, issuedAt: true, paymentPlan: true, receipts: { select: { receivedAt: true }, orderBy: { receivedAt: 'desc' }, take: 1 } } }).catch(() => []),
     payrollItems(companyWhere),
     prisma.cashFlowEntry.findMany({ where: { ...companyWhere, forecast: { name: FORECAST_NAME, isActive: true }, entryDate: { gte: addDays(today, -7), lt: horizonEnd } }, include: { forecast: { select: { currency: true } } }, orderBy: { entryDate: 'asc' } }).catch(() => []),
@@ -135,14 +135,17 @@ async function collectLines(companyWhere, now) {
   // Bills already raised against an open purchase order reduce what it still commits.
   const poNumbers = orders.map((o) => o.number);
   const billed = poNumbers.length
-    ? await prisma.finSupplierBill.findMany({ where: { ...companyWhere, purchaseOrderRef: { in: poNumbers }, status: { notIn: DEAD_BILL_STATUSES } }, select: { purchaseOrderRef: true, amount: true } })
+    ? await prisma.finSupplierBill.findMany({ where: { ...companyWhere, purchaseOrderRef: { in: poNumbers }, status: { notIn: DEAD_BILL_STATUSES } }, select: { companyId: true, purchaseOrderRef: true, amount: true } })
     : [];
   const billedBy = new Map();
-  for (const b of billed) billedBy.set(b.purchaseOrderRef, D(billedBy.get(b.purchaseOrderRef) || 0).plus(D(b.amount)));
+  for (const b of billed) {
+    const key = `${b.companyId}:${b.purchaseOrderRef}`;
+    billedBy.set(key, D(billedBy.get(key) || 0).plus(D(b.amount)));
+  }
   // Advance payment requests raised for an order (any status): the schedule decides
   // which of them the order still has to count (approved ones are counted on their own).
   const advanceReqs = poNumbers.length
-    ? await prisma.paymentRequest.findMany({ where: { ...companyWhere, purchaseOrderNumber: { in: poNumbers }, deletedAt: null, status: { notIn: ['CANCELLED', 'REJECTED'] } }, select: { number: true, status: true, paidAmount: true, purchaseOrderNumber: true } }).catch(() => [])
+    ? await prisma.paymentRequest.findMany({ where: { ...companyWhere, purchaseOrderNumber: { in: poNumbers }, deletedAt: null, status: { notIn: ['CANCELLED', 'REJECTED'] } }, select: { companyId: true, number: true, status: true, paidAmount: true, purchaseOrderNumber: true, riskFlags: true } }).catch(() => [])
     : [];
 
   const lines = [];
@@ -161,14 +164,16 @@ async function collectLines(companyWhere, now) {
   for (const r of requests) {
     const amount = round2(D(r.outstandingAmount));
     if (!(amount > 0)) continue;
-    lines.push({ id: `pr:${r.id}`, source: 'PAYMENT_REQUEST', category: 'PAYMENT_REQUESTS', direction: 'OUT', ref: r.number, label: r.beneficiary?.name || r.description || 'Payment request', date: r.paymentDate || r.dueDate || null, amount, currency: r.currency, certainty: 'CONFIRMED', note: r.paymentDate ? 'Scheduled' : null, link: `/finance/payment-requests?id=${r.id}` });
+    lines.push({ id: `pr:${r.id}`, source: 'PAYMENT_REQUEST', category: 'PAYMENT_REQUESTS', direction: 'OUT', ref: r.number, label: r.beneficiary?.name || r.description || 'Payment request', date: r.dueDate || null, amount, currency: r.currency, certainty: 'CONFIRMED', note: r.assignedTreasuryOfficerId ? 'Scheduled' : null, link: `/finance/payment-requests?id=${r.id}` });
   }
   // Open orders, by their payment terms: each part not already a bill or an approved payment request.
   for (const o of orders) {
+    const belongsToOrder = (request) => request.companyId === o.companyId && request.purchaseOrderNumber === o.number;
     // Without structured terms: on delivery (or today) plus 30 days, less bills and any approved request raised for it, as before.
-    const reqCover = o.paymentPlan ? D(0) : requests.filter((r) => r.purchaseOrderNumber === o.number).reduce((t, r) => t.plus(D(r.outstandingAmount)), D(0));
+    const reqCover = o.paymentPlan ? D(0) : requests.filter(belongsToOrder).reduce((t, r) => t.plus(D(r.outstandingAmount)), D(0));
     const parts = poForecastParts(o.paymentPlan ? o : { ...o, expectedAt: o.expectedAt || today }, {
-      requests: o.paymentPlan ? advanceReqs.filter((r) => r.purchaseOrderNumber === o.number) : [], billed: D(billedBy.get(o.number) || 0).plus(reqCover), receivedAt: o.receipts?.[0]?.receivedAt || null,
+      requests: o.paymentPlan ? advanceReqs.filter((r) => belongsToOrder(r) && r.riskFlags?.category === 'SUPPLIER_ADVANCE') : [],
+      billed: D(billedBy.get(`${o.companyId}:${o.number}`) || 0).plus(reqCover), receivedAt: o.receipts?.[0]?.receivedAt || null,
     });
     parts.forEach((p, i) => {
       lines.push({ id: `po:${o.id}:${i}`, source: 'PURCHASE_ORDER', category: 'PURCHASE_ORDERS', direction: 'OUT', ref: o.number, label: o.supplierName || 'Supplier', date: p.date || addDays(o.expectedAt || today, PO_TERMS_DAYS), amount: round2(p.amount), currency: o.currency, certainty: 'EXPECTED', note: o.paymentPlan ? `${p.label}: ${p.note}` : p.note, link: '/finance/supplier-obligations' });
@@ -183,12 +188,18 @@ async function collectLines(companyWhere, now) {
   return lines;
 }
 
-/** Book balance of each active account today. */
-async function accountBalances(companyWhere, convert) {
-  const accounts = await prisma.finAccount.findMany({ where: { ...companyWhere, isActive: true }, include: { transactions: { select: { direction: true, amount: true } } } });
-  return accounts.map((a) => {
-    const balance = a.transactions.reduce((s, t) => (t.direction === 'IN' ? s.plus(D(t.amount)) : s.minus(D(t.amount))), D(a.openingBalance));
-    return { id: a.id, name: a.name, kind: a.kind, currency: a.currency, balance: round2(balance), converted: convert(balance.toNumber(), a.currency) };
+/** Book balances as of the forecast date, using Finance's dated rates. */
+async function accountBalances(companyWhere, convert, now) {
+  const accounts = await prisma.finAccount.findMany({
+    where: { ...companyWhere, openingDate: { lte: now } },
+    include: { transactions: { where: { txnDate: { lte: now } }, select: { direction: true, amount: true, txnDate: true } } },
+  });
+  return accounts.flatMap((a) => {
+    const movements = [{ amount: Number(a.openingBalance), date: a.openingDate || a.createdAt }, ...a.transactions.map((t) => ({ amount: Number(t.amount) * (t.direction === 'IN' ? 1 : -1), date: t.txnDate }))];
+    const balance = round2(movements.reduce((sum, row) => sum.plus(row.amount), D(0)));
+    const converted = movements.map((row) => row.amount ? convert(row.amount, a.currency, row.date) : 0);
+    if (a.isActive === false && !balance && !converted.some((amount) => amount)) return [];
+    return [{ id: a.id, name: a.name, kind: a.kind, currency: a.currency, balance, converted: converted.includes(null) ? null : round2(converted.reduce((sum, amount) => sum.plus(amount), D(0))) }];
   });
 }
 
@@ -199,9 +210,9 @@ async function accountBalances(companyWhere, convert) {
 export async function cashForecast(companyWhere, { reportingCompanyId = null, currency = null, now = new Date() } = {}) {
   const { convert, currency: ccy } = await converterFor(reportingCompanyId, currency);
   const [accounts, raw, unreconciled] = await Promise.all([
-    accountBalances(companyWhere, convert),
+    accountBalances(companyWhere, convert, now),
     collectLines(companyWhere, now),
-    prisma.finCashTransaction.count({ where: { ...companyWhere, reconciled: false } }).catch(() => null),
+    prisma.finCashTransaction.count({ where: { ...companyWhere, reconciled: false, txnDate: { lte: now } } }).catch(() => null),
   ]);
   const grid = weekGrid(now);
   const unconverted = {};
@@ -224,12 +235,12 @@ export async function cashForecast(companyWhere, { reportingCompanyId = null, cu
 
   const doubtful = lines.filter((l) => l.doubtful);
   const exceptions = [];
-  if (unreconciled) exceptions.push({ code: 'UNRECONCILED', message: `${unreconciled} bank or cash line${unreconciled === 1 ? '' : 's'} not yet reconciled: the opening balance is the book balance.`, link: '/finance/reconciliation' });
+  if (unreconciled) exceptions.push({ code: 'UNRECONCILED', message: `${unreconciled} bank or cash line${unreconciled === 1 ? '' : 's'} not yet reconciled: the opening balance is the book balance.`, link: '/finance/bank-reconciliation' });
   if (Object.keys(unconverted).length) exceptions.push({ code: 'NO_RATE', message: `No exchange rate for ${Object.entries(unconverted).map(([c, v]) => `${c} ${v.toLocaleString()}`).join(', ')}: left out of the totals.`, link: '/finance/settings' });
-  if (doubtful.length) exceptions.push({ code: 'DOUBTFUL', message: `${doubtful.length} invoice${doubtful.length === 1 ? ' is' : 's are'} more than ${DOUBTFUL_AFTER_DAYS} days overdue (${ccy} ${round2(doubtful.reduce((s, l) => s.plus(D(l.converted || 0)), D(0))).toLocaleString()}): not counted as cash in.`, link: '/finance/receivables?status=OVERDUE' });
+  if (doubtful.length) exceptions.push({ code: 'DOUBTFUL', message: `${doubtful.length} invoice${doubtful.length === 1 ? ' is' : 's are'} more than ${DOUBTFUL_AFTER_DAYS} days overdue (${ccy} ${round2(doubtful.reduce((s, l) => s.plus(D(l.converted || 0)), D(0))).toLocaleString()}): not counted as cash in.`, link: '/finance/receivables?view=OVERDUE' });
   const undated = lines.filter((l) => !l.date && l.direction === 'OUT');
   if (undated.length) exceptions.push({ code: 'UNDATED', message: `${undated.length} payment${undated.length === 1 ? ' has' : 's have'} no due date and ${undated.length === 1 ? 'is' : 'are'} counted in week 1.` });
-  if (!accounts.length) exceptions.push({ code: 'NO_ACCOUNTS', message: 'No active bank or cash account: the forecast opens at zero.', link: '/finance/cash' });
+  if (!accounts.length) exceptions.push({ code: 'NO_ACCOUNTS', message: 'No bank or cash balances are available for the forecast.', link: '/finance/cash' });
 
   const totals = (key) => round2(weeks.reduce((s, w) => s.plus(D(w[key])), D(0)));
   return {

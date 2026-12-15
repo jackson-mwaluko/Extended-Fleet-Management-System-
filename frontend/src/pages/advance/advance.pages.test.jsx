@@ -75,7 +75,7 @@ describe('Salary Advance page', () => {
     show(<MyAdvances />);
     expect(await screen.findByText('Medical expenses')).toBeInTheDocument();
     expect(screen.getByText('1 / 3 (33%)')).toBeInTheDocument();
-    expect(screen.getByText('You can request up to 50% of your current salary.')).toBeInTheDocument();
+    expect(await screen.findByText('You can request up to 50% of your current salary.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Search requests'), { target: { value: 'school' } });
     expect(screen.queryByText('Medical expenses')).not.toBeInTheDocument();
     expect(screen.getByText('School fees')).toBeInTheDocument();

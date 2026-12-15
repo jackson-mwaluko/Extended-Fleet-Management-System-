@@ -40,6 +40,8 @@ describe('renewal rules', () => {
     expect(svc.nextRenewalDate(d, 'Quarterly').toISOString().slice(0, 10)).toBe('2027-04-10');
     expect(svc.nextRenewalDate(d, 'semi-annual').toISOString().slice(0, 10)).toBe('2027-07-10');
     expect(svc.nextRenewalDate(d, null).toISOString().slice(0, 10)).toBe('2028-01-10');
+    expect(svc.nextRenewalDate('2027-01-31', 'MONTHLY').toISOString().slice(0, 10)).toBe('2027-02-28');
+    expect(svc.nextRenewalDate('2028-02-29', 'ANNUAL').toISOString().slice(0, 10)).toBe('2029-02-28');
   });
   it('internet is communications; software is software', () => {
     expect(['INTERNET', 'WIFI', 'MICROSOFT_365', 'DOMAIN', 'ANTIVIRUS'].map(svc.renewalCategory)).toEqual(['ICT_COMMUNICATIONS', 'ICT_COMMUNICATIONS', 'ICT_SUBSCRIPTION', 'ICT_SUBSCRIPTION', 'ICT_SUBSCRIPTION']);
@@ -54,7 +56,7 @@ describe('asking Finance to pay a renewal', () => {
     expect(out.created).toBe(true);
     expect(pay.createPaymentRequest).toHaveBeenCalledWith(expect.objectContaining({
       companyId: 'c1', category: 'ICT_SUBSCRIPTION', amount: 7500000, payee: 'Cloud Partners Ltd', idempotencyKey: 'ict-sub:s1:2027-01-10',
-      source: { type: 'ICT_SUBSCRIPTION', id: 's1', label: 'Microsoft 365 Business', department: 'ICT' },
+      source: { type: 'ICT_SUBSCRIPTION', id: 's1', label: 'Microsoft 365 Business', department: 'ICT', expiryBeforeRenewal: null },
     }));
     expect(pay.createPaymentRequest.mock.calls[0][0].description).toMatch(/Renewal: Microsoft 365 Business \(25 seats\) · annual · due 2027-01-10/);
     // Asked again for the same renewal: the request already raised.
@@ -95,6 +97,14 @@ describe('paid and reversed', () => {
     P.subscription.findUnique = vi.fn(async () => sub({ renewalDate: new Date('2028-01-10T00:00:00Z') }));
     const out = await svc.onRenewalPaymentReversed(request);
     expect(out.renewalDate.toISOString().slice(0, 10)).toBe('2027-01-10');
+  });
+
+  it('restores the separate original expiry after reversing a month-end renewal', async () => {
+    P.subscription.findUnique.mockResolvedValue(sub({ billingCycle: 'MONTHLY', renewalDate: new Date('2027-02-28Z'), expiryDate: new Date('2027-03-15Z') }));
+    await svc.onRenewalPaymentReversed({ ...request, idempotencyKey: 'ict-sub:s1:2027-01-31', riskFlags: { ictExpiryBeforeRenewal: '2027-02-15T00:00:00.000Z' } });
+    expect(P.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      renewalDate: new Date('2027-01-31Z'), expiryDate: new Date('2027-02-15Z'),
+    }) }));
   });
 
   it('other requests are ignored', async () => {

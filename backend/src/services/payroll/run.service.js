@@ -3,11 +3,13 @@ import { calculateEmployee, prorationFactor, D, round2 } from './calcEngine.js';
 import { resolveStatutorySet, resolveStatutoryRule } from './statutory.service.js';
 import { buildExceptions } from './exceptions.service.js';
 import { insufficientNetSeverity } from '../advance/eligibility.service.js';
+import ApiError from '../../utils/ApiError.js';
 
 const num = (v) => (v == null ? 0 : Number(v));
 const STATUTORY_CODES = new Set(['NSSF', 'PAYE', 'HESLB']);
 const LIVE_LOAN = ['ACTIVE', 'DISBURSED', 'PARTIALLY_REPAID', 'RESCHEDULED'];
 const DEAD_RUN = ['CANCELLED', 'REVERSED'];
+const RECALCULABLE = ['DRAFT', 'CALCULATED', 'REVIEW_REQUIRED'];
 
 export const DEFAULT_CONFIG = { prorationMethod: 'CALENDAR_DAYS', fixedMonthDays: 30, sdlEmployeeThreshold: 10, sdlExempt: false, wcfExempt: false, insufficientNetRule: 'DEDUCT_PARTIAL', maxDeductionPercent: null, roundingMode: 'ROUND_2', jurisdiction: 'TZ-MAINLAND' };
 
@@ -83,7 +85,7 @@ export async function loadEmployeeContext(companyId, employeeId, period, config,
   const [trips, overtime, attendance, loans, advances, assignments] = await Promise.all([
     prisma.driverTripPayrollInput.findMany({ where: { companyId, employeeId, period: code, approved: true, consumed: false } }),
     prisma.payrollOvertimeInput.findMany({ where: { companyId, employeeId, period: code, approved: true } }),
-    prisma.payrollAttendanceInput.findFirst({ where: { companyId, employeeId, period: code } }),
+    prisma.payrollAttendanceInput.findFirst({ where: { companyId, employeeId, period: code, approved: true } }),
     prisma.employeeLoan.findMany({ where: { companyId, employeeId, status: { in: LIVE_LOAN }, outstanding: { gt: 0 }, OR: [{ startPeriod: null }, { startPeriod: { lte: code } }] }, orderBy: { priority: 'asc' } }),
     prisma.salaryAdvanceRequest.findMany({ where: { companyId, employeeId, status: { in: ['DISBURSED', 'PARTIALLY_RECOVERED'] }, outstanding: { gt: 0 }, firstRecoveryPeriod: { lte: code } } }),
     prisma.employeeDeductionAssignment.findMany({ where: { companyId, employeeId, isActive: true, startPeriod: { lte: code }, OR: [{ endPeriod: null }, { endPeriod: { gte: code } }] }, orderBy: { priority: 'asc' } }),
@@ -91,9 +93,10 @@ export async function loadEmployeeContext(companyId, employeeId, period, config,
 
   const fuelLosses = await fuelLossDue(companyId, employeeId, code);
 
-  // 3. Unpaid days: the attendance input when there is one, else approved unpaid leave.
+  // For attendance-day proration, the worked-day count already excludes unpaid days.
+  const usesWorkedDays = config.prorationMethod === 'ATTENDANCE_DAYS' && attendance?.scheduledDays > 0;
   const unpaid = attendance
-    ? num(attendance.unpaidLeaveDays) + num(attendance.absentDays)
+    ? (usesWorkedDays ? 0 : num(attendance.unpaidLeaveDays) + num(attendance.absentDays))
     : await unpaidLeaveDays(employeeId, start, end);
 
   const joinDate = employee.employmentStartDate && new Date(employee.employmentStartDate) > start ? employee.employmentStartDate : null;
@@ -207,7 +210,8 @@ export function runProfileWhere(run) {
 /** Calculate (or recalculate) a payroll run. Replaces prior lines and bumps version. */
 export async function calculateRun(runId, userId) {
   const run = await prisma.payrollRun.findUnique({ where: { id: runId } });
-  if (!run) throw new Error('Run not found');
+  if (!run) throw ApiError.notFound('Run not found');
+  if (!RECALCULABLE.includes(run.status)) throw ApiError.badRequest(`A run that is ${run.status.replaceAll('_', ' ').toLowerCase()} cannot be recalculated. Return it from approval first.`);
   const [cfg, period] = await Promise.all([
     companyConfig(run.companyId),
     prisma.payrollPeriod.findUnique({ where: { id: run.periodId } }),
@@ -223,7 +227,12 @@ export async function calculateRun(runId, userId) {
   });
   const takenBy = new Map(taken.map((t) => [t.employeeId, t.payrollRun.reference]));
 
-  await prisma.payrollRun.update({ where: { id: runId }, data: { status: 'CALCULATING' } });
+  try {
+    await prisma.payrollRun.update({ where: { id: runId, status: run.status }, data: { status: 'CALCULATING' } });
+  } catch (err) {
+    if (err.code === 'P2025') throw ApiError.conflict('The payroll run changed before calculation could start. Refresh the run and try again.');
+    throw err;
+  }
 
   const priorVersions = await prisma.payrollRunEmployee.findMany({ where: { payrollRunId: runId }, select: { version: true } });
   const nextVersion = (priorVersions.reduce((m, r) => Math.max(m, r.version), 0) || 0) + 1;

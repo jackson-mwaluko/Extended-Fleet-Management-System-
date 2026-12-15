@@ -117,7 +117,7 @@ export default function Settings() {
     if (!isSuperAdmin) { setLoading(false); return; }
     Promise.all([
       api.get('/settings', { params: { companyId: 'GLOBAL' } }),
-      api.get('/companies', { _silent: true }),
+      api.get('/companies', { params: { view: 'switcher' }, _silent: true }),
     ]).then(([settingsRes, companiesRes]) => {
       const data = settingsRes.data?.data || {};
       setMaxPerUser(String(data.assignment?.maxPerUser ?? 5));
@@ -407,7 +407,7 @@ function CompanyBrandingCard() {
   useEffect(() => {
     let acting = null;
     try { acting = localStorage.getItem('fleetops.actingCompany'); } catch { /* ignore */ }
-    api.get('/companies', { _silent: true })
+    api.get('/companies', { params: { view: 'switcher' }, _silent: true })
       .then(({ data }) => {
         const list = data.data || [];
         setCompanies(list);

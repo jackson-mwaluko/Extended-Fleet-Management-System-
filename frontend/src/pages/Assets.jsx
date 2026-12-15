@@ -101,7 +101,7 @@ function StaffAssets() {
   // The ICT dashboard's "Register new asset" opens the form straight away.
   useEffect(() => { if (params.get('new') === '1' && canManage) openCreate(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    api.get('/companies', { _silent: true }).then(({ data }) => setCompanies(data.data)).catch(() => {});
+    api.get('/companies', { params: { view: 'switcher' }, _silent: true }).then(({ data }) => setCompanies(data.data)).catch(() => {});
     api.get('/asset-categories', { _silent: true }).then(({ data }) => setCategories(data.data)).catch(() => {});
   }, []);
 

@@ -129,7 +129,7 @@ export async function generateJournal(runId) {
   const lines = await prisma.payrollRunEmployee.findMany({ where: { payrollRunId: runId }, include: { deductions: true, employerContributions: true } });
   const inputs = await prisma.driverTripPayrollInput.findMany({ where: { payrollRunId: runId } });
   const fleetTotal = inputs.filter((i) => earningIdsOf(i).length).reduce((a, i) => a + num(i.grossAmount), 0);
-  const { journal } = await writeRunJournal(prisma, run, period, lines, fleetTotal);
+  const { journal } = await prisma.$transaction((tx) => writeRunJournal(tx, run, period, lines, fleetTotal));
   return { journal, balanced: D(journal.totalDebit).eq(D(journal.totalCredit)) };
 }
 

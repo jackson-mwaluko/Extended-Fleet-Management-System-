@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Card, Chip, Divider, IconButton, MenuItem, Stack, Tab, Tabs, TextField, Tooltip, Typography,
+  Alert, Autocomplete, Box, Button, Card, Chip, Divider, FormControlLabel, IconButton, MenuItem, Stack, Switch, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
@@ -57,8 +57,80 @@ const TABS = [
   { key: 'COMPLIANCE', label: 'Compliance', what: 'Compliance payment requests (licence, permit and certificate renewals)', department: true },
   { key: 'INSURANCE', label: 'Insurance', what: 'Insurance payment requests (premiums and renewals)', department: true },
   { key: 'purchase', label: 'Purchases', what: 'Workshop & Stores purchase requisitions (before a purchase order is raised)' },
+  { key: 'payroll', label: 'Payroll' },
+  { key: 'workshop', label: 'Workshop' },
+  { key: 'stores', label: 'Stores' },
+  { key: 'ict', label: 'ICT' },
+  { key: 'sheq', label: 'SHEQ' },
 ];
 const copy = (x) => (x ? JSON.parse(JSON.stringify(x)) : null);
+
+const operational = (key, label, what, fallback) => ({ key, label, what, operational: true, fallback });
+const ictPurchases = { key: 'P:ICT', label: 'Purchases', what: 'ICT purchase requisitions for equipment and software', department: true, parent: 'ictPurchaseDefault', parentLabel: 'default ICT purchase' };
+const WORKFLOWS = {
+  workshop: [
+    operational('workshopParts', 'Parts and tools from Stores', 'parts for job cards and stock requested by drivers', 'Uses the Stores stock withdrawal chain when no Workshop override is saved.'),
+    operational('workshopRelease', 'Repair release', 'release of a repaired truck after Workshop completes the job', 'Uses the standard SHEQ testing and release process when no custom chain is saved.'),
+  ],
+  stores: [operational('stockIssue', 'Stock withdrawals', 'material requisitions before Stores reserves and issues stock', 'Uses the standard manager approval when no custom chain is saved.')],
+  ict: [
+    operational('ictAsset', 'Asset requests', 'employee requests for devices before ICT assigns an asset and creates the handover', 'Uses the standard ICT review when no custom chain is saved.'),
+    ictPurchases,
+    { key: 'ICT', label: 'Renewal payments', what: 'ICT payment requests, including subscription renewals', department: true, parent: 'payment', parentLabel: 'Payment requests' },
+  ],
+  sheq: [
+    operational('sheqDocument', 'Controlled documents', 'controlled document revisions before publication', 'A document with an assigned approver uses that approver.'),
+    operational('sheqPpe', 'PPE from Stores', 'PPE requisitions before Stores reserves and issues the equipment', 'Uses the Stores stock withdrawal chain when no PPE override is saved.'),
+  ],
+};
+const PAYROLL_DEFAULTS = { requireHrReview: true, requireFinanceReview: true, requireGeneralManagerReview: true, approvalMode: 'ANY_ONE', enforceSeparationOfDuties: true };
+const PAYROLL_FINAL = {
+  ANY_ONE: 'Any one authorised final approver', GCFO_ONLY: 'Group CFO only', GCEO_ONLY: 'Group CEO only',
+  GCFO_THEN_GCEO: 'Group CFO then Group CEO', BOTH_REQUIRED: 'Group CFO and Group CEO, in either order',
+};
+const PAYROLL_REVIEWS = { requireHrReview: 'HR review', requireFinanceReview: 'Finance review', requireGeneralManagerReview: 'General Manager review' };
+const EXTRA_ROLES = { SUPER_ADMIN: 'Super Admin', SHEQ_OFFICER: 'SHEQ Officer', ICT_TECHNICIAN: 'ICT Technician' };
+
+function PayrollEditor({ config, onChange }) {
+  const toggle = (key, label) => <FormControlLabel key={key} control={<Switch checked={config[key]} onChange={(event) => onChange({ ...config, [key]: event.target.checked })} />} label={label} />;
+  const path = Object.entries(PAYROLL_REVIEWS).filter(([key]) => config[key]).map(([, label]) => label);
+  return (
+    <Card variant="outlined" sx={{ p: 2, borderRadius: '12px' }}>
+      <Stack spacing={2}>
+        <Typography fontWeight={850}>Payroll review and final approval</Typography>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
+          {Object.entries(PAYROLL_REVIEWS).map(([key, label]) => toggle(key, label))}
+        </Stack>
+        <TextField select size="small" label="Final approval mode" value={config.approvalMode} onChange={(event) => onChange({ ...config, approvalMode: event.target.value })} sx={{ maxWidth: 400 }}>
+          {Object.entries(PAYROLL_FINAL).map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
+        </TextField>
+        {toggle('enforceSeparationOfDuties', 'Require a different person at each review stage')}
+        <Typography variant="body2" color="text.secondary">{[...path, PAYROLL_FINAL[config.approvalMode]].join(' → ')}</Typography>
+        <Typography variant="caption" color="text.secondary">Reviewers use the company’s Payroll access grants. Final approval comes before locking and payment.</Typography>
+      </Stack>
+    </Card>
+  );
+}
+
+function OperationalEditor({ levels, setLevels, roles, people }) {
+  return (
+    <Card variant="outlined" sx={{ p: 2, borderRadius: '12px' }}>
+      <Stack spacing={1}>
+        <Typography fontWeight={850}>Approval order</Typography>
+        <Typography variant="body2" color="text.secondary">Choose roles, named people, or both to limit each level. The requester and anyone who has already approved cannot approve the next level.</Typography>
+        {levels.map((level, i) => <LevelRow key={i} level={level} index={i} count={levels.length} roles={roles} people={people}
+          onChange={(next) => setLevels(levels.map((item, index) => index === i ? next : item))}
+          onRemove={() => setLevels(levels.filter((_, index) => index !== i))}
+          onMove={(direction) => {
+            const next = [...levels];
+            [next[i], next[i + direction]] = [next[i + direction], next[i]];
+            setLevels(next);
+          }} />)}
+        <Box><Button size="small" startIcon={<AddIcon />} disabled={levels.length >= 12} onClick={() => setLevels([...levels, blankLevel()])} sx={{ textTransform: 'none' }}>Add level</Button></Box>
+      </Stack>
+    </Card>
+  );
+}
 
 /** Amount bands, their levels and the emergency approvers of one chain. */
 function ChainEditor({ chain, setChain, roles, people, noun }) {
@@ -161,15 +233,19 @@ export default function ApprovalChains() {
   const [saving, setSaving] = useState(false);
   // Purchases: the shared purchase chain, or one purchase category's own chain.
   const [purchaseScope, setPurchaseScope] = useState('ALL');
+  const [workflowKey, setWorkflowKey] = useState(null);
   useEffect(() => {
-    if (!res.data?.expense) return;
+    if (!res.data?.expense || (res.data.companyId && res.data.companyId !== companyId)) return;
     const d = res.data;
     setDrafts({
       expense: copy(d.expense), payment: copy(d.payment), COMPLIANCE: copy(d.paymentDepartments?.COMPLIANCE), INSURANCE: copy(d.paymentDepartments?.INSURANCE),
       purchase: copy(d.purchase),
+      ictPurchaseDefault: copy(d.ictPurchaseDefault), ICT: copy(d.paymentDepartments?.ICT),
+      payroll: { ...PAYROLL_DEFAULTS, ...d.payroll },
+      ...d.operational,
       ...Object.fromEntries(Object.entries(d.purchaseCategories || {}).map(([c, v]) => [`P:${c}`, copy(v)])),
     });
-  }, [res.data]);
+  }, [res.data, companyId]);
   useEffect(() => { if (!companyId && meta.data?.companies?.length) setCompanyId(meta.data.companies[0].id); }, [companyId, meta.data]);
 
   if (user?.role !== 'SUPER_ADMIN') return <Alert severity="warning">Only the Super Admin sets approval chains.</Alert>;
@@ -177,23 +253,28 @@ export default function ApprovalChains() {
   const companies = res.data?.companies || meta.data?.companies || [];
   const people = peopleRes.data || [];
   const categoryLabels = res.data?.purchaseCategoryLabels || {};
+  const workflows = WORKFLOWS[tab];
   const inCategory = tab === 'purchase' && purchaseScope !== 'ALL';
   const current = inCategory
-    ? { key: `P:${purchaseScope}`, label: categoryLabels[purchaseScope] || purchaseScope, what: `${categoryLabels[purchaseScope] || purchaseScope} purchase requisitions`, department: true, parent: 'purchase', parentLabel: 'Purchases' }
-    : { ...TABS.find((t) => t.key === tab), parent: 'payment', parentLabel: 'Payment requests' };
+    ? purchaseScope === 'ICT' ? ictPurchases : { key: `P:${purchaseScope}`, label: categoryLabels[purchaseScope] || purchaseScope, what: `${categoryLabels[purchaseScope] || purchaseScope} purchase requisitions`, department: true, parent: 'purchase', parentLabel: 'Purchases' }
+    : workflows ? workflows.find((choice) => choice.key === workflowKey) || workflows[0]
+      : { ...TABS.find((t) => t.key === tab), parent: 'payment', parentLabel: 'Payment requests' };
   const draftKey = current.key;
   const chain = drafts?.[draftKey] || null;
+  const operationalRoles = Object.fromEntries((res.data?.operationalRoles?.[draftKey] || []).map((role) => [role, roles[role] || EXTRA_ROLES[role] || role]));
   const setChain = (fn) => setDrafts((d) => ({ ...d, [draftKey]: typeof fn === 'function' ? fn(d[draftKey]) : fn }));
   const clean = (c) => (c ? { ...c, bands: c.bands.map((b, i) => ({ ...b, upTo: i === c.bands.length - 1 ? null : Number(b.upTo) })) } : null);
 
   const save = async (override) => {
     setSaving(true);
     try {
-      const value = override !== undefined ? override : clean(chain);
-      const body = inCategory ? { companyId, purchaseCategories: { [purchaseScope]: value } }
-        : current.department ? { companyId, paymentDepartments: { [tab]: value } } : { companyId, [tab]: value };
+      const value = override !== undefined ? override : current.operational || tab === 'payroll' ? chain : clean(chain);
+      const body = draftKey.startsWith('P:') ? { companyId, purchaseCategories: { [draftKey.slice(2)]: value } }
+        : current.operational ? { companyId, operational: { [draftKey]: value } }
+          : current.department ? { companyId, paymentDepartments: { [draftKey]: value } } : { companyId, [tab]: value };
       await api.put('/approvals/chains', body, { _silent: true });
-      toast.success(current.department && value === null ? `${current.label} now follows the ${current.parentLabel} chain` : 'Approval chain saved: new submissions follow it');
+      if (value === null) setChain(null);
+      toast.success(value === null ? 'Default approval rules restored' : 'Approval chain saved');
       res.refresh?.();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not save'); } finally { setSaving(false); }
   };
@@ -204,15 +285,15 @@ export default function ApprovalChains() {
         <Box sx={{ flex: 1 }}>
           <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>Approval chains</Typography>
           <Typography color="text.secondary" sx={{ fontSize: TYPE.lede }}>
-            Who approves, in what order, by amount. Each person is notified when it is their turn.
+            Choose who approves each workflow and in what order.
           </Typography>
         </Box>
-        <TextField select size="small" label="Company" value={companyId} onChange={(e) => setCompanyId(e.target.value)} sx={{ minWidth: 220 }}>
+        <TextField select size="small" label="Company" value={companyId} disabled={saving} onChange={(e) => { setDrafts(null); setCompanyId(e.target.value); }} sx={{ minWidth: 220 }}>
           {companies.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
         </TextField>
         <Button variant="contained" disableElevation disabled={!chain || saving} onClick={() => save()} sx={{ textTransform: 'none', fontWeight: 800 }}>Save</Button>
       </Stack>
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" allowScrollButtonsMobile sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
+      <Tabs value={tab} onChange={(_, v) => { setWorkflowKey(null); setTab(v); }} variant="scrollable" allowScrollButtonsMobile sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
         {TABS.map((t) => <Tab key={t.key} value={t.key} label={t.label} sx={{ textTransform: 'none', fontWeight: 800 }} />)}
       </Tabs>
 
@@ -226,13 +307,22 @@ export default function ApprovalChains() {
               {Object.entries(categoryLabels).map(([c, label]) => <MenuItem key={c} value={c}>{`${label}${drafts[`P:${c}`] ? ' · own chain' : ''}`}</MenuItem>)}
             </TextField>
           )}
-          <Typography variant="body2" color="text.secondary">{`This chain approves ${current.what}.`}</Typography>
+          {workflows?.length > 1 && <TextField select size="small" label="Workflow" value={draftKey} onChange={(e) => setWorkflowKey(e.target.value)} sx={{ maxWidth: 340 }}>
+            {workflows.map((workflow) => <MenuItem key={workflow.key} value={workflow.key}>{workflow.label}</MenuItem>)}
+          </TextField>}
+          {current.what && <Typography variant="body2" color="text.secondary">{`This chain approves ${current.what}.`}</Typography>}
+          {tab === 'payroll' && chain && <PayrollEditor config={chain} onChange={setChain} />}
+          {current.operational && !chain && <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => setChain([blankLevel()])} sx={{ textTransform: 'none' }}>Set approval chain</Button>}>{current.fallback}</Alert>}
+          {current.operational && chain && <>
+            <OperationalEditor levels={chain} setLevels={setChain} roles={operationalRoles} people={people.filter((person) => operationalRoles[person.role])} />
+            <Box><Button color="inherit" size="small" onClick={() => save(null)} disabled={saving} sx={{ textTransform: 'none' }}>Restore default rules</Button></Box>
+          </>}
           {current.department && !chain && (
             <Alert
               severity="info"
               action={<Button color="inherit" size="small" onClick={() => setChain(copy(drafts[current.parent]))} sx={{ textTransform: 'none', fontWeight: 800 }}>{`Give ${current.label} its own chain`}</Button>}
             >
-              {`${current.label} ${current.parent === 'purchase' ? 'purchases' : 'payment requests'} follow the ${current.parentLabel} chain.`}
+              {current.parent === 'ictPurchaseDefault' ? 'ICT purchases follow the default ICT purchase chain.' : `${current.label} ${current.parent === 'purchase' ? 'purchases' : 'payment requests'} follow the ${current.parentLabel} chain.`}
             </Alert>
           )}
           {current.department && chain && (
@@ -243,7 +333,7 @@ export default function ApprovalChains() {
               {`${current.label} has its own chain. Save to apply changes, or go back to the shared chain.`}
             </Alert>
           )}
-          {chain && <ChainEditor chain={chain} setChain={setChain} roles={roles} people={people} noun={tab === 'expense' ? 'an expense' : tab === 'purchase' ? 'a purchase requisition' : 'a payment request'} />}
+          {chain && tab !== 'payroll' && !current.operational && <ChainEditor chain={chain} setChain={setChain} roles={roles} people={people} noun={tab === 'expense' ? 'an expense' : tab === 'purchase' || draftKey.startsWith('P:') ? 'a purchase requisition' : 'a payment request'} />}
         </Stack>
       )}
     </Box>

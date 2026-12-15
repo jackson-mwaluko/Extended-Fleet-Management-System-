@@ -37,6 +37,7 @@ export const REJECT_REASONS = {
 export function inspectLines(orderLines, wanted) {
   const rows = (wanted || []).filter((w) => Number(w.quantity) > 0);
   if (!rows.length) throw ApiError.badRequest('Enter what was delivered');
+  if (new Set(rows.map((row) => row.orderLineId)).size !== rows.length) throw ApiError.badRequest('Enter each purchase order line once per delivery.');
   return rows.map((w) => {
     const ol = orderLines.find((l) => l.id === w.orderLineId);
     if (!ol) throw ApiError.badRequest('Line not found on the order');
@@ -84,7 +85,11 @@ export async function markReturned(receiptId, { lineIds = null, reference = null
   if (ref.length < 2) throw ApiError.badRequest('Enter the return note or the supplier’s collection reference');
   const now = new Date();
   await prisma.$transaction(async (tx) => {
-    for (const l of due) await tx.goodsReceiptLine.update({ where: { id: l.id }, data: { returnStatus: 'RETURNED', returnedAt: now, returnRef: ref.slice(0, 100) } });
+    const returned = await tx.goodsReceiptLine.updateMany({
+      where: { receiptId: grn.id, id: { in: due.map((line) => line.id) }, returnStatus: 'TO_RETURN' },
+      data: { returnStatus: 'RETURNED', returnedAt: now, returnRef: ref.slice(0, 100) },
+    });
+    if (returned.count !== due.length) throw ApiError.conflict('The supplier return changed. Refresh the receipt and try again.');
     await tx.purchaseEvent.create({ data: {
       companyId: grn.companyId, requisitionId: grn.order.requisitionId, orderId: grn.order.id, action: 'RETURNED_TO_SUPPLIER',
       userId: actor.id, userRole: actor.role, comment: `${grn.number}: ${due.length} line${due.length === 1 ? '' : 's'} returned (${ref})${notes ? ` · ${String(notes).slice(0, 200)}` : ''}`,

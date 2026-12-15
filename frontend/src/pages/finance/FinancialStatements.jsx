@@ -466,9 +466,15 @@ export default function FinancialStatements() {
   const [search, setSearch] = useSearchParams();
   const kind = STATEMENTS.some(([k]) => k === search.get('kind')) ? search.get('kind') : 'profit-and-loss';
   const setKind = (k) => { const n = new URLSearchParams(search); n.set('kind', k); setSearch(n, { replace: true }); };
-  const { period, setPeriod, params } = usePeriod('year');
+  const { period, setPeriod, params } = usePeriod('year', search);
   const asAt = AS_AT.has(kind);
-  const res = useApiData(`/finance/statements/${kind}`, { params });
+  const gl = search.get('source') === 'gl';
+  const statementParams = {
+    ...params,
+    ...(asAt && params.to && params.from > params.to ? { from: `${params.to.slice(0, 4)}-01-01` } : {}),
+    ...(gl ? { source: 'gl' } : {}),
+  };
+  const res = useApiData(`/finance/statements/${kind}`, { params: statementParams });
   const d = res.data;
   const [exportEl, setExportEl] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -477,7 +483,7 @@ export default function FinancialStatements() {
   const download = async (format) => {
     setExportEl(null);
     setBusy(true);
-    await downloadReport(`/finance/statements/${kind}`, params, `${kind}-${period.to}.${format}`, toast, format);
+    await downloadReport(`/finance/statements/${kind}`, statementParams, `${kind}${gl ? '-posted-gl' : ''}-${period.to}.${format}`, toast, format);
     setBusy(false);
   };
 
@@ -486,7 +492,7 @@ export default function FinancialStatements() {
       <PageHeader
         icon={ReportIcon}
         title="Financial Statements"
-        subtitle="Income statement, balance sheet, cash flow and trial balance from everything Finance records."
+        subtitle="Income statement, balance sheet, cash flow and trial balance."
         actions={(
           <>
             <Tooltip title="Refresh"><IconButton onClick={() => res.refresh()} disabled={res.refreshing} sx={iconButtonSx}><RefreshIcon /></IconButton></Tooltip>
@@ -501,18 +507,28 @@ export default function FinancialStatements() {
       />
       <SegmentTabs tabs={STATEMENTS} value={kind} onChange={setKind} />
       <PeriodToolbar period={period} setPeriod={setPeriod} currency currencyLabel={d?.currency || 'Company'} asAt={asAt}>
+        <TextField select size="small" label="Data source" value={gl ? 'gl' : 'documents'} sx={{ minWidth: 170 }} onChange={(event) => {
+          const next = new URLSearchParams(search);
+          if (event.target.value === 'gl') next.set('source', 'gl');
+          else next.delete('source');
+          setSearch(next, { replace: true });
+        }}>
+          <MenuItem value="documents">Source documents</MenuItem>
+          <MenuItem value="gl">Posted G/L entries</MenuItem>
+        </TextField>
         <Typography variant="body2" color="text.secondary" sx={{ alignSelf: 'center' }}>
           {asAt ? `As at ${fmtDate(period.to)}` : `${fmtDate(period.from)} – ${fmtDate(period.to)}`}{d?.currency ? ` · ${d.currency}` : ''}
         </Typography>
       </PeriodToolbar>
       {res.error && <Alert severity="error" sx={{ mb: 2 }}>{res.error}</Alert>}
+      {gl && d?.documentCount === 0 && <Alert severity="info" sx={{ mb: 2 }}>There are no G/L entries posted by the selected end date. Register postings appear here after Finance posts them.</Alert>}
       <UnconvertedNote unconverted={d?.unconverted} skipped={d?.skippedDocuments} />
 
       {res.loading && !d ? (
         <><Box sx={{ mb: 2.5 }}><KpiShimmer n={4} /></Box><FormShimmer cards={1} fields={9} /></>
       ) : d && d.kind === kind && <Body d={d} c={d.currency || ''} />}
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 2 }}>
-        Built from the double-entry journal of invoices, receipts, supplier bills and payments, expenses, fuel, trip costs, driver pay, depot stock, cash movements and payroll. Amounts in other currencies are converted at Finance&apos;s rate on each document&apos;s date.
+        {gl ? 'Balances are drawn from posted G/L registers.' : 'Balances are drawn from Finance source documents.'} Amounts in other currencies use the Finance exchange rate for each entry date.
       </Typography>
     </Deck>
   );

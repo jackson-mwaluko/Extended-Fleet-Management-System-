@@ -325,7 +325,7 @@ router.get('/cargo/shipments', ANY('fleet.cargo.view', 'fleet.cargo.loading.all'
 router.get('/cargo/shipments/assignment-options', ANY('fleet.cargo.view', 'fleet.cargo.allocate'), cargo.assignmentOptions);
 router.get('/cargo/shipment-points', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargo.listShipmentPoints);
 router.get('/cargo/shipments/:id/activity', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.trip.view'), cargo.shipmentActivity);
-router.get('/cargo/shipments/:id', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargo.getShipment);
+router.get('/cargo/shipments/:id', ANY('fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.safety.inspect'), cargo.getShipment);
 router.post('/cargo/shipments', P('fleet.cargo.allocate'), validateZod(cargoSchemas.allocateCargoSchema), cargo.allocateShipment);
 router.patch('/cargo/shipments/:id/route-details', ANY('fleet.cargo.allocate', 'fleet.trip.update'), cargo.completeRouteDetails);
 router.patch('/cargo/shipments/:id', ANY('fleet.cargo.allocate', 'fleet.cargo.edit.closed'), validateZod(cargoSchemas.patchCargoSchema), cargo.patchShipment);

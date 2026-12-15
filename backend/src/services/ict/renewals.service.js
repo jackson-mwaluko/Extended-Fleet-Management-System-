@@ -40,7 +40,11 @@ export function nextRenewalDate(date, billingCycle) {
   if (/WEEK/.test(cycle)) return new Date(d.getTime() + 7 * DAY);
   const months = /^MONTH/.test(cycle) ? 1 : /QUARTER/.test(cycle) ? 3 : /SEMI|HALF|BIANNUAL|SIX/.test(cycle) ? 6 : /BIENNIAL|TWO_YEAR|2_YEAR/.test(cycle) ? 24 : 12;
   const out = new Date(d);
-  out.setUTCMonth(out.getUTCMonth() + months);
+  const day = out.getUTCDate();
+  out.setUTCMonth(out.getUTCMonth() + months, 1);
+  const lastDay = new Date(out);
+  lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
+  out.setUTCDate(Math.min(day, lastDay.getUTCDate()));
   return out;
 }
 
@@ -87,18 +91,29 @@ export async function requestRenewal(id, actor, { companyId = null, amount = nul
   const value = amount != null && amount !== '' ? Number(amount) : Number(sub.cost || 0);
   if (!(value > 0)) throw ApiError.badRequest('Enter the renewal amount (the subscription has no cost set)');
   const key = renewalKey(sub);
-  const existing = await prisma.paymentRequest.findFirst({ where: { idempotencyKey: key } });
+  const existing = await prisma.paymentRequest.findFirst({
+    where: { sourceRecordType: RENEWAL_SOURCE, sourceRecordId: sub.id, deletedAt: null, OR: [{ idempotencyKey: key }, { idempotencyKey: { startsWith: `${key}:` } }] },
+    orderBy: { createdAt: 'desc' },
+  });
   if (existing && existing.status !== 'CANCELLED' && existing.status !== 'REJECTED') return { request: existing, created: false };
   const { createPaymentRequest } = await import('../payments/paymentRequest.service.js');
-  const request = await createPaymentRequest({
-    companyId: company, category: renewalCategory(sub.type),
-    source: { type: RENEWAL_SOURCE, id: sub.id, label: sub.name, department: 'ICT' },
-    description: `Renewal: ${sub.name}${sub.seats ? ` (${sub.seats} seats)` : ''} · ${String(sub.billingCycle || 'annual').toLowerCase()} · due ${isoDay(due)}`,
-    justification: [auto ? 'Raised automatically: the subscription is set to renew automatically.' : null, note].filter(Boolean).join(' ') || null,
-    amount: value, currency: 'TZS', dueDate: due, payee: sub.vendor?.name || sub.provider || null,
-    actor, idempotencyKey: existing ? `${key}:${Date.now()}` : key,
-  });
-  return { request, created: true };
+  const attemptKey = existing ? `${key}:${existing.id}` : key;
+  try {
+    const request = await createPaymentRequest({
+      companyId: company, category: renewalCategory(sub.type),
+      source: { type: RENEWAL_SOURCE, id: sub.id, label: sub.name, department: 'ICT', expiryBeforeRenewal: sub.expiryDate ? new Date(sub.expiryDate).toISOString() : null },
+      description: `Renewal: ${sub.name}${sub.seats ? ` (${sub.seats} seats)` : ''} · ${String(sub.billingCycle || 'annual').toLowerCase()} · due ${isoDay(due)}`,
+      justification: [auto ? 'Raised automatically: the subscription is set to renew automatically.' : null, note].filter(Boolean).join(' ') || null,
+      amount: value, currency: 'TZS', dueDate: due, payee: sub.vendor?.name || sub.provider || null,
+      actor, idempotencyKey: attemptKey,
+    });
+    return { request, created: true };
+  } catch (err) {
+    if (err.code !== 'P2002') throw err;
+    const alreadyRaised = await prisma.paymentRequest.findUnique({ where: { idempotencyKey: attemptKey } });
+    if (!alreadyRaised) throw err;
+    return { request: alreadyRaised, created: false };
+  }
 }
 
 /** A renewal request was paid in full: move the subscription on one billing cycle. */
@@ -131,10 +146,18 @@ export async function onRenewalPaymentReversed(request) {
   const rolled = nextRenewalDate(paidFor, sub.billingCycle);
   if (isoDay(renewalDateOf(sub)) !== isoDay(rolled)) return null;
   const back = new Date(`${paidFor}T00:00:00.000Z`);
-  const data = { renewalDate: back, ...(sub.expiryDate ? { expiryDate: back } : {}) };
+  const data = { renewalDate: back };
+  if (sub.expiryDate) {
+    const originalExpiry = request.riskFlags?.ictExpiryBeforeRenewal;
+    if (originalExpiry && isoDay(sub.expiryDate) === isoDay(nextRenewalDate(originalExpiry, sub.billingCycle))) {
+      data.expiryDate = new Date(originalExpiry);
+    } else if (!Object.hasOwn(request.riskFlags || {}, 'ictExpiryBeforeRenewal') && isoDay(sub.expiryDate) === isoDay(rolled)) {
+      data.expiryDate = back;
+    }
+  }
   data.status = subscriptionStatus({ ...sub, ...data });
-  await prisma.subscription.update({ where: { id: sub.id }, data }).catch(() => null);
-  return { renewalDate: back };
+  const moved = await prisma.subscription.updateMany({ where: { id: sub.id, updatedAt: sub.updatedAt }, data }).catch(() => null);
+  return moved?.count ? { renewalDate: back } : null;
 }
 
 /** Don't renew: the subscription is cancelled. Refused once Finance has approved the payment. */

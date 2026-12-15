@@ -66,6 +66,13 @@ export function invalidateCompanyCache() {
   invalidate('companies:');
 }
 
+async function operationalCompanyIds(user) {
+  const ids = await accessibleCompanyIds(user);
+  if (ids !== 'ALL' && !ids.length) return ids;
+  const active = await activeCompanyIds();
+  return ids === 'ALL' ? active : ids.filter((id) => active.includes(id));
+}
+
 /**
  * Build a Prisma `where` fragment that limits a query by company.
  *
@@ -81,12 +88,12 @@ export function invalidateCompanyCache() {
  */
 export async function companyScopeWhere(user, field = 'companyId', actingCompanyId = null, opts = {}) {
   const { includeShared = true } = opts; // records with no company are "published to all"
-  const ids = await accessibleCompanyIds(user);
+  const ids = await operationalCompanyIds(user);
   const shared = { [field]: null };
 
   // Focus mode: only if they're actually allowed into that company.
   if (actingCompanyId) {
-    const allowed = ids === 'ALL' || ids.includes(actingCompanyId);
+    const allowed = ids.includes(actingCompanyId);
     if (allowed) {
       return includeShared
         ? { OR: [{ [field]: actingCompanyId }, shared] }
@@ -94,13 +101,6 @@ export async function companyScopeWhere(user, field = 'companyId', actingCompany
     }
   }
 
-  if (ids === 'ALL') {
-    const active = await activeCompanyIds();
-    if (!active.length) return includeShared ? shared : { [field]: { in: ['__none__'] } };
-    return includeShared
-      ? { OR: [{ [field]: { in: active } }, shared] }
-      : { [field]: { in: active } };
-  }
   if (!ids.length) return includeShared ? shared : { [field]: { in: ['__none__'] } };
   return includeShared
     ? { OR: [{ [field]: { in: ids } }, shared] }
@@ -127,20 +127,16 @@ export async function canAccessCompany(user, companyId) {
  * @returns {Promise<Object>} {} for unrestricted, else an OR filter
  */
 export async function relationScopeWhere(user, paths, actingCompanyId = null) {
-  const ids = await accessibleCompanyIds(user);
+  const ids = await operationalCompanyIds(user);
 
   // Focus mode — narrow to a single company they can access.
   if (actingCompanyId) {
-    const allowed = ids === 'ALL' || ids.includes(actingCompanyId);
+    const allowed = ids.includes(actingCompanyId);
     if (allowed) {
       return { OR: paths.map((p) => ({ [p]: { companyId: actingCompanyId } })) };
     }
   }
 
-  if (ids === 'ALL') {
-    const active = await activeCompanyIds();
-    return active.length ? { OR: paths.map((p) => ({ [p]: { companyId: { in: active } } })) } : { id: '__none__' };
-  }
   if (!ids.length) return { id: '__none__' };
   return { OR: paths.map((p) => ({ [p]: { companyId: { in: ids } } })) };
 }
@@ -160,19 +156,14 @@ export const viaAssetScopeWhere = (user, acting) => relationScopeWhere(user, ['a
  * disappears when scoping is switched on for an existing dataset.
  */
 export async function publishableScopeWhere(user, actingCompanyId = null) {
-  const ids = await accessibleCompanyIds(user);
+  const ids = await operationalCompanyIds(user);
   const shared = [{ allCompanies: true }, { companyId: null }];
 
   if (actingCompanyId) {
-    const allowed = ids === 'ALL' || ids.includes(actingCompanyId);
+    const allowed = ids.includes(actingCompanyId);
     if (allowed) return { OR: [...shared, { companyId: actingCompanyId }] };
   }
 
-  if (ids === 'ALL') {
-    const active = await activeCompanyIds();
-    if (!active.length) return { OR: shared };
-    return { OR: [...shared, { companyId: { in: active } }] };
-  }
   if (!ids.length) return { OR: shared };
   return { OR: [...shared, { companyId: { in: ids } }] };
 }

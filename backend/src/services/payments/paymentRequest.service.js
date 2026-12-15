@@ -36,8 +36,9 @@ import { notify } from '../notification.service.js';
 import { logActivity } from '../../utils/activity.js';
 import { accessibleCompanyIds } from '../../utils/companyScope.js';
 import { recordCashMovement } from '../../controllers/finance/cashController.js';
-import { assertPeriodOpen } from '../finance/guards.js';
+import { assertPeriodOpen, withNumberRetry } from '../finance/guards.js';
 import { FINANCE_APPROVE_ROLES, FINANCE_RECORD_ROLES, FINANCE_VERIFY_ROLES } from '../finance/constants.js';
+import { assertAdvanceCanReverse, lockSupplierOrder } from '../procurement/paymentTerms.service.js';
 import {
   companyUsers, emergencyPeople, escalate, getChain, isEmergency, levelLabel, levelPeople, levelsFor, nameOf,
 } from '../approvals/chain.service.js';
@@ -267,34 +268,42 @@ export async function createPaymentRequest({
   const department = source.department || cat.department || 'GENERAL';
   const priority = emergency ? 'CRITICAL' : due && due.getTime() - Date.now() < 7 * 864e5 ? 'HIGH' : 'NORMAL';
   const categoryRec = await categoryRow(cat.code);
-  const created = await prisma.$transaction(async (tx) => {
-    let row = null;
-    for (let i = 0; i < 4 && !row; i += 1) {
-      try {
-        row = await tx.paymentRequest.create({ data: {
-          number: await nextRequestNumber(tx), companyId, sourceModule: department === 'COMPLIANCE' ? 'FLEET' : department === 'ICT' ? 'ICT' : 'OTHER',
-          sourceRecordType: source.type || null, sourceRecordId: source.id || null, idempotencyKey,
-          requesterId: actor.id, categoryId: categoryRec?.id || null,
-          beneficiaryType: department === 'COMPLIANCE' ? 'GOVERNMENT_AUTHORITY' : department === 'INSURANCE' ? 'INSURANCE_COMPANY' : department === 'ICT' || cat.code === 'SUPPLIER_ADVANCE' ? 'SUPPLIER' : 'OTHER',
-          description: text.slice(0, 500), businessJustification: justification ? String(justification).slice(0, 2000) : null,
-          currency: ccy, baseCurrency: ccy, amountBeforeTax: value, totalAmount: value, baseAmount: value, outstandingAmount: value,
-          purchaseOrderNumber: purchaseOrderNumber ? String(purchaseOrderNumber).slice(0, 60) : null,
-          dueDate: due, priority, status: 'DRAFT', documentStatus: documents.length ? 'UPLOADED' : 'MISSING',
-          riskFlags: { department, category: cat.code, payee: payee ? String(payee).slice(0, 200) : null, sourceType: source.type || null, sourceLabel: source.label || null, emergency: !!emergency, additional: !!additional },
-          createdById: actor.id,
-        } });
-      } catch (err) {
-        if (err?.code !== 'P2002' || String(err?.meta?.target || '').includes('idempotency')) throw err;
-      }
+  const created = await withNumberRetry(() => prisma.$transaction(async (tx) => {
+    let additionalFunds = additional;
+    if (source.type === 'COMPLIANCE_DOCUMENT') {
+      await tx.$queryRaw`SELECT id FROM "ComplianceDocument" WHERE id = ${source.id} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
+      const document = await tx.complianceDocument.findUnique({ where: { id: source.id, companyId }, select: { isCurrent: true } });
+      if (!document?.isCurrent) throw ApiError.conflict('Request the renewal payment on the current compliance document.');
+      const open = await tx.paymentRequest.findFirst({
+        where: { companyId, sourceRecordType: source.type, sourceRecordId: source.id, status: { in: [...OPEN, 'DRAFT', 'PENDING_FINANCE_MANAGER'] }, deletedAt: null },
+        select: { number: true },
+      });
+      if (open && !additional) throw ApiError.conflict(`${open.number} is already open for this document. Request an additional amount if more money is needed.`);
+      additionalFunds = Boolean(open);
     }
-    if (!row) throw ApiError.conflict('Could not number the request; try again');
+    const row = await tx.paymentRequest.create({ data: {
+      number: await nextRequestNumber(tx), companyId, sourceModule: department === 'COMPLIANCE' ? 'FLEET' : department === 'ICT' ? 'ICT' : 'OTHER',
+      sourceRecordType: source.type || null, sourceRecordId: source.id || null, idempotencyKey,
+      requesterId: actor.id, categoryId: categoryRec?.id || null,
+      beneficiaryType: department === 'COMPLIANCE' ? 'GOVERNMENT_AUTHORITY' : department === 'INSURANCE' ? 'INSURANCE_COMPANY' : department === 'ICT' || cat.code === 'SUPPLIER_ADVANCE' ? 'SUPPLIER' : 'OTHER',
+      description: text.slice(0, 500), businessJustification: justification ? String(justification).slice(0, 2000) : null,
+      currency: ccy, baseCurrency: ccy, amountBeforeTax: value, totalAmount: value, baseAmount: value, outstandingAmount: value,
+      purchaseOrderNumber: purchaseOrderNumber ? String(purchaseOrderNumber).slice(0, 60) : null,
+      dueDate: due, priority, status: 'DRAFT', documentStatus: documents.length ? 'UPLOADED' : 'MISSING',
+      riskFlags: {
+        department, category: cat.code, payee: payee ? String(payee).slice(0, 200) : null, sourceType: source.type || null,
+        sourceLabel: source.label || null, emergency: !!emergency, additional: !!additionalFunds,
+        ...(source.type === 'ICT_SUBSCRIPTION' && { ictExpiryBeforeRenewal: source.expiryBeforeRenewal ?? null }),
+      },
+      createdById: actor.id,
+    } });
     await addHistory(tx, row, 'CREATE', { to: 'DRAFT', user: actor });
     for (const d of documents) {
       if (!d?.fileKey && !d?.fileUrl) continue;
       await tx.paymentSupportingDocument.create({ data: { companyId, requestId: row.id, docType: String(d.docType || 'QUOTATION').slice(0, 60), fileName: String(d.fileName || 'document').slice(0, 200), fileKey: d.fileKey || null, fileUrl: d.fileUrl || null, uploadedById: actor.id } });
     }
     return submitToChain(tx, row, actor);
-  });
+  }));
   const { fresh, chain, levels } = created;
   await logActivity({ userId: actor.id, action: 'CREATE', entity: 'PaymentRequest', entityId: fresh.id, metadata: { number: fresh.number, amount: value, currency: ccy, category: cat.code, source: source.type, sourceId: source.id, emergency: !!emergency } }).catch(() => null);
   await notifyLevel(fresh, levels[0], 1, levels.length).catch(() => null);
@@ -328,8 +337,8 @@ export async function resubmitPaymentRequest(id, user, changes = {}) {
   return fresh;
 }
 
-async function loadRequest(id) {
-  const r = await prisma.paymentRequest.findUnique({ where: { id: String(id) } });
+async function loadRequest(id, client = prisma) {
+  const r = await client.paymentRequest.findUnique({ where: { id: String(id) } });
   if (!r || r.deletedAt) throw ApiError.notFound('Payment request not found');
   return r;
 }
@@ -437,7 +446,8 @@ export async function schedulePaymentRequest(id, user, { payOn = null, paymentMe
   if (Number.isNaN(when.getTime())) throw ApiError.badRequest('Enter the date it will be paid');
   const method = paymentMethod ? String(paymentMethod).toUpperCase() : r.paymentMethod;
   if (!METHODS.includes(method)) throw ApiError.badRequest(`Payment method must be one of ${METHODS.join(', ')}`);
-  await prisma.paymentRequest.update({ where: { id: r.id }, data: { status: 'READY_FOR_PAYMENT', dueDate: when, paymentMethod: method, assignedTreasuryOfficerId: user.id, updatedById: user.id } });
+  const changed = await prisma.paymentRequest.updateMany({ where: { id: r.id, status: r.status, paidAmount: r.paidAmount }, data: { status: 'READY_FOR_PAYMENT', dueDate: when, paymentMethod: method, assignedTreasuryOfficerId: user.id, updatedById: user.id } });
+  if (!changed.count) throw ApiError.conflict('The request changed while it was being scheduled. Refresh and try again.');
   await addHistory(prisma, r, 'SCHEDULE', { from: r.status, to: 'READY_FOR_PAYMENT', user, comment: [`Payment on ${when.toISOString().slice(0, 10)}`, note].filter(Boolean).join(' · ') });
   const fresh = await loadRequest(r.id);
   await tell(requesterIds(fresh), fresh, { title: `Payment scheduled: ${fresh.number}`, message: `${titleOf(fresh)} · Finance will pay on ${when.toISOString().slice(0, 10)}.` });
@@ -468,6 +478,7 @@ export async function recordPayment(id, user, { amount, accountId, paymentDate =
   const left = round2(Number(r.totalAmount) - paid);
   const to = left <= 0.005 ? 'PAID' : 'PARTIALLY_PAID';
   const execution = await prisma.$transaction(async (tx) => {
+    if (r.purchaseOrderNumber && metaOf(r).category === 'SUPPLIER_ADVANCE') await lockSupplierOrder(tx, r.companyId, r.purchaseOrderNumber);
     // Only if nothing was paid in between (two clerks paying at once).
     const ok = await tx.paymentRequest.updateMany({ where: { id: r.id, paidAmount: r.paidAmount, status: r.status }, data: { paidAmount: paid, outstandingAmount: Math.max(0, left), status: to, paymentDate: when, paymentReference: reference || r.paymentReference, updatedById: user.id } });
     if (!ok.count) throw ApiError.conflict('Someone recorded a payment on this request just now; refresh and try again');
@@ -500,24 +511,30 @@ export async function reversePayment(executionId, user, { reason }) {
   const ex = await prisma.paymentExecution.findUnique({ where: { id: String(executionId) } });
   if (!ex) throw ApiError.notFound('Payment not found');
   if (ex.status !== 'SUCCESS') throw ApiError.conflict('This payment is already reversed');
-  const r = await loadRequest(ex.requestId);
+  const original = await loadRequest(ex.requestId);
   const now = new Date();
-  await assertPeriodOpen(r.companyId, now);
-  const movements = await prisma.finCashTransaction.findMany({ where: { sourceId: ex.id, sourceType: { in: ['PAYMENT_REQUEST', 'PAYMENT_REQUEST_CHARGES'] } } });
-  const paid = round2(Number(r.paidAmount) - Number(ex.paidAmount));
-  const to = paid <= 0.005 ? (r.dueDate && r.status !== 'APPROVED' ? 'READY_FOR_PAYMENT' : 'APPROVED') : 'PARTIALLY_PAID';
-  await prisma.$transaction(async (tx) => {
+  const previousStatus = await prisma.$transaction(async (tx) => {
+    const orderNumber = metaOf(original).category === 'SUPPLIER_ADVANCE' ? original.purchaseOrderNumber : null;
+    if (orderNumber) await lockSupplierOrder(tx, original.companyId, orderNumber);
+    await tx.$queryRaw`SELECT id FROM "PaymentRequest" WHERE id = ${ex.requestId} FOR UPDATE`;
     const ok = await tx.paymentExecution.updateMany({ where: { id: ex.id, status: 'SUCCESS' }, data: { status: 'REVERSED', comment: [ex.comment, `Reversed: ${why}`].filter(Boolean).join(' · ') } });
     if (!ok.count) throw ApiError.conflict('This payment is already reversed');
+    const r = await loadRequest(ex.requestId, tx);
+    await assertPeriodOpen(r.companyId, now, tx);
+    if (orderNumber) await assertAdvanceCanReverse(tx, r.companyId, orderNumber, ex.paidAmount);
+    const movements = await tx.finCashTransaction.findMany({ where: { sourceId: ex.id, sourceType: { in: ['PAYMENT_REQUEST', 'PAYMENT_REQUEST_CHARGES'] } } });
+    const paid = round2(Number(r.paidAmount) - Number(ex.paidAmount));
+    const to = paid <= 0.005 ? (r.dueDate && r.status !== 'APPROVED' ? 'READY_FOR_PAYMENT' : 'APPROVED') : 'PARTIALLY_PAID';
     await tx.paymentRequest.update({ where: { id: r.id }, data: { paidAmount: Math.max(0, paid), outstandingAmount: round2(Number(r.totalAmount) - Math.max(0, paid)), status: to, updatedById: user.id } });
     await tx.paymentReversal.create({ data: { companyId: r.companyId, number: `${r.number}-R${ex.id.slice(-6).toUpperCase()}`, requestId: r.id, executionId: ex.id, requestedById: user.id, reason: why, amountToReverse: ex.paidAmount, fullReversal: true, status: 'RECORDED', approvedById: user.id, approvedAt: now, reversalDate: now, recordedById: user.id } });
     for (const m of movements) {
       await recordCashMovement(tx, { companyId: r.companyId, accountId: m.accountId, direction: 'IN', amount: m.amount, currency: m.currency, txnDate: now, description: `Reversal · ${m.description}`.slice(0, 250), reference: m.reference, sourceType: 'REVERSAL', sourceId: m.id, userId: user.id });
     }
     await addHistory(tx, { ...r, status: to }, 'PAYMENT_REVERSED', { from: r.status, to, user, comment: `${money(ex.paidAmount, r.currency)} reversed: ${why}` });
+    return r.status;
   });
-  const fresh = await loadRequest(r.id);
-  if (r.status === 'PAID' && fresh.sourceRecordType === 'ICT_SUBSCRIPTION') await import('../ict/renewals.service.js').then((m) => m.onRenewalPaymentReversed(fresh)).catch(() => null);
+  const fresh = await loadRequest(ex.requestId);
+  if (previousStatus === 'PAID' && fresh.sourceRecordType === 'ICT_SUBSCRIPTION') await import('../ict/renewals.service.js').then((m) => m.onRenewalPaymentReversed(fresh)).catch(() => null);
   await tell(requesterIds(fresh), fresh, { severity: 'WARNING', title: `Payment reversed: ${fresh.number}`, message: `${money(ex.paidAmount, fresh.currency)} was reversed: ${why}. ${money(fresh.outstandingAmount, fresh.currency)} is outstanding again.` });
   return fresh;
 }

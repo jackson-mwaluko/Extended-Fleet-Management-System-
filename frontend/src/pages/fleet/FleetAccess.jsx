@@ -91,7 +91,7 @@ export default function FleetAccess({ embedded = false } = {}) {
   useEffect(() => {
     api.get('/fleet/permissions/catalog').then((r) => setCatalog(r.data?.data || { permissions: [], bundles: {} })).catch(() => {});
     loadUsers();
-    api.get('/companies').then((r) => setCompanies(r.data?.data || [])).catch(() => setCompanies([]));
+    api.get('/companies', { params: { view: 'switcher' } }).then((r) => setCompanies(r.data?.data || [])).catch(() => setCompanies([]));
     loadGrants();
   }, [loadUsers]);
 

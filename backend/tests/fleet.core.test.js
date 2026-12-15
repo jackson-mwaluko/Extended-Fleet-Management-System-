@@ -218,6 +218,15 @@ describe('safety inspection blocking', () => {
     expect(ok.criticalFailures).toBe(0);
   });
 
+  it('does not clear a trip from default checklist values with no results submitted', async () => {
+    prisma.safetyInspection.findUnique.mockResolvedValue({
+      id: 'i1', status: 'IN_PROGRESS', tripId: 't1',
+      results: [{ id: 'r1', critical: true, value: 'PASS' }],
+    });
+    await expect(safetySvc.submitResults('i1', [], plainUser)).rejects.toThrow(/every critical inspection item/i);
+    expect(prisma.trip.update).not.toHaveBeenCalled();
+  });
+
   it('override requires a reason and only works on a BLOCKED inspection', async () => {
     prisma.safetyInspection.findUnique.mockResolvedValue({ id: 'i1', status: 'BLOCKED', tripId: 't1' });
     await expect(safetySvc.overrideBlock('i1', plainUser, {})).rejects.toThrow(/reason/i);

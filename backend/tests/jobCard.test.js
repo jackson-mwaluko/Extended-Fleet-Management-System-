@@ -75,6 +75,14 @@ beforeEach(() => {
 });
 
 describe('rules', () => {
+  it('requires the final inspection to be recorded after the latest SHEQ send-back', () => {
+    const sheqReturnedAt = new Date('2026-12-15T10:00:00Z');
+    const inspection = (at) => ({ sheqReturnedAt, finalInspection: { at, passed: true } });
+    expect(svc.completionCheck(inspection('2026-12-15T09:59:59Z'))).toMatchObject({ ok: false, needsFreshInspection: true });
+    expect(svc.completionCheck(inspection('2026-12-15T10:00:01Z'))).toEqual({ ok: true });
+    expect(svc.completionCheck(inspection('2026-12-15T09:59:59Z'), { requireFinalInspection: false })).toEqual({ ok: true });
+  });
+
   it('totals labour, compares the estimate, and judges the inspection', () => {
     expect(svc.labourTotals([{ cost: 20000, hours: 2 }, { cost: 15000, hours: 1.5, internal: false }])).toEqual({ cost: 35000, hours: 3.5, internal: 20000 });
     const v = svc.estimateVariance({ total: 100000, labourCost: 40000, partsCost: 60000 }, { labourCost: 50000, partsCost: 61000, totalCost: 111000 }, 10);

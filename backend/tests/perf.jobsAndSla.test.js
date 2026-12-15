@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const prisma = vi.hoisted(() => ({
-  setting: { updateMany: vi.fn(), findUnique: vi.fn(), create: vi.fn() },
+  $queryRaw: vi.fn(),
   serviceReport: { findMany: vi.fn(), updateMany: vi.fn() },
   sheqCaseResponse: { create: vi.fn() },
   user: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
@@ -11,44 +11,38 @@ vi.mock('../src/config/prisma.js', () => ({ default: prisma, prisma }));
 vi.mock('../src/config/logger.js', () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock('../src/services/notification.service.js', () => ({ notify: vi.fn(async () => null) }));
 
-const { claimTick, tickOf } = await import('../src/services/jobLease.js');
+const { claimTicks, tickOf } = await import('../src/services/jobLease.js');
 const { runSheqSlaEscalations } = await import('../src/services/sheq/slaEscalation.service.js');
 
 beforeEach(() => { vi.clearAllMocks(); });
 
-describe('claimTick — one run per tick across instances', () => {
+describe('claimTicks — one run per job per tick across instances', () => {
   it('floors to the minute', () => {
     expect(tickOf(new Date('2026-12-12T10:15:42.500Z'))).toBe('2026-12-12T10:15:00.000Z');
   });
 
-  it('runs when it moves the tick forward', async () => {
-    prisma.setting.updateMany.mockResolvedValue({ count: 1 });
-    await expect(claimTick('job', '2026-12-12T10:15:00.000Z')).resolves.toBe(true);
-    expect(prisma.setting.updateMany).toHaveBeenCalledWith({
-      where: { key: 'job.tick.job', value: { lt: '2026-12-12T10:15:00.000Z' } },
-      data: { value: '2026-12-12T10:15:00.000Z' },
-    });
+  it('claims several jobs in one conditional upsert and runs only the returned jobs', async () => {
+    prisma.$queryRaw.mockResolvedValue([{ key: 'job.tick.notes' }]);
+    const minute = '2026-12-12T10:15:00.000Z';
+    await expect(claimTicks(['notes', 'sla', 'notes'], minute)).resolves.toEqual(new Set(['notes']));
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const [sql, tick, keys] = prisma.$queryRaw.mock.calls[0];
+    expect(sql.join('')).toContain('ON CONFLICT ("key") DO UPDATE');
+    expect(sql.join('')).toContain('WHERE "Setting"."value" < EXCLUDED."value"');
+    expect(tick).toBe(minute);
+    expect(keys.values).toEqual(['job.tick.notes', 'job.tick.sla']);
   });
 
-  it('skips when another instance already has the tick', async () => {
-    prisma.setting.updateMany.mockResolvedValue({ count: 0 });
-    prisma.setting.findUnique.mockResolvedValue({ key: 'job.tick.job' });
-    await expect(claimTick('job')).resolves.toBe(false);
-    expect(prisma.setting.create).not.toHaveBeenCalled();
-  });
-
-  it('creates the row the first time, and loses a simultaneous create', async () => {
-    prisma.setting.updateMany.mockResolvedValue({ count: 0 });
-    prisma.setting.findUnique.mockResolvedValue(null);
-    prisma.setting.create.mockResolvedValueOnce({});
-    await expect(claimTick('job')).resolves.toBe(true);
-    prisma.setting.create.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 'P2002' }));
-    await expect(claimTick('job')).resolves.toBe(false);
+  it('skips jobs already claimed and avoids a query with no jobs ready', async () => {
+    prisma.$queryRaw.mockResolvedValue([]);
+    await expect(claimTicks(['sla'])).resolves.toEqual(new Set());
+    await expect(claimTicks([])).resolves.toEqual(new Set());
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
   });
 
   it('fails open on a database error', async () => {
-    prisma.setting.updateMany.mockRejectedValue(new Error('down'));
-    await expect(claimTick('job')).resolves.toBe(true);
+    prisma.$queryRaw.mockRejectedValue(new Error('down'));
+    await expect(claimTicks(['sla', 'notes'])).resolves.toEqual(new Set(['sla', 'notes']));
   });
 });
 

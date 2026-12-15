@@ -15,9 +15,10 @@ import ApiError from '../../utils/ApiError.js';
 import { D, rangeFromQuery, round2 } from '../../services/finance/money.js';
 import { getFinanceSettings } from '../../services/finance/ledger.service.js';
 import { MANUAL_ACCOUNTS, POSTING_KEYS } from '../../services/finance/journal.service.js';
+import { customAccountDetails, customAccountKey } from '../../services/finance/glAccounts.service.js';
 import { classify, OPENING_KEY } from '../../services/finance/statements.service.js';
 import {
-  assertApprovalAuthority, assertNotSelf, assertPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, nextNumber, withNumberRetry, writeCompany,
+  assertApprovalAuthority, assertNotSelf, assertPostingPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, nextNumber, withNumberRetry, writeCompany,
 } from '../../services/finance/guards.js';
 import { recordCashMovement } from './cashController.js';
 
@@ -26,12 +27,16 @@ const KNOWN = new Set([...POSTING_KEYS.map(([k]) => k), OPENING_KEY]);
 
 /** Every account a journal line may use, grouped for the form. */
 async function accountsFor(companyId) {
-  const cash = await prisma.finAccount.findMany({ where: { companyId, isActive: true }, select: { id: true, name: true, currency: true, kind: true }, orderBy: { name: 'asc' } });
+  const [cash, custom] = await Promise.all([
+    prisma.finAccount.findMany({ where: { companyId, isActive: true }, select: { id: true, name: true, currency: true, kind: true }, orderBy: { name: 'asc' } }),
+    prisma.finGlAccount.findMany({ where: { companyId, isActive: true } }),
+  ]);
   const rows = [...KNOWN].map((key) => {
     const c = classify(key);
     return { key, label: c.label || key, type: c.type, group: c.group, manualOnly: MANUAL_KEYS.has(key) };
   });
   for (const a of cash) rows.push({ key: `CASH:${a.id}`, label: `${a.name} (${a.currency})`, type: 'ASSET', group: 'Cash and bank', currency: a.currency });
+  for (const a of custom) rows.push({ ...customAccountDetails(a), key: customAccountKey(a.id), label: `${a.code} · ${a.name}`, manualOnly: true });
   const order = ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'];
   return rows.sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type) || a.group.localeCompare(b.group) || a.label.localeCompare(b.label));
 }
@@ -65,6 +70,7 @@ export const listAccounts = asyncHandler(async (req, res) => {
 
 export const listJournals = asyncHandler(async (req, res) => {
   const where = { ...(await financeScope(req)) };
+  if (typeof req.query.id === 'string') where.id = req.query.id;
   if (req.query.status) where.status = String(req.query.status);
   if (req.query.from || req.query.to) {
     const { from, to } = rangeFromQuery(req.query);
@@ -85,14 +91,14 @@ export const createJournal = asyncHandler(async (req, res) => {
   const memo = String(body.memo || '').trim();
   if (!memo) throw ApiError.badRequest('Say what the journal is for');
   const entryDate = dateOr(body.entryDate);
-  await assertPeriodOpen(companyId, entryDate);
   const { lines, total } = await cleanLines(companyId, body.lines, currency);
-  const row = await withNumberRetry(async () => prisma.finJournalEntry.create({
-    data: {
-      companyId, number: await nextNumber(prisma, 'finJournalEntry', companyId, 'JV', entryDate),
+  const row = await withNumberRetry(() => prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, companyId, entryDate);
+    return tx.finJournalEntry.create({ data: {
+      companyId, number: await nextNumber(tx, 'finJournalEntry', companyId, 'JV', entryDate),
       entryDate, memo: memo.slice(0, 300), reference: body.reference ? String(body.reference).slice(0, 100) : null,
       currency, lines, total, documentKey: body.documentKey || null, status: 'SUBMITTED', createdById: req.user.id,
-    },
+    } });
   }));
   await audit(req, 'CREATE', 'FinJournalEntry', row.id, { number: row.number, total });
   res.status(201).json({ success: true, data: row });
@@ -104,8 +110,8 @@ export const postJournal = asyncHandler(async (req, res) => {
   if (j.status !== 'SUBMITTED') throw ApiError.conflict('Only a submitted journal can be posted');
   assertNotSelf(j, req.user, 'post');
   await assertApprovalAuthority(req.user, j.companyId, j.total, j.currency);
-  await assertPeriodOpen(j.companyId, j.entryDate);
   const updated = await prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, j.companyId, j.entryDate);
     const done = await tx.finJournalEntry.updateMany({ where: { id: j.id, status: 'SUBMITTED' }, data: { status: 'POSTED', approvedById: req.user.id, approvedAt: new Date() } });
     if (!done.count) throw ApiError.conflict('Someone else acted on this journal just now');
     for (const l of j.lines || []) {
@@ -139,8 +145,8 @@ export const reverseJournal = asyncHandler(async (req, res) => {
   const j = await loadOwned(req, 'finJournalEntry', req.params.id);
   if (j.status !== 'POSTED') throw ApiError.conflict('Only a posted journal can be reversed');
   const now = new Date();
-  await assertPeriodOpen(j.companyId, now);
   await prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, j.companyId, now);
     const done = await tx.finJournalEntry.updateMany({ where: { id: j.id, status: 'POSTED' }, data: { status: 'REVERSED', reversalReason: reason, reversedById: req.user.id, reversedAt: now } });
     if (!done.count) throw ApiError.conflict('Someone else acted on this journal just now');
     for (const l of j.lines || []) {

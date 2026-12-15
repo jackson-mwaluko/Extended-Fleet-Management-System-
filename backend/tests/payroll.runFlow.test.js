@@ -28,6 +28,7 @@ vi.mock('../src/config/prisma.js', () => {
     employeeLoanSchedule: { findFirst: fn(), update: fn(), findUnique: fn() },
     salaryAdvanceRecovery: { create: fn(), findMany: fn(), deleteMany: fn() },
     payrollLock: { create: fn() },
+    finPeriod: { findUnique: fn() },
     department: { findFirst: fn() },
     driverProfile: { findFirst: fn(), findMany: fn() },
     fuelLossCase: { findMany: fn(), findFirst: fn(), findUnique: fn(), update: fn() },
@@ -42,6 +43,7 @@ vi.mock('../src/config/prisma.js', () => {
     fleetEarning: { updateMany: fn() },
   };
   db.$transaction = vi.fn(async (cb) => cb(db));
+  db.$queryRaw = vi.fn();
   return { default: db };
 });
 

@@ -42,13 +42,13 @@ describe('Attendance dashboard', () => {
     expect(screen.getByText('No open exceptions.')).toBeInTheDocument();
   });
 
-  it('lets HR sync a period to payroll', async () => {
+  it('lets HR approve and sync a period to payroll', async () => {
     state.role = 'HR_MANAGER';
     show();
     const period = await screen.findByLabelText('Period');
     fireEvent.change(period, { target: { value: '2026-11' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Sync to payroll' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/attendance/payroll-sync', { period: '2026-11' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve and sync' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/attendance/payroll-sync', { period: '2026-11', approve: true }));
   });
 
   it('hides the HR tools from others', async () => {

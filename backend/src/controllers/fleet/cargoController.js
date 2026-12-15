@@ -102,7 +102,7 @@ async function enrichCargoShipment(trip) {
   };
 }
 
-async function loadCargoShipment(req, id) {
+async function loadCargoShipment(req, id, { forInspection = false } = {}) {
   const trip = await prisma.trip.findFirst({
     where: { id, tripKind: CARGO_KIND, deletedAt: null },
     include: shipmentInclude,
@@ -115,7 +115,9 @@ async function loadCargoShipment(req, id) {
     && await hasFleetPermission(req.user, 'fleet.cargo.loading.all', trip.companyId);
   const canOffload = ['LOADED', 'IN_TRANSIT', 'ARRIVED', 'OFFLOADED'].includes(trip.status)
     && await hasFleetPermission(req.user, 'fleet.cargo.offloading.all', trip.companyId);
-  if (!canViewAll && !canLoad && !canOffload) {
+  const canInspect = forInspection && ['ALLOCATED', 'LOADED'].includes(trip.status)
+    && await hasFleetPermission(req.user, 'fleet.safety.inspect', trip.companyId);
+  if (!canViewAll && !canLoad && !canOffload && !canInspect) {
     throw ApiError.forbidden('This shipment is outside your assigned cargo duty');
   }
   return enrichCargoShipment(trip);
@@ -306,8 +308,17 @@ export const listShipmentPoints = asyncHandler(async (req, res) => {
 });
 
 export const getShipment = asyncHandler(async (req, res) => {
-  const trip = await loadCargoShipment(req, req.params.id);
-  const crossRoutes = await crossBorderRoutes([trip.routeId]);
+  const trip = await loadCargoShipment(req, req.params.id, { forInspection: true });
+  const [crossRoutes, mayInspect] = await Promise.all([
+    crossBorderRoutes([trip.routeId]),
+    hasFleetPermission(req.user, 'fleet.safety.inspect', trip.companyId),
+  ]);
+  const preTripInspection = mayInspect && ['ALLOCATED', 'LOADED'].includes(trip.status)
+    ? await prisma.safetyInspection.findFirst({
+      where: { tripId: trip.id, companyId: trip.companyId, vehicleId: trip.vehicleId, driverId: trip.driverId, status: { in: ['IN_PROGRESS', 'BLOCKED'] } },
+      orderBy: { createdAt: 'desc' }, include: { results: true },
+    })
+    : null;
   // Loading document and POD, with links to open them (kept for the record and history).
   const loadingDocKey = trip.loadingRecords?.[0]?.deliveryNoteKey || null;
   const podKey = trip.offloadingRecords?.[0]?.podKey || null;
@@ -315,7 +326,7 @@ export const getShipment = asyncHandler(async (req, res) => {
     loadingDocKey && { kind: 'LOADING', label: 'Loading document', key: loadingDocKey, url: urlForKey(loadingDocKey) },
     podKey && { kind: 'POD', label: 'Proof of delivery (POD)', key: podKey, url: urlForKey(podKey) },
   ].filter(Boolean);
-  res.json({ success: true, data: { ...trip, documents, crossBorder: crossesBorder(trip, crossRoutes.has(trip.routeId)) } });
+  res.json({ success: true, data: { ...trip, documents, preTripInspection, crossBorder: crossesBorder(trip, crossRoutes.has(trip.routeId)) } });
 });
 
 export const allocateShipment = asyncHandler(async (req, res) => {

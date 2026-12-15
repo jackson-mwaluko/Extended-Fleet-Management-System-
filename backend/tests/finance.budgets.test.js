@@ -31,6 +31,7 @@ const db = vi.hoisted(() => {
   };
   return {
     budgets, lines, ...tx,
+    finGlAccount: { findMany: vi.fn(async () => []) },
     $transaction: vi.fn(async (fn) => fn(tx)),
     purchaseOrder: { findMany: vi.fn(async () => []) },
     finSupplierBill: { findMany: vi.fn(async () => []) },

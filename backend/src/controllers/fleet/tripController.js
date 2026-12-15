@@ -580,7 +580,15 @@ export const recordOffloading = asyncHandler(async (req, res) => {
 export const startInspection = asyncHandler(async (req, res) => {
   const companyId = req.body.companyId || req.actingCompanyId;
   await guard(req, companyId);
-  const inspection = await safetySvc.startInspection({ ...req.body, companyId }, req.user);
+  const data = { ...req.body, companyId };
+  if (data.tripId) {
+    const trip = await prisma.trip.findFirst({ where: { id: data.tripId, companyId, deletedAt: null } });
+    if (!trip) throw ApiError.notFound('Trip not found');
+    await ensureTripRowAccess(req, trip, { write: true });
+    data.vehicleId = trip.vehicleId;
+    data.driverId = trip.driverId;
+  }
+  const inspection = await safetySvc.startInspection(data, req.user);
   res.status(201).json({ success: true, data: inspection });
 });
 

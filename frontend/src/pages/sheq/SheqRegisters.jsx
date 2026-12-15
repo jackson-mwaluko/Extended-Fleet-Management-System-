@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Box, Card, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Chip, Button, Stack, DialogContent, TextField, MenuItem, Typography,
 } from '@mui/material';
@@ -31,7 +32,8 @@ const REGISTERS = [
 export default function SheqRegisters() {
   const { toast } = useToast();
   const ask = usePrompt();
-  const [tab, setTab] = useState('compliance');
+  const [params, setParams] = useSearchParams();
+  const tab = REGISTERS.some((reg) => reg.key === params.get('tab')) ? params.get('tab') : 'compliance';
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -81,7 +83,11 @@ export default function SheqRegisters() {
   };
   const approveRevision = async (doc) => {
     const revision = doc.revisions?.[0]; if (!revision) return;
-    try { await api.post(`/sheq/documents/${doc.id}/revisions/${revision.id}/approve`, {}, { _silent: true }); toast.success(`Version ${revision.version} approved`); load(); }
+    try {
+      const response = await api.post(`/sheq/documents/${doc.id}/revisions/${revision.id}/approve`, {}, { _silent: true });
+      toast.success(response?.data?.data?.status === 'UNDER_REVIEW' ? 'Level approved' : `Version ${revision.version} approved`);
+      load();
+    }
     catch (e) { toast.error(e.response?.data?.message || 'Could not approve revision'); }
   };
   const rejectRevision = async (doc) => {
@@ -107,7 +113,7 @@ export default function SheqRegisters() {
       subtitle="Compliance, controlled documents and audit registers. PPE, training and drills are managed in their operational workspaces."
       action={<Button variant="contained" startIcon={<AddIcon />} onClick={() => { setForm({}); setOpen(true); }}>Add {reg.label}</Button>}
     >
-      <Card sx={{ mb: 2 }}><Tabs value={tab} onChange={(_e, v) => setTab(v)} variant="scrollable" scrollButtons="auto">
+      <Card sx={{ mb: 2 }}><Tabs value={tab} onChange={(_e, v) => setParams({ tab: v }, { replace: true })} variant="scrollable" scrollButtons="auto">
         {REGISTERS.map((r) => <Tab key={r.key} value={r.key} label={r.label} />)}
       </Tabs></Card>
 
@@ -130,11 +136,12 @@ export default function SheqRegisters() {
                     {(r.revisions || []).map((v) => <Stack key={v.id} direction="row" alignItems="center" spacing={0.5}>
                       {v.fileKey && <Button size="small" component="a" href={v.fileKey} target="_blank">v{v.version} file</Button>}
                       <Chip size="small" label={`${pretty(v.status)} · ${v._count?.acknowledgements || 0} ack`} />
+                      {v.status === 'UNDER_REVIEW' && v.approval?.next && <Typography variant="caption">Level {v.approval.done + 1} of {v.approval.total} · {v.approval.next}</Typography>}
                     </Stack>)}
                     <Stack direction="row" spacing={0.5}>
                       <Button size="small" onClick={() => { setRevisionTarget(r); setRevisionFile(null); setRevisionSummary(''); }}>New revision</Button>
                       <Button size="small" onClick={() => showAcknowledgements(r)}>Ack status</Button>
-                      {r.status === 'UNDER_REVIEW' && <><Button size="small" color="success" onClick={() => approveRevision(r)}>Approve</Button><Button size="small" color="error" onClick={() => rejectRevision(r)}>Reject</Button></>}
+                      {r.status === 'UNDER_REVIEW' && (r.revisions?.[0]?.approval?.canAct ?? true) && <><Button size="small" color="success" onClick={() => approveRevision(r)}>Approve</Button><Button size="small" color="error" onClick={() => rejectRevision(r)}>Reject</Button></>}
                       {r.acknowledgementRequired && r.status === 'ACTIVE' && !r.revisions?.[0]?.acknowledgements?.length && <Button size="small" onClick={() => acknowledge(r)}>Acknowledge</Button>}
                     </Stack>
                   </Stack></TableCell>}

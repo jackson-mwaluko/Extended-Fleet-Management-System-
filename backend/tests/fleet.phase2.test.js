@@ -10,6 +10,7 @@ vi.mock('../src/config/prisma.js', () => ({
     fleetEarning: { update: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(async (fn) => fn({
       $executeRaw: vi.fn(),
+      setting: { findUnique: vi.fn(async () => null) },
       inventoryItem: { findUnique: vi.fn(async () => ({ id: 'i1', name: 'Brake pad', quantity: 10 })), update: vi.fn(), updateMany: vi.fn(async ({ where }) => ({ count: 10 >= where.quantity.gte ? 1 : 0 })) },
       stockMovement: { create: vi.fn() },
       workshopPart: { create: vi.fn(async ({ data }) => ({ id: 'p1', ...data })), findMany: vi.fn(async () => [{ totalCost: '150.00' }]) },

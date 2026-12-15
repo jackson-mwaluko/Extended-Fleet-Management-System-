@@ -47,11 +47,15 @@ export default function CompanySwitcher() {
             window.location.reload();
             return;
           }
-        } else if (list.length > 1) {
+        } else {
           const current = localStorage.getItem(ACTING_COMPANY_KEY) || 'ALL';
           if (current !== 'ALL' && !list.some((c) => c.id === current)) {
             localStorage.removeItem(ACTING_COMPANY_KEY);
             setActing('ALL');
+            setCompanyBrand(null);
+            window.dispatchEvent(new Event('fleetops:acting-company-changed'));
+          } else {
+            setActing(current);
           }
         }
       })

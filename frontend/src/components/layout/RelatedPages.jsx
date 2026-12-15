@@ -13,7 +13,7 @@ export default function RelatedPages() {
   const { filteredNav, isStaff } = useNavigationExperience();
   const { lang } = useI18n();
   const family = navFamily(filteredNav, pathname, search);
-  if (family.length < 2) return null;
+  if (family.length < 2 || family[0].hideRelatedPages) return null;
   // Only the closest match is current: on /workshop/maintenance-plans the /workshop tab must not light up too.
   const matches = family.filter((page) => pathIsActive(pathname, page, search));
   const best = matches.reduce((a, b) => (String(b.path).split('?')[0].length > String(a?.path || '').split('?')[0].length ? b : a), null);

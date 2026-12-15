@@ -83,6 +83,7 @@ const SheqRegisters = lazyWithRetry(() => import('./pages/sheq/SheqRegisters.jsx
 const SheqDesk = lazyWithRetry(() => import('./pages/sheq/SheqDesk.jsx'));
 const SheqCaseDetail = lazyWithRetry(() => import('./pages/sheq/SheqCaseDetail.jsx'));
 const SheqFleetSafety = lazyWithRetry(() => import('./pages/sheq/SheqFleetSafety.jsx'));
+const ShipmentPreTripInspection = lazyWithRetry(() => import('./pages/sheq/ShipmentPreTripInspection.jsx'));
 const SheqChecklists = lazyWithRetry(() => import('./pages/sheq/SheqChecklists.jsx'));
 const SheqWorkshopReleases = lazyWithRetry(() => import('./pages/sheq/SheqWorkshopReleases.jsx'));
 const SheqPostTripReviews = lazyWithRetry(() => import('./pages/sheq/SheqPostTripReviews.jsx'));
@@ -184,6 +185,12 @@ const FinanceRoutes = lazyWithRetry(() => import('./pages/finance/RouteProfitabi
 const FinanceReconciliation = lazyWithRetry(() => import('./pages/finance/Reconciliation.jsx'));
 const FinanceRouteCosts = lazyWithRetry(() => import('./pages/finance/RouteCosts.jsx'));
 const FinanceAccounting = lazyWithRetry(() => import('./pages/finance/AccountingExport.jsx'));
+const ChartOfAccounts = lazyWithRetry(() => import('./pages/finance/ChartOfAccounts.jsx'));
+const PostingSetup = lazyWithRetry(() => import('./pages/finance/PostingSetup.jsx'));
+const GlEntries = lazyWithRetry(() => import('./pages/finance/GeneralLedger.jsx').then((module) => ({ default: module.GlEntries })));
+const GlRegisters = lazyWithRetry(() => import('./pages/finance/GeneralLedger.jsx').then((module) => ({ default: module.GlRegisters })));
+const JobLedger = lazyWithRetry(() => import('./pages/finance/JobLedger.jsx'));
+const CustomerQuotations = lazyWithRetry(() => import('./pages/finance/CustomerQuotations.jsx'));
 const FinanceOverview = lazyWithRetry(() => import('./pages/finance/BusinessOverview.jsx'));
 const FinanceStatements = lazyWithRetry(() => import('./pages/finance/FinancialStatements.jsx'));
 const FinanceCustomerLedger = lazyWithRetry(() => import('./pages/finance/Ledgers.jsx').then((m) => ({ default: m.CustomerLedger })));
@@ -375,6 +382,12 @@ export default function App() {
         <Route path="finance/transactions" element={<FinanceAccess><FinanceTransactions /></FinanceAccess>} />
         <Route path="finance/settings" element={<FinanceAccess><FinanceSettings /></FinanceAccess>} />
         <Route path="finance/accounting" element={<FinanceAccess><FinanceAccounting /></FinanceAccess>} />
+        <Route path="finance/chart-of-accounts" element={<FinanceAccess><ChartOfAccounts /></FinanceAccess>} />
+        <Route path="finance/posting-setup" element={<FinanceAccess><PostingSetup /></FinanceAccess>} />
+        <Route path="finance/gl-entries" element={<FinanceAccess><GlEntries /></FinanceAccess>} />
+        <Route path="finance/gl-registers" element={<FinanceAccess><GlRegisters /></FinanceAccess>} />
+        <Route path="finance/job-ledger" element={<FinanceAccess><JobLedger /></FinanceAccess>} />
+        <Route path="finance/customer-quotes" element={<FinanceAccess><CustomerQuotations /></FinanceAccess>} />
         <Route path="finance/overview" element={<FinanceAccess><FinanceOverview /></FinanceAccess>} />
         <Route path="finance/statements" element={<FinanceAccess><FinanceStatements /></FinanceAccess>} />
         <Route path="finance/ledgers/customers" element={<FinanceAccess><FinanceCustomerLedger /></FinanceAccess>} />
@@ -488,6 +501,7 @@ export default function App() {
         <Route path="sheq/desk" element={<SheqDesk />} />
         <Route path="sheq/cases/:id" element={<SheqCaseDetail />} />
         <Route path="sheq/fleet-safety" element={<SheqFleetSafety />} />
+        <Route path="sheq/fleet-safety/shipments/:shipmentId" element={<ShipmentPreTripInspection />} />
         <Route path="sheq/checklists" element={<SheqChecklists />} />
         <Route path="sheq/workshop-releases" element={<SheqWorkshopReleases />} />
         <Route path="sheq/post-trip-reviews" element={<SheqPostTripReviews />} />

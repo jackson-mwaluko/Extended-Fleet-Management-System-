@@ -33,15 +33,16 @@ const FUEL_PERMISSIONS = ['fleet.fuel.allocate', 'fleet.fuel.issue', 'fleet.fuel
 const money = (n, ccy = 'TZS') => `${ccy} ${Math.round(Number(n || 0)).toLocaleString('en-US')}`;
 
 /** Tonnes as entered: a positive number, in tonnes not kilograms. */
-export function checkTonnes(value, { required = true } = {}) {
+export function checkTonnes(value, { required = true, kind = 'Loaded' } = {}) {
   if (value == null || value === '') {
-    if (required) throw ApiError.badRequest('Enter the tonnes loaded on the truck');
+    if (required) throw ApiError.badRequest(`Enter the tonnes ${kind.toLowerCase()}`);
     return null;
   }
   const t = Number(value);
-  if (!Number.isFinite(t) || t <= 0) throw ApiError.badRequest('Loaded tonnes must be more than zero');
-  if (t > 200) throw ApiError.badRequest('Loaded tonnes looks too high. Enter tonnes, not kilograms.');
-  return Math.round(t * 1000) / 1000;
+  const tonnes = Math.round(t * 1000) / 1000;
+  if (!Number.isFinite(t) || tonnes <= 0) throw ApiError.badRequest(`${kind} tonnes must be more than zero`);
+  if (t > 200) throw ApiError.badRequest(`The ${kind.toLowerCase()} weight is too high. Enter tonnes, not kilograms.`);
+  return tonnes;
 }
 
 /** The outbound mileage leg and whether it stops the trip from leaving. */
@@ -112,8 +113,10 @@ async function fuelUsers(companyId) {
 
 async function driverUserId(driverId) {
   if (!driverId) return null;
-  const d = await prisma.driverProfile.findUnique({ where: { id: driverId }, select: { userId: true } }).catch(() => null);
-  return d?.userId || null;
+  const driver = await prisma.driverProfile.findUnique({ where: { id: driverId }, select: { employeeId: true } }).catch(() => null);
+  if (!driver?.employeeId) return null;
+  const employee = await prisma.employee.findUnique({ where: { id: driver.employeeId }, select: { userId: true } }).catch(() => null);
+  return employee?.userId || null;
 }
 
 /** The figures a loaded trip is planned at, for the notices and the screens. */
@@ -208,13 +211,14 @@ export async function onMileageReleased(tripId, actor) {
     if (!trip) return;
     // coordinatorId is the TC's employee record: tell their login.
     const tc = trip.coordinatorId ? await prisma.employee.findUnique({ where: { id: trip.coordinatorId }, select: { userId: true } }).catch(() => null) : null;
-    const ids = [await driverUserId(trip.driverId), tc?.userId].filter(Boolean);
+    const driver = await driverUserId(trip.driverId);
+    const ids = [driver, tc?.userId].filter(Boolean);
     for (const userId of [...new Set(ids)]) {
       await notify({
         userId, type: 'SYSTEM', severity: 'INFO',
         title: `Mileage released: ${trip.shipmentNumber || trip.number}`,
         message: 'Finance has released the driver\'s mileage. The journey can start.',
-        link: userId === ids[0] ? '/fleet/driver' : `/fleet/trips/${trip.id}/updates`,
+        link: userId === driver ? '/fleet/driver' : `/fleet/trips/${trip.id}/updates`,
         groupKey: `mileage-released:${trip.id}`,
       }).catch(() => null);
     }

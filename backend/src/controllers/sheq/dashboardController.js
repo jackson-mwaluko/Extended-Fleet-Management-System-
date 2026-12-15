@@ -6,6 +6,7 @@ import { cached, scopeKey, TTL, DASHBOARD_CACHE } from '../../utils/ttlCache.js'
 import { buildRiskMatrix } from '../../services/sheq/riskMatrix.service.js';
 import { buildTruckSpotlight, spotlightSelection } from '../../services/sheq/truckSpotlight.service.js';
 import { checksFromPostTrip, componentStates } from '../../services/fleet/truckComponents.service.js';
+import { operationalView } from '../../services/approvals/operational.service.js';
 
 // Each metric is isolated so one model quirk can't blank the whole dashboard.
 async function safe(fn, fallback = null) { try { return await fn(); } catch { return fallback; } }
@@ -165,7 +166,7 @@ export const workshopReleases = asyncHandler(async (req, res) => {
     id: true, jobNumber: true, companyId: true, vehicleId: true, status: true, defect: true, description: true, diagnosis: true,
     category: true, severity: true, safetyCritical: true, operationalImpact: true, totalCost: true, currency: true,
     reworkCount: true, sentToSheqAt: true, sheqReturnReason: true, sheqReturnedAt: true, releasedAt: true, releaseNotes: true,
-    sourceReportId: true, updatedAt: true,
+    sourceReportId: true, updatedAt: true, releaseApproval: true, completedById: true,
   };
   const [waiting, recent] = await Promise.all([
     prisma.workshopJob.findMany({ where: { ...scope, status: { in: ['COMPLETED', 'TESTING'] } }, orderBy: [{ sentToSheqAt: 'asc' }, { updatedAt: 'asc' }], select }),
@@ -181,7 +182,7 @@ export const workshopReleases = asyncHandler(async (req, res) => {
   ]);
   const vById = new Map(vehicles.map((v) => [v.id, v]));
   const rById = new Map(reports.map((r) => [r.id, r]));
-  const shape = (j) => ({ ...j, vehicle: vById.get(j.vehicleId) || null, sourceReport: j.sourceReportId ? rById.get(j.sourceReportId) || null : null });
+  const shape = ({ releaseApproval, ...j }) => ({ ...j, approval: operationalView(releaseApproval, req.user, j.completedById), vehicle: vById.get(j.vehicleId) || null, sourceReport: j.sourceReportId ? rById.get(j.sourceReportId) || null : null });
   res.json({ success: true, data: { waiting: waiting.map(shape), recent: recent.map(shape) } });
 });
 

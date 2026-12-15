@@ -77,19 +77,30 @@ const CONFIG_FIELDS = ['baseCurrency', 'jurisdiction', 'prorationMethod', 'fixed
 export const upsertConfiguration = asyncHandler(async (req, res) => {
   const companyId = req.actingCompanyId || req.body.companyId;
   if (!companyId || !(await canAccessPayrollCompany(req.user, companyId))) throw ApiError.forbidden('Company not accessible');
-  const data = pick(req.body, CONFIG_FIELDS);
+  const config = await savePayrollConfiguration(companyId, req.body, req.user);
+  res.json({ success: true, data: config });
+});
+
+export const PAYROLL_APPROVAL_FIELDS = ['approvalMode', 'requireHrReview', 'requireFinanceReview', 'requireGeneralManagerReview', 'enforceSeparationOfDuties'];
+
+export async function savePayrollConfiguration(companyId, input, actor, fields = CONFIG_FIELDS) {
+  const data = pick(input, fields);
+  if ('approvalMode' in data && !['ANY_ONE', 'GCFO_ONLY', 'GCEO_ONLY', 'GCFO_THEN_GCEO', 'BOTH_REQUIRED'].includes(data.approvalMode)) {
+    throw ApiError.badRequest('Choose a valid payroll final approval mode');
+  }
+  if (PAYROLL_APPROVAL_FIELDS.slice(1).some((key) => key in data && typeof data[key] !== 'boolean')) throw ApiError.badRequest('Payroll review options must be on or off');
   if (data.roundingMode && !['ROUND_2', 'ROUND_0'].includes(data.roundingMode)) throw ApiError.badRequest('roundingMode must be ROUND_2 or ROUND_0');
   if (data.maxDeductionPercent != null && data.maxDeductionPercent !== '' && (num(data.maxDeductionPercent) <= 0 || num(data.maxDeductionPercent) > 100)) throw ApiError.badRequest('The deduction cap must be between 0 and 100 percent');
   if (data.maxDeductionPercent === '') data.maxDeductionPercent = null;
   const before = await prisma.payrollConfiguration.findUnique({ where: { companyId } });
   const config = await prisma.payrollConfiguration.upsert({
     where: { companyId },
-    update: { ...data, updatedById: req.user.id },
-    create: { companyId, ...data, createdById: req.user.id },
+    update: { ...data, updatedById: actor.id },
+    create: { companyId, ...data, createdById: actor.id },
   });
-  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollConfiguration', entityId: config.id, metadata: { companyId, changes: diff(before, config, CONFIG_FIELDS) } });
-  res.json({ success: true, data: config });
-});
+  await logActivity({ userId: actor.id, action: 'UPDATE', entity: 'PayrollConfiguration', entityId: config.id, metadata: { companyId, changes: diff(before, config, fields) } });
+  return config;
+}
 
 // ── Generic scoped list/create/update/archive for config resources ──────────
 // Statutory rules and tax rules already in effect are never edited in place:

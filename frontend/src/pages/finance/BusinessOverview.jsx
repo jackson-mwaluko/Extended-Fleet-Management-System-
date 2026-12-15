@@ -29,17 +29,20 @@ import BulbIcon from '@mui/icons-material/LightbulbOutlined';
 import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
 import StoreIcon from '@mui/icons-material/StorefrontOutlined';
 import ReportIcon from '@mui/icons-material/AssessmentOutlined';
+import PrintIcon from '@mui/icons-material/PrintOutlined';
+import QuoteIcon from '@mui/icons-material/RequestQuoteOutlined';
 import {
   Bar, CartesianGrid, Cell, ComposedChart, Legend, Line, Pie, PieChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis,
 } from 'recharts';
 import { useApiData } from '../../api/useApiData.js';
+import { useToast } from '../../context/ToastContext.jsx';
 import { Deck } from '../../components/dashboard/commandUi.jsx';
 import { OverviewShimmer } from '../../components/common/Shimmer.jsx';
 import { compact, fmt, usePeriod } from './_ui.jsx';
 import {
-  Delta, KpiCard, PageHeader, Panel, SegmentTabs, actionButtonSx, iconButtonSx, monthLabel, pctChange,
+  Delta, KpiCard, ModernTable, PageHeader, Panel, SegmentTabs, actionButtonSx, iconButtonSx, monthLabel, pctChange,
 } from './modernUi.jsx';
-import { PeriodToolbar, UnconvertedNote, ledgerFor, whole } from './_books.jsx';
+import { PeriodToolbar, UnconvertedNote, amt, downloadReport, ledgerFor, whole } from './_books.jsx';
 import {
   Initials, InsightList, StatusChip, colourFor,
 } from './statementUi.jsx';
@@ -172,13 +175,25 @@ function insightsFor(d, c) {
 export default function BusinessOverview() {
   const theme = useTheme();
   const navigate = useNavigate();
+  const { toast } = useToast();
   const { period, setPeriod, params } = usePeriod('year');
   const [chart, setChart] = useState('profit');
+  const [printing, setPrinting] = useState(false);
   const res = useApiData('/finance/overview', { params });
   const d = res.data;
   const c = d?.currency || '';
   const t = d?.totals || {};
   const p = d?.previous?.totals || {};
+  const pipeline = d?.quotationPipeline;
+  const quotations = (status) => {
+    const query = new URLSearchParams({ from: period.from, to: period.to, ...(status ? { status } : {}) });
+    navigate(`/finance/customer-quotes?${query}`);
+  };
+  const print = async () => {
+    setPrinting(true);
+    try { await downloadReport('/finance/overview', params, `business-overview-${period.to}.pdf`, toast, 'pdf'); }
+    finally { setPrinting(false); }
+  };
   const grid = alpha(theme.palette.text.primary, 0.08);
   const insights = d ? insightsFor(d, c) : [];
   const axes = (
@@ -200,6 +215,7 @@ export default function BusinessOverview() {
         actions={(
           <>
             <Tooltip title="Refresh"><IconButton onClick={res.refresh} disabled={res.refreshing} sx={iconButtonSx}><RefreshIcon /></IconButton></Tooltip>
+            <Button variant="outlined" startIcon={<PrintIcon />} disabled={!d || printing || res.refreshing} onClick={print} sx={actionButtonSx}>Print Business Overview</Button>
             <Button variant="contained" startIcon={<ReportIcon />} onClick={() => navigate('/finance/statements')} sx={actionButtonSx}>Financial statements</Button>
           </>
         )}
@@ -223,6 +239,25 @@ export default function BusinessOverview() {
               <KpiCard icon={OutIcon} color={C.out} label="We owe" onClick={() => navigate('/finance/ledgers/vendors')} prefix={c} value={compact(d.payables)} tooltip="Suppliers, fuel providers, driver claims, VAT and payroll still to pay." foot={foot(`${compact(d.overdueAP || 0)} of bills overdue`, d.overdueAP ? 'error.main' : 'text.secondary')} />
             </Grid>
           </Grid>
+
+          {pipeline && <Grid container spacing={2} sx={{ mb: 2 }}>
+            <Grid item xs={12} md={4}>
+              <Stack spacing={1.5}>
+                <KpiCard icon={RevenueIcon} color={C.revenue} label="Total invoiced" prefix={c} value={amt(d.totalInvoiced)} foot={foot('Includes tax and reflects cancellations')} />
+                <KpiCard icon={QuoteIcon} color={C.profit} label="Open pipeline value" prefix={c} value={amt(pipeline.openValue)} onClick={() => quotations()} />
+              </Stack>
+            </Grid>
+            <Grid item xs={12} md={8}>
+              <Panel icon={QuoteIcon} title="Quotation pipeline" hint="Current status of quotations created in this period" action={<Button onClick={() => quotations()} sx={actionButtonSx}>Customer Quotations</Button>}>
+                {pipeline.unconverted.length > 0 && <Alert severity="warning" sx={{ mb: 1.5 }}>Amounts in {pipeline.unconverted.join(', ')} need an exchange rate. All quotations are included in the counts.</Alert>}
+                <ModernTable dense rowKey="status" rows={pipeline.stages} pageSizes={[10]} defaultPageSize={10} noun="stages" columns={[
+                  { key: 'status', label: 'Status', render: (row) => <Button onClick={() => quotations(row.status)} sx={actionButtonSx}>{row.status[0] + row.status.slice(1).toLowerCase()}</Button> },
+                  { key: 'count', label: 'Quotations', align: 'right' },
+                  { key: 'amount', label: `Value (${c})`, align: 'right', render: (row) => amt(row.amount) },
+                ]} />
+              </Panel>
+            </Grid>
+          </Grid>}
 
           <Grid container spacing={2} sx={{ mb: 2 }}>
             <Grid item xs={12} lg={8}>
@@ -282,8 +317,8 @@ export default function BusinessOverview() {
 
           <Grid container spacing={2}>
             <Grid item xs={12} md={6}>
-              <Panel icon={PeopleIcon} title="Biggest customers" hint="revenue this period" action={<Button size="small" onClick={() => navigate('/finance/ledgers/customers')} sx={{ textTransform: 'none', fontWeight: 800 }}>Customer ledger</Button>}>
-                <Ranked rows={d.topCustomers || []} onPick={(r) => navigate(ledgerFor('customers', r.name))} currency={c} empty="No invoices in this period." />
+              <Panel icon={PeopleIcon} title="Biggest customers" hint="invoiced value this period" action={<Button size="small" onClick={() => navigate('/finance/ledgers/customers')} sx={{ textTransform: 'none', fontWeight: 800 }}>Customer ledger</Button>}>
+                <Ranked rows={d.topInvoicedCustomers || d.topCustomers || []} onPick={(r) => navigate(ledgerFor('customers', r.name))} currency={c} empty="No invoices in this period." />
               </Panel>
             </Grid>
             <Grid item xs={12} md={6}>

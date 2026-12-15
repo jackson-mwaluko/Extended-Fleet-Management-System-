@@ -282,7 +282,7 @@ export default function Users() {
     }
     if (!companyList.length) {
       try {
-        const { data } = await api.get('/companies');
+        const { data } = await api.get('/companies', { params: { view: 'switcher' } });
         companyList = data.data || [];
         setCompanies(companyList);
       } catch { companyList = []; }

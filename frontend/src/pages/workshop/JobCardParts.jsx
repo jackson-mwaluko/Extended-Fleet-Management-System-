@@ -147,11 +147,14 @@ export function EstimatePanel({ job, Panel, canEdit, onChanged }) {
 export function InspectionPanel({ job, Panel, canEdit, onChanged }) {
   const { toast } = useToast();
   const fi = job.finalInspection;
+  const needsFreshInspection = !!job.completion?.needsFreshInspection;
+  const currentInspection = needsFreshInspection ? null : fi;
   const items = job.jobCardSettings?.inspectionItems || [];
   const [form, setForm] = useState(null);
   const open = () => setForm({
-    items: Object.fromEntries(items.map((i) => [i.code, fi?.items?.find((x) => x.code === i.code)?.ok ?? false])),
-    roadTest: fi?.roadTest ?? true, odometer: fi?.odometer ?? '', engineHours: fi?.engineHours ?? '', notes: fi?.notes || '',
+    items: Object.fromEntries(items.map((i) => [i.code, currentInspection?.items?.find((x) => x.code === i.code)?.ok ?? false])),
+    roadTest: needsFreshInspection ? null : fi?.roadTest ?? true,
+    odometer: fi?.odometer ?? '', engineHours: fi?.engineHours ?? '', notes: currentInspection?.notes || '',
   });
   const save = async () => {
     try {
@@ -169,7 +172,9 @@ export function InspectionPanel({ job, Panel, canEdit, onChanged }) {
       action={canEdit && inspectable ? <Button size="small" onClick={open} sx={btn}>{fi ? 'Inspect again' : 'Inspect'}</Button> : null}>
       {fi ? (
         <Box>
-          <Chip size="small" color={fi.passed ? 'success' : 'error'} label={fi.passed ? 'Passed' : 'Not passed'} sx={{ fontWeight: 800 }} />
+          {needsFreshInspection
+            ? <Chip size="small" color="warning" label="Fresh inspection required" sx={{ fontWeight: 800 }} />
+            : <Chip size="small" color={fi.passed ? 'success' : 'error'} label={fi.passed ? 'Passed' : 'Not passed'} sx={{ fontWeight: 800 }} />}
           <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.75 }}>
             {day(fi.at)}{fi.roadTest === true ? ' · road test passed' : fi.roadTest === false ? ' · road test failed' : ''}{fi.odometer != null ? ` · ${Number(fi.odometer).toLocaleString()} km` : ''}{fi.engineHours != null ? ` · ${Number(fi.engineHours).toLocaleString()} h` : ''}
           </Typography>

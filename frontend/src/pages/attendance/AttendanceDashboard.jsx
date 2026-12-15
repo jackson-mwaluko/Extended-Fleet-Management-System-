@@ -158,7 +158,7 @@ export default function AttendanceDashboard() {
   };
   const runSync = async () => {
     setBusy(true);
-    try { const r = await api.post('/attendance/payroll-sync', { period }); toast.success(`Synced ${r.data.data.employees} employee(s) to payroll for ${period}`); }
+    try { const r = await api.post('/attendance/payroll-sync', { period, approve: true }); toast.success(`Approved and synced attendance for ${r.data.data.employees} employee(s) for ${period}`); }
     catch (err) { toast.error(err.response?.data?.message || 'Sync failed'); } finally { setBusy(false); }
   };
   const field = { ...hrFieldSx, '& .MuiOutlinedInput-root': { ...hrFieldSx['& .MuiOutlinedInput-root'], fontWeight: 700, height: 40 } };
@@ -236,7 +236,7 @@ export default function AttendanceDashboard() {
             </Box>
             <Box sx={{ p: 2, borderRadius: '12px', border: '1px solid', borderColor: 'divider' }}>
               <Typography sx={{ fontSize: TYPE.cardTitle, fontWeight: 800, mb: 0.5 }}>Payroll sync</Typography>
-              <Typography color="text.secondary" sx={{ fontSize: TYPE.small, mb: 1.5 }}>Choose the period, then send it.</Typography>
+              <Typography color="text.secondary" sx={{ fontSize: TYPE.small, mb: 1.5 }}>Review the month’s attendance before approving it for payroll.</Typography>
               <Stack direction="row" spacing={1.25} alignItems="flex-end" useFlexGap flexWrap="wrap">
                 <Box>
                   <Typography color="text.secondary" sx={{ fontSize: TYPE.small, fontWeight: 700, mb: 0.5 }}>Period</Typography>
@@ -250,7 +250,7 @@ export default function AttendanceDashboard() {
                     sx={{ ...field, width: 200 }}
                   />
                 </Box>
-                <Button variant="contained" disabled={busy || !/^\d{4}-\d{2}$/.test(period)} onClick={runSync} startIcon={<SyncIcon />} sx={hrButtonSx}>Sync to payroll</Button>
+                <Button variant="contained" disabled={busy || !/^\d{4}-\d{2}$/.test(period)} onClick={runSync} startIcon={<SyncIcon />} sx={hrButtonSx}>Approve and sync</Button>
               </Stack>
             </Box>
           </Box>

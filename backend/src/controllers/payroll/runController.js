@@ -7,6 +7,7 @@ import { payrollScopeWhere, canAccessPayrollCompany, hasPayrollPermission } from
 import { buildListWorkbook, sendWorkbook, firstCompanyName } from '../../utils/exporter.js';
 import { calculateRun, previewEmployee } from '../../services/payroll/run.service.js';
 import { submitForReview, decideStage, lockRun, reverseRun } from '../../services/payroll/workflow.service.js';
+import { STAGE_PERMISSIONS, approvalView } from '../../services/payroll/approvalPlan.js';
 import { generatePayslips, generateBankFile, bankBatchToCsv, statutoryRows, generateJournal } from '../../services/payroll/generators.service.js';
 import { payLiability, payBatch } from '../../services/payroll/finance.service.js';
 import { importFleetEarnings } from '../../services/payroll/fleetInputs.service.js';
@@ -20,7 +21,6 @@ async function loadRun(req) {
   if (!(await canAccessPayrollCompany(req.user, run.companyId))) throw ApiError.forbidden('Run not accessible');
   return run;
 }
-const assertNotLocked = (run) => { if (['LOCKED', 'PAYSLIPS_GENERATED', 'PAYMENT_FILE_GENERATED', 'PAID', 'COMPLETED'].includes(run.status)) throw ApiError.badRequest('Payroll is locked; use reversal or amendment.'); };
 
 // ── Periods ─────────────────────────────────────────────────────────────────
 export const listPeriods = asyncHandler(async (req, res) => {
@@ -158,8 +158,11 @@ export const cancelRun = asyncHandler(async (req, res) => {
   const reason = String(req.body?.reason || '').trim();
   if (!reason) throw ApiError.badRequest('Give a reason for cancelling');
   const updated = await prisma.payrollRun.update({
-    where: { id: run.id },
+    where: { id: run.id, status: run.status },
     data: { status: 'CANCELLED', notes: [run.notes, `Cancelled: ${reason.slice(0, 300)}`].filter(Boolean).join('\n') },
+  }).catch((err) => {
+    if (err.code === 'P2025') throw ApiError.conflict('The payroll run changed before cancellation could finish. Refresh the run and try again.');
+    throw err;
   });
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { cancelled: true, reason, from: run.status } });
   res.json({ success: true, data: updated });
@@ -167,16 +170,16 @@ export const cancelRun = asyncHandler(async (req, res) => {
 
 export const getRun = asyncHandler(async (req, res) => {
   const run = await loadRun(req);
-  const [period, exceptions, approvals] = await Promise.all([
+  const [period, exceptions, approvals, config] = await Promise.all([
     prisma.payrollPeriod.findUnique({ where: { id: run.periodId } }),
     prisma.payrollException.findMany({ where: { payrollRunId: run.id }, orderBy: { severity: 'asc' } }),
     prisma.payrollApproval.findMany({ where: { payrollRunId: run.id }, orderBy: { sequence: 'asc' } }),
+    prisma.payrollConfiguration.findUnique({ where: { companyId: run.companyId } }),
   ]);
-  res.json({ success: true, data: { ...run, period, exceptions, approvals } });
+  res.json({ success: true, data: { ...run, period, exceptions, approvals, approvalWorkflow: approvalView(run, config, approvals, req.user) } });
 });
 
 const DEAD_RUN = ['CANCELLED', 'REVERSED'];
-const RECALCULABLE = ['DRAFT', 'CALCULATED', 'REVIEW_REQUIRED'];
 
 export const createRun = asyncHandler(async (req, res) => {
   const companyId = req.actingCompanyId || req.body.companyId;
@@ -211,8 +214,6 @@ export const createRun = asyncHandler(async (req, res) => {
 
 export const calculate = asyncHandler(async (req, res) => {
   const run = await loadRun(req);
-  assertNotLocked(run);
-  if (!RECALCULABLE.includes(run.status)) throw ApiError.badRequest(`A run that is ${run.status.replaceAll('_', ' ').toLowerCase()} cannot be recalculated. Return it from approval first.`);
   const result = await calculateRun(run.id, req.user.id);
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { action: 'calculate', ...result } });
   res.json({ success: true, data: result });
@@ -231,14 +232,16 @@ export const previewEmployeePay = asyncHandler(async (req, res) => {
 // Preview: totals + exception summary + per-employee lines (drill-down)
 export const preview = asyncHandler(async (req, res) => {
   const run = await loadRun(req);
-  const [lines, exceptions] = await Promise.all([
+  const [lines, exceptions, approvals, config] = await Promise.all([
     prisma.payrollRunEmployee.findMany({ where: { payrollRunId: run.id }, include: { employee: { select: { employeeNo: true, firstName: true, lastName: true } } }, orderBy: { netPay: 'desc' } }),
     prisma.payrollException.findMany({ where: { payrollRunId: run.id } }),
+    prisma.payrollApproval.findMany({ where: { payrollRunId: run.id }, orderBy: { sequence: 'asc' } }),
+    prisma.payrollConfiguration.findUnique({ where: { companyId: run.companyId } }),
   ]);
   const sev = exceptions.reduce((a, e) => ({ ...a, [e.severity]: (a[e.severity] || 0) + 1 }), {});
   // Payroll, registered (licence / NIDA) and account names beside each line.
   const names = await namesFor(lines.map((l) => l.employeeId));
-  res.json({ success: true, data: { run, lines: lines.map((l) => ({ ...l, names: names.get(l.employeeId) || null })), exceptions, exceptionSummary: sev } });
+  res.json({ success: true, data: { run, lines: lines.map((l) => ({ ...l, names: names.get(l.employeeId) || null })), exceptions, exceptionSummary: sev, approvalWorkflow: approvalView(run, config, approvals, req.user) } });
 });
 
 export const getRunEmployee = asyncHandler(async (req, res) => {
@@ -271,39 +274,31 @@ export const resolveException = asyncHandler(async (req, res) => {
 // ── Workflow ────────────────────────────────────────────────────────────────
 export const submit = asyncHandler(async (req, res) => {
   const run = await loadRun(req);
-  if (!['CALCULATED', 'REVIEW_REQUIRED'].includes(run.status)) throw ApiError.badRequest('Run must be calculated first');
-  const blocking = await prisma.payrollException.count({ where: { payrollRunId: run.id, severity: 'BLOCKING', status: 'OPEN' } });
-  if (blocking > 0) throw ApiError.badRequest('Resolve blocking exceptions before submitting');
   const stages = await submitForReview(run.id);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { action: 'submit', from: run.status, stages } });
   announceStatus(run.id, req.user.id).catch(() => {});
   res.json({ success: true, data: { stages } });
 });
 
 export const decide = asyncHandler(async (req, res) => {
   const run = await loadRun(req);
-  const stagePermissions = {
-    HR_REVIEW: 'payroll.hr.approve',
-    FINANCE_REVIEW: 'payroll.finance.approve',
-    GENERAL_MANAGER_REVIEW: 'payroll.gm.approve',
-    FINAL_APPROVAL: 'payroll.final.approve',
-  };
-  const requiredPermission = stagePermissions[req.body.stage];
+  const requiredPermission = Object.hasOwn(STAGE_PERMISSIONS, req.body.stage) && STAGE_PERMISSIONS[req.body.stage];
   if (!requiredPermission) throw ApiError.badRequest('Invalid payroll approval stage');
   if (!(await hasPayrollPermission(req.user, requiredPermission, run.companyId))) {
     throw ApiError.forbidden(`You are not authorised to act on ${req.body.stage.replaceAll('_', ' ').toLowerCase()}.`);
   }
-  try {
-    const result = await decideStage(run.id, req.body.stage, req.user.id, req.body.decision, req.body.comment);
-    await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { stage: req.body.stage, decision: req.body.decision } });
-    announceStatus(run.id, req.user.id, { decision: req.body.decision, comment: req.body.comment }).catch(() => {});
-    res.json({ success: true, data: result });
-  } catch (e) { throw new ApiError(e.status || 400, e.message); }
+  const result = await decideStage(run.id, req.body.stage, req.user, req.body.decision, req.body.comment);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { stage: req.body.stage, decision: req.body.decision } });
+  announceStatus(run.id, req.user.id, { decision: req.body.decision, comment: req.body.comment }).catch(() => {});
+  res.json({ success: true, data: result });
 });
 
 export const lock = asyncHandler(async (req, res) => {
   const run = await loadRun(req);
-  try { const result = await lockRun(run.id, req.user.id, req.body.reason); await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { action: 'lock' } }); announcePosted(run.id, req.user.id).catch(() => {}); res.json({ success: true, data: result }); }
-  catch (e) { throw new ApiError(e.status || 400, e.message); }
+  const result = await lockRun(run.id, req.user.id, req.body.reason);
+  await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { action: 'lock' } });
+  announcePosted(run.id, req.user.id).catch(() => {});
+  res.json({ success: true, data: result });
 });
 
 export const reverse = asyncHandler(async (req, res) => {
@@ -342,7 +337,7 @@ const LOCKED_STATES = ['LOCKED', 'PAYSLIPS_GENERATED', 'PAYMENT_FILE_GENERATED',
 
 export const doJournal = asyncHandler(async (req, res) => {
   const run = await loadRun(req);
-  if (!LOCKED_STATES.includes(run.status)) throw ApiError.badRequest('The payroll journal is written when the payroll is locked');
+  if (!run.lockedAt || !LOCKED_STATES.includes(run.status)) throw ApiError.badRequest('The payroll journal is written when the payroll is locked');
   // Written once at lock; this only recreates a missing one. Rewriting a
   // journal that may already be in an accounting export would never reach the GL.
   const existing = await prisma.payrollJournal.findUnique({ where: { payrollRunId: run.id }, include: { lines: true } });
@@ -367,8 +362,14 @@ export const statutorySchedule = asyncHandler(async (req, res) => {
 
 export const markPayment = asyncHandler(async (req, res) => {
   const run = await loadRun(req);
+  if (!run.lockedAt || !LOCKED_STATES.includes(run.status)) throw ApiError.conflict('Lock approved payroll before marking its payment status.');
   const status = req.body.status === 'PAID' ? 'PAID' : 'PAYMENT_SUBMITTED';
-  await prisma.payrollRun.update({ where: { id: run.id }, data: { status } });
+  if (['PAID', 'COMPLETED'].includes(run.status)) {
+    if (status !== 'PAID') throw ApiError.conflict('Payment has already been recorded.');
+    return res.json({ success: true, data: { status: run.status } });
+  }
+  const changed = await prisma.payrollRun.updateMany({ where: { id: run.id, status: run.status, lockedAt: { not: null } }, data: { status } });
+  if (!changed.count) throw ApiError.conflict('The payroll run changed before payment could be marked. Refresh the run and try again.');
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'PayrollRun', entityId: run.id, metadata: { payment: status } });
   res.json({ success: true, data: { status } });
 });

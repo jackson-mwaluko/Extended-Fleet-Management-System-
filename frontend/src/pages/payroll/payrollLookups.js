@@ -8,6 +8,19 @@ export const empName = (e) => (e ? `${e.firstName || ''} ${e.lastName || ''}`.tr
 /** People who have left: never offered on payroll screens. */
 export const EXITED_STATUSES = ['RESIGNED', 'TERMINATED', 'RETIRED', 'DECEASED'];
 
+async function listHrEmployees() {
+  const limit = 200;
+  const employees = [];
+  let page = 1;
+  while (true) {
+    const { data } = await api.get('/hr/employees', { params: { page, limit }, _silent: true });
+    const rows = data?.data || [];
+    employees.push(...rows);
+    if (rows.length < limit || !(page * limit < data?.meta?.total)) return employees;
+    page += 1;
+  }
+}
+
 /**
  * Employees to pick from on payroll screens. HR's list when the user can read
  * it; otherwise the employees that already have a payroll profile. Everyone
@@ -18,8 +31,8 @@ export function useEmployeeOptions() {
   const [options, setOptions] = useState([]);
   useEffect(() => {
     let alive = true;
-    api.get('/hr/employees', { params: { limit: 500 }, _silent: true })
-      .then((r) => (r.data?.data || []).filter((e) => !EXITED_STATUSES.includes(e.status)))
+    listHrEmployees()
+      .then((employees) => employees.filter((e) => !EXITED_STATUSES.includes(e.status)))
       .catch(() => api.get('/payroll/profiles', { _silent: true }).then((r) => (r.data?.data || []).map((p) => ({ id: p.employeeId, ...p.employee }))).catch(() => []))
       .then((list) => { if (alive) setOptions(list.map((e) => ({ id: e.id, employeeNo: e.employeeNo, firstName: e.firstName, lastName: e.lastName, status: e.status || null, departmentId: e.departmentId || e.department?.id || null }))); });
     return () => { alive = false; };

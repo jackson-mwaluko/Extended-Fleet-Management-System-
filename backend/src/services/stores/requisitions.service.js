@@ -19,6 +19,7 @@ import {
   issueStock, lockJob, lockRequisition, nextStoresNumber, releaseReservation, reserveStock, returnStock, storeItem, warehouseOf, defaultWarehouse,
 } from './stock.service.js';
 import { computeTotals } from '../workshop/job.service.js';
+import { decideOperationalApproval, operationalLevels, startOperationalApproval } from '../approvals/operational.service.js';
 
 const D = (n) => new Decimal(n == null || n === '' ? 0 : n);
 const q3 = (d) => D(d).toDecimalPlaces(3).toNumber();
@@ -30,6 +31,15 @@ export const REQUISITION_APPROVERS = ['SUPER_ADMIN', 'WORKSHOP_MANAGER', 'DEPART
 // PPE requisitions (phase 4): SHEQ raises them for an employee; the SHEQ Manager may also approve.
 export const PPE_APPROVERS = [...REQUISITION_APPROVERS, 'SHEQ_MANAGER'];
 export const approversFor = (purpose) => (purpose === 'PPE' ? PPE_APPROVERS : REQUISITION_APPROVERS);
+
+export async function stockApproval(db, companyId, purpose) {
+  const kind = purpose === 'JOB' ? 'workshopParts' : purpose === 'PPE' ? 'sheqPpe' : 'stockIssue';
+  if (kind !== 'stockIssue') {
+    const levels = await operationalLevels(db, companyId, kind);
+    if (levels) return startOperationalApproval(levels, kind);
+  }
+  return startOperationalApproval(await operationalLevels(db, companyId, 'stockIssue'), 'stockIssue');
+}
 
 /** The SHEQ PPE type of a Stores item, from its name (OTHER when it is not clear). */
 export function ppeTypeOf(name = '') {
@@ -94,6 +104,7 @@ export async function createRequisition(tx, input, actor) {
     data.push({ itemId: l.itemId, quantity: q3(qty), notes: l.notes || null });
   }
   const number = await nextStoresNumber(tx, 'materialRequisition', companyId, 'MR');
+  const approvalProgress = await stockApproval(tx, companyId, purpose);
   return tx.materialRequisition.create({ data: {
     companyId, number, warehouseId: warehouse.id, purpose,
     jobId: job?.id || null, vehicleId: job?.vehicleId || input.vehicleId || null, tripId: job?.sourceTripId || input.tripId || null,
@@ -102,6 +113,7 @@ export async function createRequisition(tx, input, actor) {
     recipientDriverId: purpose === 'PPE' ? input.recipientDriverId || null : null,
     priority: String(input.priority || 'NORMAL').toUpperCase() === 'URGENT' ? 'URGENT' : 'NORMAL',
     notes: input.notes || null, requestedById: actor.id, status: 'SUBMITTED',
+    ...(approvalProgress && { approvalProgress }),
     lines: { create: data },
   }, include: { lines: true } });
 }
@@ -111,8 +123,16 @@ export async function approveRequisition(tx, id, actor, { lines: cuts = [], comp
   await lockRequisition(tx, id);
   const r = await loadReq(tx, id, companyIds);
   if (r.status !== 'SUBMITTED') throw ApiError.conflict(`This requisition is already ${r.status.toLowerCase().replace(/_/g, ' ')}`);
-  if (!approversFor(r.purpose).includes(actor.role)) throw ApiError.forbidden(r.purpose === 'PPE' ? 'Only a Workshop, Department or SHEQ Manager can approve PPE requisitions' : 'Only a Workshop or Department Manager can approve requisitions');
-  if (r.requestedById === actor.id && actor.role !== 'SUPER_ADMIN') throw ApiError.forbidden('You cannot approve your own requisition');
+  const approval = decideOperationalApproval(r.approvalProgress, actor, r.requestedById);
+  if (!r.approvalProgress) {
+    if (!approversFor(r.purpose).includes(actor.role)) throw ApiError.forbidden(r.purpose === 'PPE' ? 'Only a Workshop, Department or SHEQ Manager can approve PPE requisitions' : 'Only a Workshop or Department Manager can approve requisitions');
+    if (r.requestedById === actor.id && actor.role !== 'SUPER_ADMIN') throw ApiError.forbidden('You cannot approve your own requisition');
+  }
+  if (!approval.final) {
+    if (cuts?.length) throw ApiError.badRequest('Quantities can only be reduced at the final approval');
+    await tx.materialRequisition.update({ where: { id }, data: { approvalProgress: approval.progress } });
+    return loadReq(tx, id);
+  }
   const cutBy = new Map((cuts || []).map((c) => [c.lineId, Number(c.quantity)]));
   for (const l of r.lines) {
     let qty = Number(l.quantity);
@@ -124,7 +144,7 @@ export async function approveRequisition(tx, id, actor, { lines: cuts = [], comp
     const reserved = qty > 0 ? await reserveStock(tx, { companyId: r.companyId, warehouseId: r.warehouseId, itemId: l.itemId, wanted: qty, actor }) : 0;
     await tx.materialRequisitionLine.update({ where: { id: l.id }, data: { quantity: qty, reservedQty: reserved } });
   }
-  await tx.materialRequisition.update({ where: { id }, data: { status: 'APPROVED', approvedById: actor.id, approvedAt: new Date() } });
+  await tx.materialRequisition.update({ where: { id }, data: { status: 'APPROVED', approvedById: actor.id, approvedAt: new Date(), ...(approval.progress && { approvalProgress: approval.progress }) } });
   return loadReq(tx, id);
 }
 
@@ -133,7 +153,8 @@ export async function rejectRequisition(tx, id, actor, { reason, companyIds = nu
   await lockRequisition(tx, id);
   const r = await loadReq(tx, id, companyIds);
   if (r.status !== 'SUBMITTED') throw ApiError.conflict('Only a requisition waiting for approval can be rejected');
-  if (!approversFor(r.purpose).includes(actor.role)) throw ApiError.forbidden('Only a Workshop or Department Manager can reject requisitions');
+  if (r.approvalProgress) decideOperationalApproval(r.approvalProgress, actor, r.requestedById, { reject: true });
+  else if (!approversFor(r.purpose).includes(actor.role)) throw ApiError.forbidden('Only a Workshop or Department Manager can reject requisitions');
   await tx.materialRequisition.update({ where: { id }, data: { status: 'REJECTED', rejectedById: actor.id, rejectionReason: String(reason).trim(), closedAt: new Date() } });
   return loadReq(tx, id);
 }
@@ -183,6 +204,7 @@ export async function issueRequisition(tx, id, actor, { lines: wanted = null, co
   if (plan.some((p) => !p.line)) throw ApiError.badRequest('Line not found on this requisition');
   const todo = plan.filter((p) => p.qty > 0);
   if (!todo.length) throw ApiError.badRequest('Nothing to issue: no stock is reserved for this requisition yet');
+  if (new Set(todo.map(({ line }) => line.id)).size !== todo.length) throw ApiError.badRequest('Enter each requisition line once per issue.');
   let job = null;
   if (r.jobId) {
     await lockJob(tx, r.jobId);

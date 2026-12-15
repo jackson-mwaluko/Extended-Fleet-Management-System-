@@ -202,8 +202,11 @@ vi.mock('../src/services/fleet/compliance.service.js', () => ({
 }));
 
 // Starting transit waits for Finance to release the driver's mileage (tripStart.service, tested on its own).
-const mileage = vi.hoisted(() => ({ assertMileageReleased: vi.fn(async () => null) }));
-vi.mock('../src/services/fleet/tripStart.service.js', () => mileage);
+const departure = vi.hoisted(() => ({
+  assertMileageReleased: vi.fn(async () => null),
+  assertDepartureSafety: vi.fn(async () => null),
+}));
+vi.mock('../src/services/fleet/tripStart.service.js', async (importOriginal) => ({ ...await importOriginal(), ...departure }));
 
 vi.mock('../src/services/fleet/cargoRate.service.js', () => ({
   resolveRateForTrip: vi.fn(async () => ({
@@ -366,10 +369,28 @@ describe('cargo departure and SHEQ holds', () => {
   it('transit waits for Finance to release the driver\'s mileage', async () => {
     const trip = await allocateCargoTrip(basePayload, actor);
     await recordCargoLoading(trip.id, { loadingDate: '2026-09-10', actualTonnage: 32, sealNumber: 'SEAL-1' }, actor);
-    mileage.assertMileageReleased.mockRejectedValueOnce(Object.assign(new Error('Departure blocked: the driver\'s mileage is not released yet'), { statusCode: 400 }));
+    departure.assertMileageReleased.mockRejectedValueOnce(Object.assign(new Error('Departure blocked: the driver\'s mileage is not released yet'), { statusCode: 400 }));
     await expect(startCargoTransit(trip.id, actor)).rejects.toThrow(/mileage is not released/);
     expect(store.trips.get(trip.id).status).toBe('LOADED');
-    expect(mileage.assertMileageReleased).toHaveBeenCalledWith(expect.objectContaining({ id: trip.id }), actor, expect.anything());
+    expect(departure.assertMileageReleased).toHaveBeenCalledWith(expect.objectContaining({ id: trip.id }), actor, expect.anything());
+  });
+
+  it('keeps cargo loaded while the shared departure safety check blocks the journey', async () => {
+    const trip = await allocateCargoTrip(basePayload, actor);
+    await recordCargoLoading(trip.id, { loadingDate: '2026-09-10', actualTonnage: 32 }, actor);
+    departure.assertDepartureSafety.mockRejectedValueOnce(new Error('Pre-trip inspection is not cleared'));
+    await expect(startCargoTransit(trip.id, actor)).rejects.toThrow(/pre-trip inspection/i);
+    expect(store.trips.get(trip.id).status).toBe('LOADED');
+    expect(departure.assertDepartureSafety).toHaveBeenCalledWith(expect.objectContaining({ id: trip.id }));
+  });
+
+  it('rejects kilogram-scale weights before recording loading or delivery', async () => {
+    const trip = await allocateCargoTrip(basePayload, actor);
+    await expect(recordCargoLoading(trip.id, { actualTonnage: 25000 }, actor)).rejects.toThrow(/enter tonnes, not kilograms/i);
+    expect(store.trips.get(trip.id).status).toBe('ALLOCATED');
+    await recordCargoLoading(trip.id, { actualTonnage: 25 }, actor);
+    await expect(recordCargoOffload(trip.id, { deliveredTonnage: 24750 }, actor)).rejects.toThrow(/enter tonnes, not kilograms/i);
+    expect(store.trips.get(trip.id).status).toBe('LOADED');
   });
 });
 

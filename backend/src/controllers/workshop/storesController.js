@@ -12,6 +12,7 @@ import { logActivity } from '../../utils/activity.js';
 import { canAccessCompany, companyScopeWhere } from '../../utils/companyScope.js';
 import { notify } from '../../services/notification.service.js';
 import { companyUsers } from '../../services/approvals/chain.service.js';
+import { notifyOperationalApprovers, operationalView } from '../../services/approvals/operational.service.js';
 import {
   STORE_CATEGORIES, CATEGORY_LABELS, ISSUE_ACCOUNTS, adjustStock, available, nextStoresNumber, receiveStock, transferStock, warehouseOf, defaultWarehouse,
 } from '../../services/stores/stock.service.js';
@@ -84,10 +85,11 @@ async function nameMaps(rows) {
   return { items: by(items), warehouses: by(whs), user: (id) => (u.get(id) ? `${u.get(id).firstName || ''} ${u.get(id).lastName || ''}`.trim() : null), jobs: by(jobs), vehicles: by(vehicles), employee: (id) => { const e = emps.find((x) => x.id === id); return e ? `${e.firstName || ''} ${e.lastName || ''}`.trim() : null; } };
 }
 
-function shapeRequisition(r, maps) {
+function shapeRequisition(r, maps, actor) {
   const lines = (r.lines || []).map((l) => ({ ...l, item: maps.items.get(l.itemId) || null, ...lineState(l) }));
+  const { approvalProgress, ...record } = r;
   return {
-    ...r, lines,
+    ...record, lines, approval: operationalView(approvalProgress, actor, r.requestedById),
     warehouse: maps.warehouses.get(r.warehouseId) || null,
     job: r.jobId ? maps.jobs.get(r.jobId) || null : null,
     vehicle: r.vehicleId ? maps.vehicles.get(r.vehicleId) || null : null,
@@ -96,10 +98,14 @@ function shapeRequisition(r, maps) {
     shortLines: lines.filter((l) => l.short > 0 && ['APPROVED', 'PARTIALLY_ISSUED'].includes(r.status)).length,
   };
 }
-async function oneRequisition(id) {
+async function oneRequisition(id, actor) {
   const r = await prisma.materialRequisition.findUnique({ where: { id }, include: { lines: true } });
-  return shapeRequisition(r, await nameMaps([r]));
+  return shapeRequisition(r, await nameMaps([r]), actor);
 }
+
+const tellRequisitionLevel = (r) => notifyOperationalApprovers(r.approvalProgress, r.companyId, r.requestedById, {
+  title: `Requisition ${r.number} to approve`, link: '/stores/requisitions',
+}).catch(() => null);
 
 /* ── Overview & reference data ─────────────────────────────────────────── */
 
@@ -400,7 +406,7 @@ export const listRequisitions = asyncHandler(async (req, res) => {
   if (req.query.mine === '1') where.requestedById = req.user.id;
   const rows = await prisma.materialRequisition.findMany({ where, include: { lines: true }, orderBy: { createdAt: 'desc' }, take: 500 });
   const maps = await nameMaps(rows);
-  res.json({ success: true, data: rows.map((r) => shapeRequisition(r, maps)) });
+  res.json({ success: true, data: rows.map((r) => shapeRequisition(r, maps, req.user)) });
 });
 
 export const getRequisition = asyncHandler(async (req, res) => {
@@ -408,7 +414,7 @@ export const getRequisition = asyncHandler(async (req, res) => {
   if (!r || !(await canAccessCompany(req.user, r.companyId))) throw ApiError.notFound('Requisition not found');
   const movements = await prisma.stockMovement.findMany({ where: { requisitionId: r.id }, orderBy: { createdAt: 'asc' } });
   const maps = await nameMaps([r, ...movements]);
-  res.json({ success: true, data: { ...shapeRequisition(r, maps), movements: movements.map((m) => ({ ...m, item: maps.items.get(m.itemId) || null, performedByName: maps.user(m.performedBy) })) } });
+  res.json({ success: true, data: { ...shapeRequisition(r, maps, req.user), movements: movements.map((m) => ({ ...m, item: maps.items.get(m.itemId) || null, performedByName: maps.user(m.performedBy) })) } });
 });
 
 export const createRequisitionHandler = asyncHandler(async (req, res) => {
@@ -416,9 +422,12 @@ export const createRequisitionHandler = asyncHandler(async (req, res) => {
   await assertRequest(req, companyId);
   const r = await prisma.$transaction((tx) => createRequisition(tx, { ...req.body, companyId }, req.user));
   await audit(req, 'CREATE', 'MaterialRequisition', r.id, { number: r.number, jobId: r.jobId, lines: r.lines.length });
-  const approvers = (await companyUsers(companyId, approversFor(r.purpose).filter((x) => x !== 'SUPER_ADMIN')).catch(() => [])).map((u) => u.id).filter((id) => id !== req.user.id);
-  await tell(approvers, { title: `${r.purpose === 'PPE' ? 'PPE requisition' : 'Requisition'} ${r.number} to approve`, message: `${r.lines.length} item${r.lines.length === 1 ? '' : 's'}${r.priority === 'URGENT' ? ' · URGENT' : ''}`, severity: r.priority === 'URGENT' ? 'ACTION_REQUIRED' : undefined });
-  res.status(201).json({ success: true, data: await oneRequisition(r.id) });
+  if (r.approvalProgress) await tellRequisitionLevel(r);
+  else {
+    const approvers = (await companyUsers(companyId, approversFor(r.purpose).filter((x) => x !== 'SUPER_ADMIN')).catch(() => [])).map((u) => u.id).filter((id) => id !== req.user.id);
+    await tell(approvers, { title: `${r.purpose === 'PPE' ? 'PPE requisition' : 'Requisition'} ${r.number} to approve`, message: `${r.lines.length} item${r.lines.length === 1 ? '' : 's'}${r.priority === 'URGENT' ? ' · URGENT' : ''}`, severity: r.priority === 'URGENT' ? 'ACTION_REQUIRED' : undefined });
+  }
+  res.status(201).json({ success: true, data: await oneRequisition(r.id, req.user) });
 });
 
 async function act(req, fn) {
@@ -429,18 +438,23 @@ async function act(req, fn) {
 
 export const approveRequisitionHandler = asyncHandler(async (req, res) => {
   const { out } = await act(req, (tx) => approveRequisition(tx, req.params.id, req.user, { lines: req.body.lines || [] }));
+  if (out.status === 'SUBMITTED') {
+    await audit(req, 'APPROVE_STEP', 'MaterialRequisition', out.id, { level: out.approvalProgress.decisions.length });
+    await tellRequisitionLevel(out);
+    return res.json({ success: true, data: await oneRequisition(out.id, req.user) });
+  }
   const short = out.lines.filter((l) => lineState(l).short > 0);
   await audit(req, 'APPROVE', 'MaterialRequisition', out.id, { short: short.length });
   const w = await prisma.storeWarehouse.findUnique({ where: { id: out.warehouseId }, select: { keeperId: true } });
   await tell([out.requestedById, w?.keeperId], { title: `Requisition ${out.number} approved`, message: short.length ? `${short.length} item${short.length === 1 ? ' is' : 's are'} short in the store and will be reserved when stock arrives.` : 'All items are reserved and ready to issue.' });
-  res.json({ success: true, data: await oneRequisition(out.id) });
+  res.json({ success: true, data: await oneRequisition(out.id, req.user) });
 });
 
 export const rejectRequisitionHandler = asyncHandler(async (req, res) => {
   const { out } = await act(req, (tx) => rejectRequisition(tx, req.params.id, req.user, { reason: req.body.reason }));
   await audit(req, 'REJECT', 'MaterialRequisition', out.id, { reason: req.body.reason });
   await tell([out.requestedById], { title: `Requisition ${out.number} rejected`, message: req.body.reason });
-  res.json({ success: true, data: await oneRequisition(out.id) });
+  res.json({ success: true, data: await oneRequisition(out.id, req.user) });
 });
 
 export const issueRequisitionHandler = asyncHandler(async (req, res) => {
@@ -450,7 +464,7 @@ export const issueRequisitionHandler = asyncHandler(async (req, res) => {
   });
   await audit(req, 'ISSUE', 'MaterialRequisition', r0.id, { issued: out.issued.map((i) => ({ itemId: i.itemId, quantity: i.quantity, totalCost: i.totalCost })) });
   await tell([r0.requestedById], { title: `Stores issued items on ${r0.number}`, message: out.issued.map((i) => `${i.quantity} × ${i.name}`).join(', ') });
-  res.json({ success: true, data: await oneRequisition(r0.id), issued: out.issued });
+  res.json({ success: true, data: await oneRequisition(r0.id, req.user), issued: out.issued });
 });
 
 export const returnRequisitionHandler = asyncHandler(async (req, res) => {
@@ -459,13 +473,13 @@ export const returnRequisitionHandler = asyncHandler(async (req, res) => {
     return returnRequisition(tx, req.params.id, req.user, { lineId: req.body.lineId, quantity: req.body.quantity, reason: req.body.reason });
   });
   await audit(req, 'RETURN', 'MaterialRequisition', r0.id, { lineId: req.body.lineId, quantity: req.body.quantity });
-  res.json({ success: true, data: await oneRequisition(r0.id) });
+  res.json({ success: true, data: await oneRequisition(r0.id, req.user) });
 });
 
 export const closeRequisitionHandler = asyncHandler(async (req, res) => {
   const { r0 } = await act(req, (tx) => closeRequisition(tx, req.params.id, req.user, { reason: req.body.reason }));
   await audit(req, 'CLOSE', 'MaterialRequisition', r0.id, { reason: req.body.reason });
-  res.json({ success: true, data: await oneRequisition(r0.id) });
+  res.json({ success: true, data: await oneRequisition(r0.id, req.user) });
 });
 
 export const reserveRequisitionHandler = asyncHandler(async (req, res) => {
@@ -476,7 +490,7 @@ export const reserveRequisitionHandler = asyncHandler(async (req, res) => {
     return topUpRequisition(tx, fresh, req.user);
   });
   await audit(req, 'RESERVE', 'MaterialRequisition', r0.id, { added: out });
-  res.json({ success: true, data: await oneRequisition(r0.id), reserved: out });
+  res.json({ success: true, data: await oneRequisition(r0.id, req.user), reserved: out });
 });
 
 /* ── Stocktakes ────────────────────────────────────────────────────────── */

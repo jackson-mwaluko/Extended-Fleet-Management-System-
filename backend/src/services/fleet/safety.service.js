@@ -57,6 +57,9 @@ export async function submitResults(inspectionId, results, actor) {
         await tx.safetyInspectionResult.update({ where: { id: r.id }, data: { value, severity: upd.severity || (r.critical && value === 'FAIL' ? 'CRITICAL' : null), comment: upd.comment ?? r.comment, correctiveAction: upd.correctiveAction ?? r.correctiveAction } });
       }
     }
+    if (!criticalFailures && fresh.results.some((r) => r.critical && !['PASS', 'NOT_APPLICABLE'].includes(byId.get(r.id)?.value))) {
+      throw ApiError.badRequest('Record a result for every critical inspection item before clearing the trip');
+    }
     const status = criticalFailures > 0 ? 'BLOCKED' : 'PASSED';
     await tx.safetyInspection.update({ where: { id: inspectionId }, data: { status, criticalFailures } });
     if (status === 'PASSED' && fresh.tripId) await tx.trip.update({ where: { id: fresh.tripId }, data: { safetyCleared: true } });

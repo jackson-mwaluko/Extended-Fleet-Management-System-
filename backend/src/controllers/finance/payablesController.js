@@ -5,7 +5,7 @@
  * Released workshop jobs done by an outside supplier can be turned into a bill
  * in one step, without counting the repair cost twice.
  */
-import { applyAdvancesToBill, billDueDate, supplierObligations } from '../../services/procurement/paymentTerms.service.js';
+import { applyAdvancesToBill, billDueDate, lockSupplierOrder, supplierObligations } from '../../services/procurement/paymentTerms.service.js';
 import { MATCH_OVERRIDE_ROLES, billMatch } from '../../services/procurement/inspection.service.js';
 import prisma from '../../config/prisma.js';
 import asyncHandler from '../../utils/asyncHandler.js';
@@ -14,7 +14,7 @@ import { COST_GROUP_KEYS, PAYABLE_BILL_STATUSES, PAYMENT_METHODS } from '../../s
 import { D, ageing, daysOverdue, monthsBetween, periodOf, round2, settledStatus } from '../../services/finance/money.js';
 import { converterFor, getFinanceSettings } from '../../services/finance/ledger.service.js';
 import {
-  assertApprovalAuthority, assertNotSelf, assertPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
+  assertApprovalAuthority, assertNotSelf, assertPostingPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
 } from '../../services/finance/guards.js';
 import { recordCashMovement } from './cashController.js';
 import { claimFigures } from '../../services/insurance/accounting.js';
@@ -27,6 +27,7 @@ const shape = (b, now = new Date()) => ({ ...b, outstanding: outstanding(b), day
 export const listBills = asyncHandler(async (req, res) => {
   const companyWhere = await financeScope(req);
   const where = { ...companyWhere };
+  if (typeof req.query.id === 'string') where.id = req.query.id;
   if (req.query.status === 'OPEN') where.status = { in: PAYABLE_BILL_STATUSES };
   else if (req.query.status === 'PENDING') where.status = { in: ['SUBMITTED', 'VERIFIED'] };
   else if (req.query.status === 'OVERDUE') { where.status = { in: PAYABLE_BILL_STATUSES }; where.dueDate = { lt: new Date() }; }
@@ -45,7 +46,6 @@ export const createBill = asyncHandler(async (req, res) => {
   if (!COST_GROUP_KEYS.includes(category)) throw ApiError.badRequest('Choose a cost category');
   const amount = money(body.amount);
   const billDate = dateOr(body.billDate);
-  await assertPeriodOpen(companyId, billDate);
   let supplierName = String(body.supplierName || '').trim();
   if (body.vendorId) {
     const vendor = await prisma.vendor.findUnique({ where: { id: body.vendorId } });
@@ -53,27 +53,24 @@ export const createBill = asyncHandler(async (req, res) => {
     supplierName = supplierName || vendor.name;
   }
   if (!supplierName) throw ApiError.badRequest('Supplier is required');
-  if (body.supplierInvoiceNo) {
-    const dup = await prisma.finSupplierBill.findFirst({ where: { companyId, supplierName, supplierInvoiceNo: String(body.supplierInvoiceNo), status: { notIn: ['CANCELLED', 'REJECTED'] } } });
-    if (dup) throw ApiError.conflict(`Supplier invoice ${body.supplierInvoiceNo} from ${supplierName} is already recorded (${dup.number})`);
-  }
-  if (body.workshopJobId) {
-    const job = await prisma.workshopJob.findFirst({ where: { id: body.workshopJobId, companyId } });
-    if (!job) throw ApiError.badRequest('Workshop job not found in this company');
-    const dup = await prisma.finSupplierBill.findFirst({ where: { workshopJobId: job.id, status: { notIn: ['CANCELLED', 'REJECTED'] } } });
-    if (dup) throw ApiError.conflict(`Workshop job ${job.jobNumber} is already billed (${dup.number})`);
-  }
+  const job = body.workshopJobId ? await prisma.workshopJob.findFirst({
+    where: { id: body.workshopJobId, companyId }, select: { id: true, jobNumber: true },
+  }) : null;
+  if (body.workshopJobId && !job) throw ApiError.badRequest('Workshop job not found in this company');
   // A bill for goods received into Stores: it clears goods received, never a second expense.
   let stockReceiptNo = null;
   if (body.stockReceiptNo) {
     stockReceiptNo = String(body.stockReceiptNo).trim();
-    const lines = await prisma.stockMovement.findMany({ where: { companyId, receiptNo: stockReceiptNo, kind: 'RECEIPT' }, select: { id: true } });
+    const lines = await prisma.stockMovement.findMany({ where: { companyId, receiptNo: stockReceiptNo, kind: 'RECEIPT' }, select: { currency: true } });
     // A goods received note (procurement) may hold only services: it has no stock lines.
     const grn = stockReceiptNo.startsWith('GRN-') ? await prisma.goodsReceipt.findFirst({ where: { companyId, number: stockReceiptNo }, include: { order: { select: { number: true } } } }) : null;
     if (!lines.length && !grn) throw ApiError.badRequest(`Stores receipt ${stockReceiptNo} not found in this company`);
-    if (grn?.order?.number && !body.purchaseOrderRef) body.purchaseOrderRef = grn.order.number;
-    const dup = await prisma.finSupplierBill.findFirst({ where: { companyId, stockReceiptNo, status: { notIn: ['CANCELLED', 'REJECTED'] } } });
-    if (dup) throw ApiError.conflict(`Stores receipt ${stockReceiptNo} is already billed (${dup.number})`);
+    if (grn?.inspectionStatus === 'REJECTED') throw ApiError.badRequest(`No goods or services were accepted on ${stockReceiptNo}.`);
+    if (grn?.order?.number && body.purchaseOrderRef && grn.order.number !== String(body.purchaseOrderRef).trim()) throw ApiError.badRequest('Select the purchase order that belongs to this receipt.');
+    const receiptCurrency = grn?.currency || lines[0]?.currency;
+    if (receiptCurrency && ccy(body.currency, receiptCurrency) !== receiptCurrency) throw ApiError.badRequest(`This receipt is in ${receiptCurrency}. Use the same currency on the bill.`);
+    if (!body.currency && receiptCurrency) body.currency = receiptCurrency;
+    if (grn?.order?.number) body.purchaseOrderRef = grn.order.number;
   }
   const terms = Number.isInteger(Number(body.paymentTermsDays)) ? Number(body.paymentTermsDays) : Number(settings.defaultPaymentTermsDays || 30);
   // A bill for a purchase order with agreed terms falls due by those terms.
@@ -82,30 +79,47 @@ export const createBill = asyncHandler(async (req, res) => {
     const po = await prisma.purchaseOrder.findFirst({ where: { companyId, number: String(body.purchaseOrderRef) }, select: { paymentPlan: true, issuedAt: true, expectedAt: true, receipts: { select: { receivedAt: true }, orderBy: { receivedAt: 'desc' }, take: 1 } } }).catch(() => null);
     if (po?.paymentPlan) planDue = billDueDate(po.paymentPlan, { issuedAt: po.issuedAt, expectedAt: po.expectedAt, receivedAt: po.receipts?.[0]?.receivedAt || null, billDate });
   }
-  const bill = await withNumberRetry(async () => prisma.finSupplierBill.create({
-    data: {
-      companyId,
-      number: await nextNumber(prisma, 'finSupplierBill', companyId, 'BILL', billDate),
-      vendorId: body.vendorId || null,
-      supplierName,
-      supplierInvoiceNo: body.supplierInvoiceNo || null,
-      purchaseOrderRef: body.purchaseOrderRef || null,
-      goodsReceived: !!body.goodsReceived || !!body.stockReceiptNo,
-      category,
-      description: body.description || null,
-      vehicleId: body.vehicleId || null,
-      tripId: body.tripId || null,
-      workshopJobId: body.workshopJobId || null,
-      costCentreId: body.costCentreId || null,
-      isInventory: !!body.isInventory || !!stockReceiptNo,
-      stockReceiptNo,
-      billDate,
-      dueDate: body.dueDate ? dateOr(body.dueDate) : planDue || new Date(billDate.getTime() + terms * 864e5),
-      currency: ccy(body.currency, settings.reportingCurrency),
-      amount,
-      documentKey: body.documentKey || null,
-      createdById: req.user.id,
-    },
+  const bill = await withNumberRetry(() => prisma.$transaction(async (tx) => {
+    // Check and create under the same lock so repeated submissions cannot bill twice.
+    await assertPostingPeriodOpen(tx, companyId, billDate);
+    const liveBills = { companyId, status: { notIn: ['CANCELLED', 'REJECTED'] } };
+    if (body.supplierInvoiceNo) {
+      const dup = await tx.finSupplierBill.findFirst({ where: { ...liveBills, supplierName, supplierInvoiceNo: String(body.supplierInvoiceNo) } });
+      if (dup) throw ApiError.conflict(`Supplier invoice ${body.supplierInvoiceNo} from ${supplierName} is already recorded (${dup.number})`);
+    }
+    if (job) {
+      const dup = await tx.finSupplierBill.findFirst({ where: { ...liveBills, workshopJobId: job.id } });
+      if (dup) throw ApiError.conflict(`Workshop job ${job.jobNumber} is already billed (${dup.number})`);
+    }
+    if (stockReceiptNo) {
+      const dup = await tx.finSupplierBill.findFirst({ where: { ...liveBills, stockReceiptNo } });
+      if (dup) throw ApiError.conflict(`Stores receipt ${stockReceiptNo} is already billed (${dup.number})`);
+    }
+    return tx.finSupplierBill.create({
+      data: {
+        companyId,
+        number: await nextNumber(tx, 'finSupplierBill', companyId, 'BILL', billDate),
+        vendorId: body.vendorId || null,
+        supplierName,
+        supplierInvoiceNo: body.supplierInvoiceNo || null,
+        purchaseOrderRef: body.purchaseOrderRef || null,
+        goodsReceived: !!body.goodsReceived || !!body.stockReceiptNo,
+        category,
+        description: body.description || null,
+        vehicleId: body.vehicleId || null,
+        tripId: body.tripId || null,
+        workshopJobId: job?.id || null,
+        costCentreId: body.costCentreId || null,
+        isInventory: !!body.isInventory || !!stockReceiptNo,
+        stockReceiptNo,
+        billDate,
+        dueDate: body.dueDate ? dateOr(body.dueDate) : planDue || new Date(billDate.getTime() + terms * 864e5),
+        currency: ccy(body.currency, settings.reportingCurrency),
+        amount,
+        documentKey: body.documentKey || null,
+        createdById: req.user.id,
+      },
+    });
   }));
   await audit(req, 'CREATE', 'FinSupplierBill', bill.id, { number: bill.number, supplierName, amount, currency: bill.currency });
   res.status(201).json({ success: true, data: shape(bill) });
@@ -172,11 +186,15 @@ export const approveBill = asyncHandler(async (req, res) => {
   if (bill.status !== 'VERIFIED') throw ApiError.conflict('Verify the bill before approving it');
   assertNotSelf(bill, req.user);
   await assertApprovalAuthority(req.user, bill.companyId, bill.amount, bill.currency);
-  await assertPeriodOpen(bill.companyId, bill.billDate);
-  let updated = await prisma.finSupplierBill.update({ where: { id: bill.id }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
-  // Advances already paid on the bill's purchase order are applied to it (Dr AP, Cr Supplier advances).
-  const advance = await applyAdvancesToBill(updated, req.user, { nextNumber, settledStatus }).catch(() => 0);
-  if (advance > 0) updated = await prisma.finSupplierBill.findUnique({ where: { id: bill.id } });
+  const { updated, advance } = await withNumberRetry(() => prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, bill.companyId, bill.billDate);
+    if (bill.purchaseOrderRef) await lockSupplierOrder(tx, bill.companyId, bill.purchaseOrderRef);
+    const result = await tx.finSupplierBill.updateMany({ where: { id: bill.id, status: 'VERIFIED' }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
+    if (!result.count) throw ApiError.conflict('The bill changed while it was being approved');
+    const approved = await tx.finSupplierBill.findUniqueOrThrow({ where: { id: bill.id } });
+    const advance = await applyAdvancesToBill(tx, approved, req.user, { nextNumber, settledStatus });
+    return { updated: advance > 0 ? await tx.finSupplierBill.findUniqueOrThrow({ where: { id: bill.id } }) : approved, advance };
+  }));
   await audit(req, 'APPROVE', 'FinSupplierBill', bill.id, { number: bill.number, ...(advance > 0 ? { advanceApplied: advance } : {}) });
   res.json({ success: true, data: { ...shape(updated), advanceApplied: advance } });
 });
@@ -191,6 +209,19 @@ export const rejectBill = asyncHandler(async (req, res) => {
   res.json({ success: true, data: shape(updated) });
 });
 
+async function lockBill(tx, id) {
+  await tx.$queryRaw`SELECT id FROM "FinSupplierBill" WHERE id = ${id} FOR UPDATE`;
+  return tx.finSupplierBill.findUniqueOrThrow({ where: { id } });
+}
+
+async function settleBillPayments(tx, bill) {
+  const payments = await tx.finSupplierPayment.aggregate({ where: { billId: bill.id, reversedAt: null }, _sum: { amount: true } });
+  const paid = round2(payments._sum.amount);
+  await tx.finSupplierBill.update({ where: { id: bill.id }, data: {
+    amountPaid: paid, status: settledStatus(bill.amount, paid, { openStatus: 'APPROVED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }),
+  } });
+}
+
 export const payBill = asyncHandler(async (req, res) => {
   const body = req.body || {};
   const bill = await loadOwned(req, 'finSupplierBill', req.params.id);
@@ -198,8 +229,10 @@ export const payBill = asyncHandler(async (req, res) => {
   const amount = money(body.amount);
   if (D(amount).gt(outstanding(bill))) throw ApiError.badRequest(`Amount exceeds the unpaid balance of ${outstanding(bill).toLocaleString()} ${bill.currency}`);
   const paidAt = dateOr(body.paidAt);
-  await assertPeriodOpen(bill.companyId, paidAt);
   const payment = await withNumberRetry(() => prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, bill.companyId, paidAt);
+    const fresh = await lockBill(tx, bill.id);
+    if (!PAYABLE_BILL_STATUSES.includes(fresh.status) || D(amount).gt(outstanding(fresh))) throw ApiError.conflict('The bill balance changed. Refresh it before recording another payment.');
     const created = await tx.finSupplierPayment.create({
       data: {
         companyId: bill.companyId,
@@ -214,8 +247,7 @@ export const payBill = asyncHandler(async (req, res) => {
         createdById: req.user.id,
       },
     });
-    const paid = round2(D(bill.amountPaid).plus(D(amount)));
-    await tx.finSupplierBill.update({ where: { id: bill.id }, data: { amountPaid: paid, status: settledStatus(bill.amount, paid, { openStatus: 'APPROVED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }) } });
+    await settleBillPayments(tx, fresh);
     if (body.accountId) {
       await recordCashMovement(tx, { companyId: bill.companyId, accountId: body.accountId, direction: 'OUT', amount, currency: bill.currency, txnDate: paidAt, description: `Payment ${created.number} · ${bill.supplierName} · ${bill.number}`, reference: body.reference, sourceType: 'SUPPLIER_PAYMENT', sourceId: created.id, userId: req.user.id });
     }
@@ -233,14 +265,15 @@ export const payBill = asyncHandler(async (req, res) => {
 export const reversePayment = asyncHandler(async (req, res) => {
   const reason = String(req.body?.reason || '').trim();
   if (!reason) throw ApiError.badRequest('A reason is required');
-  const payment = await loadOwned(req, 'finSupplierPayment', req.params.paymentId, { bill: true });
+  const payment = await loadOwned(req, 'finSupplierPayment', req.params.paymentId);
   if (payment.reversedAt) throw ApiError.conflict('This payment is already reversed');
   const now = new Date();
-  await assertPeriodOpen(payment.companyId, now);
   await prisma.$transaction(async (tx) => {
-    await tx.finSupplierPayment.update({ where: { id: payment.id }, data: { reversedAt: now, reversedById: req.user.id, reversalReason: reason } });
-    const paid = round2(D(payment.bill.amountPaid).minus(D(payment.amount)));
-    await tx.finSupplierBill.update({ where: { id: payment.billId }, data: { amountPaid: paid, status: settledStatus(payment.bill.amount, paid, { openStatus: 'APPROVED', partStatus: 'PARTIALLY_PAID', paidStatus: 'PAID' }) } });
+    await assertPostingPeriodOpen(tx, payment.companyId, now);
+    const bill = await lockBill(tx, payment.billId);
+    const reversed = await tx.finSupplierPayment.updateMany({ where: { id: payment.id, reversedAt: null }, data: { reversedAt: now, reversedById: req.user.id, reversalReason: reason } });
+    if (!reversed.count) throw ApiError.conflict('This payment is already reversed');
+    await settleBillPayments(tx, bill);
     if (payment.accountId) {
       await recordCashMovement(tx, { companyId: payment.companyId, accountId: payment.accountId, direction: 'IN', amount: Number(payment.amount), currency: payment.currency, txnDate: now, description: `Reversal of ${payment.number}: ${reason}`, reference: payment.reference, sourceType: 'REVERSAL', sourceId: payment.id, userId: req.user.id });
     }

@@ -35,6 +35,7 @@ function tint(hex, amount) {
 }
 
 export const STATEMENT_TITLES = {
+  'business-overview': 'Business Overview',
   'profit-and-loss': 'Income Statement (Profit & Loss)',
   'balance-sheet': 'Balance Sheet',
   'cash-flow': 'Cash Flow Statement',
@@ -52,6 +53,27 @@ export function statementLayout(kind, d) {
   const section = (label) => ({ kind: 'section', label, cells: [] });
   const total = (label, cells) => ({ kind: 'total', label, cells });
   const result = (label, cells) => ({ kind: 'result', label, cells });
+
+  if (kind === 'business-overview') {
+    const pipeline = d.quotationPipeline;
+    return {
+      columns: ['Count', 'Amount'],
+      rows: [
+        section('Performance'), item('Revenue', ['', amt(d.totals.revenue)]), item('Net profit', ['', amt(d.totals.netProfit)]),
+        item('Cash & bank', ['', amt(d.cash)]), item('Supplier and other payables', ['', amt(d.payables)]),
+        section('Customer quotation pipeline'),
+        ...pipeline.stages.map((row) => item(row.status[0] + row.status.slice(1).toLowerCase(), [String(row.count), amt(row.amount)])),
+        ...(pipeline.unconverted.length ? [item(`Quotation values omitted without rates (${pipeline.unconverted.join(', ')})`, ['', ''])] : []),
+        section('Top customers by invoiced value'),
+        ...d.topInvoicedCustomers.map((row) => item(row.name, ['', amt(row.amount)])),
+      ],
+      kpis: [
+        { label: 'Total invoiced', value: d.totalInvoiced },
+        { label: 'Customers owe', value: d.receivables },
+        { label: 'Open pipeline', value: pipeline.openValue },
+      ],
+    };
+  }
 
   if (kind === 'profit-and-loss') {
     const prev = d.previous || {};
@@ -143,7 +165,7 @@ export function statementLayout(kind, d) {
 }
 
 /** Renders one statement; resolves to the PDF bytes. */
-export function renderStatementPdf({ kind, data, currency, from, to, companyName, primary = '#6D28D9' }) {
+export function renderStatementPdf({ kind, data, currency, from, to, companyName, primary = '#6D28D9', sourceLabel }) {
   const layout = statementLayout(kind, data);
   const title = STATEMENT_TITLES[kind];
   const asAt = kind === 'balance-sheet' || kind === 'trial-balance';
@@ -159,7 +181,7 @@ export function renderStatementPdf({ kind, data, currency, from, to, companyName
   doc.rect(0, 0, PAGE.w, 104).fill(primary);
   doc.fillColor(tint(primary, 0.75)).font('Helvetica-Bold').fontSize(9).text(plain(companyName || 'Finance').toUpperCase(), X, 24, { width: W, characterSpacing: 0.8 });
   doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(20).text(plain(title), X, 40, { width: W - 150 });
-  doc.font('Helvetica').fontSize(10).fillColor(tint(primary, 0.82)).text(plain(`${period}  ·  ${currency}`), X, 70, { width: W - 150 });
+  doc.font('Helvetica').fontSize(10).fillColor(tint(primary, 0.82)).text(plain([period, currency, sourceLabel].filter(Boolean).join('  ·  ')), X, 70, { width: W - 150 });
   doc.fontSize(8).text(plain(`Generated ${new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`), X, 72, { width: W, align: 'right' });
 
   // Headline figures.
@@ -223,7 +245,7 @@ export function renderStatementPdf({ kind, data, currency, from, to, companyName
     doc.switchToPage(range.start + i);
     doc.page.margins.bottom = 0; // the footer sits below the text area; without this pdfkit starts a new page
     doc.fillColor(MUTED).font('Helvetica').fontSize(7.5)
-      .text('Built from the double-entry journal of everything Finance records. Other currencies converted at Finance\'s rate on each document\'s date.', X, PAGE.h - 34, { width: W - 60, lineBreak: false })
+      .text('Other currencies are converted using the Finance exchange rate for each entry date.', X, PAGE.h - 34, { width: W - 60, lineBreak: false })
       .text(`Page ${i + 1} of ${range.count}`, X, PAGE.h - 34, { width: W, align: 'right', lineBreak: false });
   }
   doc.end();
@@ -233,7 +255,7 @@ export function renderStatementPdf({ kind, data, currency, from, to, companyName
 /* ── Customer and vendor ledgers ──────────────────────────────────────── */
 
 const LEDGER_TYPES = {
-  INVOICE: 'Invoice', RECEIPT: 'Receipt', RECEIPT_REVERSAL: 'Receipt reversed',
+  INVOICE: 'Invoice', INVOICE_CANCEL: 'Invoice cancelled', RECEIPT: 'Receipt', RECEIPT_REVERSAL: 'Receipt reversed',
   BILL: 'Bill', PAYMENT: 'Payment', PAYMENT_REVERSAL: 'Payment reversed',
 };
 const AGEING = [['current', 'Not yet due', '#22C55E'], ['d1_30', '1-30 days', '#EAB308'], ['d31_60', '31-60 days', '#F97316'], ['d61_90', '61-90 days', '#EF4444'], ['d90_plus', '90+ days', '#991B1B']];
@@ -277,8 +299,8 @@ export function renderLedgerPdf({ side, books, from, to, companyName, primary = 
   };
 
   for (const b of books) {
-    const debitLabel = customers ? 'Invoiced' : 'Billed';
-    const creditLabel = customers ? 'Received' : 'Paid';
+    const billed = customers ? ['Invoiced', b.invoiced ?? b.debit] : ['Billed', b.billed ?? b.credit];
+    const paid = customers ? ['Received', b.received ?? b.credit] : ['Paid', b.paid ?? b.debit];
     ensure(150);
     if (books.length > 1) {
       doc.fillColor(primary).font('Helvetica-Bold').fontSize(11).text(plain(`Ledger in ${b.currency}`), X, y);
@@ -287,8 +309,8 @@ export function renderLedgerPdf({ side, books, from, to, companyName, primary = 
     // Headline figures.
     const kpis = [
       ['Brought forward', b.opening, MUTED],
-      [`${debitLabel} (debit)`, b.debit, primary],
-      [`${creditLabel} (credit)`, b.credit, GOOD],
+      [...billed, primary],
+      [...paid, GOOD],
       [customers ? 'Owed to us' : 'We owe', b.closing, primary],
       ['Overdue', (b.ageing?.total || 0) - (b.ageing?.current || 0), BAD],
     ];

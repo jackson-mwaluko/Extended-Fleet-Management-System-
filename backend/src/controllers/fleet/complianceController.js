@@ -1387,7 +1387,9 @@ export const renewDocument = asyncHandler(async (req, res) => {
   if (renewalRequirement?.required && !b.expiryDate) throw ApiError.badRequest('New expiry date is required when renewing a required compliance item');
   const renewed = await prisma.$transaction(async (tx) => {
     await lockComplianceOwner(tx, old.ownerType, ownerId);
-    await tx.complianceDocument.updateMany({ where: { companyId: old.companyId, ownerType: old.ownerType, [idField]: ownerId, typeCode: { in: kindAliases(complianceTypeCode(old)) }, isCurrent: true }, data: { isCurrent: false } });
+    const active = { companyId: old.companyId, ownerType: old.ownerType, [idField]: ownerId, typeCode: { in: kindAliases(complianceTypeCode(old)) }, isCurrent: true };
+    const retired = await tx.complianceDocument.updateMany({ where: old.id ? { ...active, id: old.id } : active, data: { isCurrent: false } });
+    if (old.id && !retired.count) throw ApiError.conflict('This compliance document already has a newer version. Refresh the asset before renewing it.');
     return tx.complianceDocument.create({ data: {
       companyId: old.companyId, ownerType: old.ownerType, [idField]: ownerId, kind: legacyComplianceKind(renewalTypeCode), typeCode: renewalTypeCode,
       number: b.number ?? old.number, issueDate: b.issueDate ? new Date(b.issueDate) : new Date(),

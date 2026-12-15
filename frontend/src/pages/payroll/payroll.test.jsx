@@ -50,7 +50,7 @@ vi.mock('../../api/client.js', () => ({
       if (url === '/payroll/display-settings') return { data: { data: state.display } };
       if (url === '/payroll/statutory-rules') return { data: { data: [nssf] } };
       if (url === '/payroll/tax-rules') return { data: { data: [paye] } };
-      if (url === '/payroll/runs/r1/preview') return { data: { data: { run, lines: [line], exceptions: [
+      if (url === '/payroll/runs/r1/preview') return { data: { data: { run: state.run || run, approvalWorkflow: state.approvalWorkflow, lines: [line], exceptions: state.approvalWorkflow ? [] : [
         { id: 'x1', severity: 'BLOCKING', status: 'OPEN', message: 'No SDL rule in effect for the period.' },
         { id: 'x2', severity: 'WARNING', status: 'OPEN', message: 'Net pay changed 60% vs last period.' },
       ] } } };
@@ -96,7 +96,34 @@ const show = (el, path = '/') => render(
   </ThemeProvider>,
 );
 
-beforeEach(() => { vi.clearAllMocks(); window.open = vi.fn(); state.display = display; state.perms = ['payroll.run.review', 'payroll.statutory.configure', 'payroll.configure', 'payroll.payslip.view.all', 'payroll.salary.view', 'payroll.salary.manage']; });
+beforeEach(() => { vi.clearAllMocks(); window.open = vi.fn(); state.display = display; state.run = null; state.approvalWorkflow = null; state.perms = ['payroll.run.review', 'payroll.statutory.configure', 'payroll.configure', 'payroll.payslip.view.all', 'payroll.salary.view', 'payroll.salary.manage']; });
+
+describe('final payroll approval', () => {
+  it('shows who already approved and submits only the current executive decision', async () => {
+    state.perms.push('payroll.final.approve', 'payroll.lock');
+    state.run = { ...run, status: 'PENDING_FINAL_APPROVAL' };
+    state.approvalWorkflow = { mode: 'GCFO_THEN_GCEO', restartRequired: false, steps: [
+      { stage: 'GCFO_FINAL_APPROVAL', decision: 'APPROVED', pending: false, eligible: false },
+      { stage: 'GCEO_FINAL_APPROVAL', decision: 'PENDING', pending: true, eligible: true },
+    ] };
+    show(<PayrollRunDetail />, '/payroll/runs/r1');
+    expect(await screen.findByText('GCFO approval · Approved')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Lock' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Record GCEO approval decision' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/payroll/runs/r1/decide', { stage: 'GCEO_FINAL_APPROVAL', decision: 'APPROVED', comment: '' }));
+  });
+
+  it('offers to restart an older run whose approvals are incomplete', async () => {
+    state.perms.push('payroll.lock');
+    state.run = { ...run, status: 'APPROVED' };
+    state.approvalWorkflow = { mode: 'BOTH_REQUIRED', restartRequired: true, steps: [] };
+    show(<PayrollRunDetail />, '/payroll/runs/r1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart approval' }));
+    expect(screen.queryByRole('button', { name: 'Lock' })).toBeNull();
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/payroll/runs/r1/submit'));
+  });
+});
 
 describe('Statutory settings', () => {
   it('lists the PAYE bands and rates, and makes a change a new version from a date', async () => {

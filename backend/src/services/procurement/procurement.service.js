@@ -534,6 +534,7 @@ export async function createPurchaseOrder(input, actor, { approvedAmount = null 
     if (!supplierName) throw ApiError.badRequest('Choose or enter the supplier');
     const wanted = (input.lines || []).filter((l) => Number(l.quantity) > 0);
     if (!wanted.length) throw ApiError.badRequest('Order at least one line');
+    if (new Set(wanted.map((line) => line.requisitionLineId)).size !== wanted.length) throw ApiError.badRequest('Enter each requisition line once per purchase order.');
     const lines = [];
     for (const w of wanted) {
       const pl = pr.lines.find((l) => l.id === w.requisitionLineId);
@@ -644,6 +645,11 @@ export async function receiveGoods(orderId, input, actor) {
     const po = await tx.purchaseOrder.findUnique({ where: { id: orderId }, include: { lines: true } });
     if (!po) throw ApiError.notFound('Purchase order not found');
     if (!OPEN_PO.includes(po.status)) throw ApiError.conflict(`This order is ${po.status.toLowerCase().replace(/_/g, ' ')}`);
+    const supplierRef = String(input.supplierRef || '').trim() || null;
+    if (supplierRef) {
+      const existing = await tx.goodsReceipt.findFirst({ where: { orderId: po.id, supplierRef }, select: { number: true } });
+      if (existing) throw ApiError.conflict(`This supplier delivery is already recorded on ${existing.number}.`);
+    }
     const wanted = (input.lines || []).filter((l) => Number(l.quantity) > 0);
     // Quality inspection: delivered, rejected (with the reason) and accepted per line.
     // Only what was accepted goes into stock, counts as received and can be billed.
@@ -657,7 +663,7 @@ export async function receiveGoods(orderId, input, actor) {
     const movements = stock.length ? await receiveStock(tx, {
       companyId: po.companyId, warehouseId: po.warehouseId, actor, mode: 'SUPPLIER', receiptNo: number,
       lines: stock.map((p) => ({ itemId: p.ol.itemId, quantity: p.qty, unitCost: Number(p.ol.unitCost) })),
-      vendorId: po.vendorId, supplierName: po.supplierName, supplierRef: input.supplierRef || null, currency: po.currency,
+      vendorId: po.vendorId, supplierName: po.supplierName, supplierRef, currency: po.currency,
       reason: `Received on ${po.number}`,
     }) : [];
     const movementOf = new Map(stock.map((p, i) => [p.ol.id, movements[i]?.id || null]));
@@ -668,7 +674,7 @@ export async function receiveGoods(orderId, input, actor) {
     }));
     const value = m2(lines.reduce((s, l) => s.plus(l.totalCost), D(0)));
     const grn = await tx.goodsReceipt.create({ data: {
-      companyId: po.companyId, number, orderId: po.id, warehouseId: po.warehouseId, supplierRef: input.supplierRef || null,
+      companyId: po.companyId, number, orderId: po.id, warehouseId: po.warehouseId, supplierRef,
       currency: po.currency, value, notes: input.notes || null, receivedById: actor.id, lines: { create: lines },
       inspectionStatus: inspection, inspectedById: actor.id, inspectionNotes: input.inspectionNotes ? String(input.inspectionNotes).slice(0, 1000) : null,
     }, include: { lines: true } });

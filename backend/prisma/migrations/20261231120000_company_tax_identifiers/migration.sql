@@ -1,0 +1,2 @@
+ALTER TABLE "Company" ADD COLUMN "tin" TEXT, ADD COLUMN "vrn" TEXT;
+ALTER TABLE "CompanyArchive" ADD COLUMN "tin" TEXT, ADD COLUMN "vrn" TEXT;

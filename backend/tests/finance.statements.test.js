@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // bank reconciliation. The database is mocked.
 const store = vi.hoisted(() => new Map());
 const db = vi.hoisted(() => ({
+  $queryRaw: vi.fn(async () => []),
+  $transaction: vi.fn(async (run) => run(db)),
   setting: {
     findUnique: vi.fn(async ({ where }) => (store.has(where.key) ? { key: where.key, value: store.get(where.key) } : null)),
     upsert: vi.fn(async ({ where, create, update }) => { store.set(where.key, (store.has(where.key) ? update : create).value); return {}; }),
   },
-  finCashTransaction: { findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 1 })) },
+  finCashTransaction: { findMany: vi.fn(async () => []), updateMany: vi.fn(async ({ where }) => ({ count: where.id.in.length })) },
 }));
 vi.mock('../src/config/prisma.js', () => ({ default: db, prisma: db }));
 
@@ -97,6 +99,18 @@ describe('financial statements', () => {
     expect(bs.liabilities.total).toBe(180); // output VAT
     expect(bs.equity.total).toBe(5500); // 5,000 opening + 500 profit
     expect(bs.balanced).toBe(true);
+  });
+
+  it('keeps split postings balanced after currency rounding', () => {
+    const date = d('2026-11-02');
+    const lines = [
+      { doc: 'INV:USD', date, currency: 'USD', key: 'AR', debit: 1, credit: 0 },
+      { doc: 'INV:USD', date, currency: 'USD', key: 'REVENUE', debit: 0, credit: 0.5 },
+      { doc: 'INV:USD', date, currency: 'USD', key: 'TAX_OUTPUT', debit: 0, credit: 0.5 },
+    ];
+    const converted = convertLines(lines, (amount) => amount * 1.01).lines;
+    expect(converted.map((line) => line.value)).toEqual([1.01, -0.51, -0.5]);
+    expect(trialBalance(converted, new Map())).toMatchObject({ debit: 1.01, credit: 1.01, balanced: true });
   });
 
   it('lists cash in and out by what it was for', () => {

@@ -25,15 +25,15 @@ export function unrequestedPremium(instalments = [], requestStatus = new Map()) 
     .reduce((s, i) => s + Number(i.amount), 0));
 }
 
-export async function loadInsuranceDocs(companyWhere, range = {}, now = new Date()) {
-  const policies = await prisma.insurancePolicy.findMany({
+export async function loadInsuranceDocs(companyWhere, range = {}, now = new Date(), db = prisma) {
+  const policies = await db.insurancePolicy.findMany({
     where: { ...companyWhere, deletedAt: null, activatedAt: { not: null, ...(range.lte ? { lte: range.lte } : {}) }, status: { in: ['ACTIVE', 'EXPIRED', 'CANCELLED', 'RENEWED'] } },
     include: { endorsements: true, instalments: true, provider: { select: { name: true } } },
   });
   if (!policies.length) return { insuranceAccruals: [], insuranceRecognitions: [], insuranceCancellations: [] };
   const maps = new Map(await Promise.all([...new Set(policies.map((p) => p.companyId))].map(async (c) => [c, await postingMap(c)])));
   const reqIds = policies.flatMap((p) => p.instalments.map((i) => i.paymentRequestId)).filter(Boolean);
-  const reqs = reqIds.length ? await prisma.paymentRequest.findMany({ where: { id: { in: reqIds } }, select: { id: true, status: true } }) : [];
+  const reqs = reqIds.length ? await db.paymentRequest.findMany({ where: { id: { in: reqIds } }, select: { id: true, status: true } }) : [];
   const status = new Map(reqs.map((r) => [r.id, r.status]));
   const lo = range.gte ? new Date(range.gte).getTime() : -Infinity;
   const hiDate = range.lte && new Date(range.lte) < now ? new Date(range.lte) : now;
@@ -124,14 +124,14 @@ export function claimBillLegs(bills, claim, accounts) {
 }
 
 /** Bills of job cards that have an insurance claim get their claim debit lines (claimLegs). */
-export async function applyClaimAccounts(bills) {
+export async function applyClaimAccounts(bills, db = prisma) {
   const jobIds = [...new Set(bills.filter((b) => b.workshopJobId && !b.isInventory).map((b) => b.workshopJobId))];
   if (!jobIds.length) return bills;
-  const claims = await prisma.insuranceClaim.findMany({ where: { workshopJobId: { in: jobIds }, deletedAt: null }, orderBy: { createdAt: 'asc' } });
+  const claims = await db.insuranceClaim.findMany({ where: { workshopJobId: { in: jobIds }, deletedAt: null }, orderBy: { createdAt: 'asc' } });
   if (!claims.length) return bills;
   const claimByJob = new Map(claims.map((c) => [c.workshopJobId, c])); // the latest claim on the job
   // Every bill of those jobs, not only those in the window: the excess is taken by the earliest.
-  const all = await prisma.finSupplierBill.findMany({ where: { workshopJobId: { in: [...claimByJob.keys()] }, status: { in: ['APPROVED', 'PARTIALLY_PAID', 'PAID'] } }, select: { id: true, workshopJobId: true, amount: true, billDate: true } });
+  const all = await db.finSupplierBill.findMany({ where: { workshopJobId: { in: [...claimByJob.keys()] }, status: { in: ['APPROVED', 'PARTIALLY_PAID', 'PAID'] } }, select: { id: true, workshopJobId: true, amount: true, billDate: true } });
   const maps = new Map(await Promise.all([...new Set(claims.map((c) => c.companyId))].map(async (c) => [c, await postingMap(c)])));
   const legs = new Map();
   for (const [jobId, claim] of claimByJob) {
@@ -140,10 +140,10 @@ export async function applyClaimAccounts(bills) {
   return bills.map((b) => (legs.has(b.id) ? { ...b, claimLegs: legs.get(b.id) } : b));
 }
 
-export async function loadClaimDocs(companyWhere, range = {}) {
+export async function loadClaimDocs(companyWhere, range = {}, db = prisma) {
   const [claims, settlements] = await Promise.all([
-    prisma.insuranceClaim.findMany({ where: { ...companyWhere, deletedAt: null, settlementMode: 'COMPANY', OR: [{ approvedAt: range }, { closedAt: range }] } }),
-    prisma.insuranceClaimSettlement.findMany({ where: { ...companyWhere, mode: 'COMPANY', OR: [{ receivedAt: range }, { reversedAt: range }] }, include: { claim: { select: { number: true, currency: true, insurerClaimRef: true, deletedAt: true } } } }),
+    db.insuranceClaim.findMany({ where: { ...companyWhere, deletedAt: null, settlementMode: 'COMPANY', OR: [{ approvedAt: range }, { closedAt: range }] } }),
+    db.insuranceClaimSettlement.findMany({ where: { ...companyWhere, mode: 'COMPANY', OR: [{ receivedAt: range }, { reversedAt: range }] }, include: { claim: { select: { number: true, currency: true, insurerClaimRef: true, deletedAt: true } } } }),
   ]);
   const out = { claimApprovals: [], claimSettlements: [], claimWriteOffs: [] };
   if (!claims.length && !settlements.length) return out;

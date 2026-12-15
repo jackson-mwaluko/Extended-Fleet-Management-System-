@@ -140,8 +140,16 @@ export const PRESETS = {
   year: { label: 'This year', from: () => `${new Date().getFullYear()}-01-01`, to: () => isoDay() },
 };
 
-export function usePeriod(initial = 'month') {
-  const [period, setPeriod] = useState({ preset: initial, from: PRESETS[initial].from(), to: PRESETS[initial].to(), currency: '' });
+export function usePeriod(initial = 'month', search = null) {
+  const [period, setPeriod] = useState(() => {
+    const readDate = (key) => {
+      const value = search?.get(key);
+      return /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : null;
+    };
+    const from = readDate('from');
+    const to = readDate('to');
+    return { preset: from || to ? null : initial, from: from || PRESETS[initial].from(), to: to || PRESETS[initial].to(), currency: '' };
+  });
   const params = useMemo(() => ({ from: period.from, to: period.to, ...(period.currency ? { currency: period.currency } : {}) }), [period]);
   return { period, setPeriod, params };
 }

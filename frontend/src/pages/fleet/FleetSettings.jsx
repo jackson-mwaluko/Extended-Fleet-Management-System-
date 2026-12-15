@@ -69,7 +69,7 @@ export default function FleetSettings({ embedded = false } = {}) {
   const [saving, setSaving] = useState('');
 
   useEffect(() => {
-    Promise.all([api.get('/companies'), api.get('/fleet/configuration/global')])
+    Promise.all([api.get('/companies', { params: { view: 'switcher' } }), api.get('/fleet/configuration/global')])
       .then(([c, g]) => {
         const list = c.data?.data || [];
         const values = g.data?.data || {};

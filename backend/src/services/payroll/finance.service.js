@@ -13,7 +13,7 @@ import Decimal from 'decimal.js';
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { recordCashMovement } from '../../controllers/finance/cashController.js';
-import { assertPeriodOpen } from '../finance/guards.js';
+import { assertPeriodOpen, assertPostingPeriodOpen } from '../finance/guards.js';
 import { deductionKind } from './deductionKind.js';
 import { driverDays, periodDayCount, splitByDays, earningIdsOf } from './fleetInputs.service.js';
 
@@ -121,6 +121,8 @@ async function fleetInputsOf(client, runId) {
 
 /** Write (or rewrite) the run's journal. */
 export async function writeRunJournal(client, run, period, lines, fleetTotal) {
+  const postingDate = new Date(period.endDate);
+  await assertPostingPeriodOpen(client, run.companyId, postingDate);
   const { legs, liabilities } = payrollJournalLegs(lines, fleetTotal);
   const totalDebit = legs.reduce((s, l) => s.plus(D(l.debit)), D(0));
   const totalCredit = legs.reduce((s, l) => s.plus(D(l.credit)), D(0));
@@ -129,7 +131,7 @@ export async function writeRunJournal(client, run, period, lines, fleetTotal) {
   const journal = await client.payrollJournal.create({
     data: {
       companyId: run.companyId, payrollRunId: run.id, reference: `JV-${run.reference}`, currency: run.currency || 'TZS',
-      postingDate: new Date(period.endDate), totalDebit: money(totalDebit), totalCredit: money(totalCredit),
+      postingDate, totalDebit: money(totalDebit), totalCredit: money(totalCredit),
       lines: { create: legs.map((l) => ({ account: l.key, description: l.description, debit: l.debit, credit: l.credit })) },
     },
     include: { lines: true },

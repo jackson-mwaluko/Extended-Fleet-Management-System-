@@ -143,4 +143,50 @@ describe('which writes refresh dashboards', () => {
     await hook({ model: 'User', action: 'update' }, async () => ({}));
     expect(await read()).toBe(3);
   });
+
+  it('keeps company counts and the signed-in identity warm through preference changes', async () => {
+    C.resetCacheForTests();
+    let hook;
+    W.installCacheWatch({ $use: (fn) => { hook = fn; } });
+    const load = vi.fn(async () => ({}));
+    const read = () => Promise.all(['auth:user:u1', 'useraccess:u1', 'companies:list:full'].map((key) => C.cached(key, 30_000, load)));
+    await read();
+    await hook({ model: 'User', action: 'update', args: { where: { id: 'u1' }, data: { lastLoginAt: new Date() } } }, async () => ({}));
+    await hook({ model: 'Asset', action: 'update', args: { data: { status: 'IN_STOCK' } } }, async () => ({}));
+    await read();
+    expect(load).toHaveBeenCalledTimes(3);
+    await hook({ model: 'User', action: 'update', args: { where: { id: 'u1' }, data: { isActive: false } } }, async () => ({}));
+    await read();
+    expect(load).toHaveBeenCalledTimes(5);
+    await hook({ model: 'Asset', action: 'update', args: { data: { companyId: 'c2' } } }, async () => ({}));
+    await read();
+    expect(load).toHaveBeenCalledTimes(6);
+  });
+
+  it('invalidates only the affected operational settings cache', async () => {
+    C.resetCacheForTests();
+    let hook;
+    W.installCacheWatch({ $use: (fn) => { hook = fn; } });
+    const maintenance = vi.fn(async () => ({}));
+    const module = vi.fn(async () => ({}));
+    const readSettingCaches = () => Promise.all([
+      C.cached('maintenance:settings', 30_000, maintenance),
+      C.cached('module-visibility:company:c1', 15_000, module),
+      C.cached('module-visibility:resolver:hr', 15_000, module),
+    ]);
+    const change = (key) => hook({ model: 'Setting', action: 'upsert', args: { where: { key } } }, async () => ({}));
+    await readSettingCaches();
+    await change('job.tick.notes');
+    await readSettingCaches();
+    expect(maintenance).toHaveBeenCalledTimes(1);
+    expect(module).toHaveBeenCalledTimes(2);
+    await change('maintenance.scoped');
+    await readSettingCaches();
+    expect(maintenance).toHaveBeenCalledTimes(2);
+    expect(module).toHaveBeenCalledTimes(2);
+    await change('company.c1.module.hr.enabled');
+    await readSettingCaches();
+    expect(maintenance).toHaveBeenCalledTimes(2);
+    expect(module).toHaveBeenCalledTimes(4);
+  });
 });

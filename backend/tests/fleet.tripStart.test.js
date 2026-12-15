@@ -18,10 +18,10 @@ vi.mock('../src/config/prisma.js', () => ({
       findMany: vi.fn(async () => [{ id: 'v1', registrationNumber: 'T 123 ABC' }]),
     },
     driverProfile: {
-      findUnique: vi.fn(async () => ({ userId: 'drv-user' })),
+      findUnique: vi.fn(async ({ select }) => select?.employeeId ? { employeeId: 'emp-driver' } : {}),
       findMany: vi.fn(async () => [{ id: 'd1', operationalName: 'Juma' }]),
     },
-    employee: { findUnique: vi.fn(async () => ({ userId: 'tc-user' })) },
+    employee: { findUnique: vi.fn(async ({ where }) => ({ userId: where.id === 'emp-driver' ? 'drv-user' : 'tc-user' })) },
     user: { findMany: vi.fn(async () => db.users) },
     fleetAccessGrant: { findMany: vi.fn(async () => db.grants) },
   },
@@ -102,7 +102,14 @@ describe('when a trip is loaded', () => {
   it('after Finance releases, the driver and the coordinator hear the journey can start', async () => {
     await svc.onMileageReleased('t1', { id: 'fin1' });
     expect(db.notes.map((n) => n.userId).sort()).toEqual(['drv-user', 'tc-user']);
+    expect(db.notes.find((n) => n.userId === 'tc-user').link).toBe('/fleet/trips/t1/updates');
     expect(db.activity.at(-1)).toMatchObject({ action: 'MILEAGE_RELEASED', entityId: 't1' });
+  });
+
+  it('sends the coordinator to trip updates when the trip has no linked driver account', async () => {
+    db.trip.driverId = null;
+    await svc.onMileageReleased('t1', { id: 'fin1' });
+    expect(db.notes).toEqual([expect.objectContaining({ userId: 'tc-user', link: '/fleet/trips/t1/updates' })]);
   });
 
   it('lists the loaded trips whose mileage waits for Finance', async () => {

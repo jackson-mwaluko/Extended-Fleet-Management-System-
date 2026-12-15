@@ -131,6 +131,9 @@ export function requestTracker(pr, { orders = [], rfqs = [], bills = [], advance
   const myBills = bills.filter((b) => numbers.has(b.purchaseOrderRef) && !['REJECTED', 'CANCELLED'].includes(b.status));
   const billed = sum(myBills, (b) => b.amount);
   const paid = sum(myBills, (b) => b.amountPaid);
+  const orderValue = sum(live, (o) => o.status === 'CLOSED'
+    ? sum(o.lines || [], (line) => Number(line.receivedQty) * Number(line.unitCost))
+    : o.total);
   const nextDue = myBills.filter((b) => Number(b.amountPaid || 0) + 0.005 < Number(b.amount) && b.dueDate).map((b) => new Date(b.dueDate)).sort((a, b) => a - b)[0] || null;
   const overdue = !!nextDue && nextDue < new Date(new Date(now).toDateString());
   // Advances agreed in the payment terms (payment requests raised with the order).
@@ -140,12 +143,13 @@ export function requestTracker(pr, { orders = [], rfqs = [], bills = [], advance
     : !myBills.length && myAdvances.length && advanceDue > 0.005 ? lane('ADVANCE_DUE', `Advance to pay (${myAdvances.filter((a) => Number(a.paidAmount) + 0.005 < Number(a.totalAmount)).map((a) => a.number).join(', ')})`, 'warning', { advances: myAdvances.map((a) => a.number) })
     : !myBills.length && myAdvances.length && received <= 0 ? lane('ADVANCE_PAID', 'Advance paid; balance after delivery', 'info')
     : !myBills.length ? lane(received > 0 ? 'TO_BILL' : 'NOT_DUE', received > 0 ? 'Waiting for the supplier’s bill' : 'Nothing due yet', received > 0 ? 'warning' : 'default')
-      : paid + 0.005 >= billed ? lane('PAID', 'Paid', 'success')
+      : paid + 0.005 >= Math.max(billed, orderValue) ? lane('PAID', 'Paid', 'success')
         : paid > 0 ? lane('PART_PAID', 'Part paid', 'warning', { dueAt: nextDue, overdue })
           : lane('BILLED', overdue ? 'Payment overdue' : nextDue ? `Bill due ${nextDue.toISOString().slice(0, 10)}` : 'Billed, not paid', overdue ? 'error' : 'info', { dueAt: nextDue, overdue });
 
   // Issuance / handover
-  const toStock = pr.source === 'REORDER' && !pr.materialRequisitionId;
+  const stockOnly = pr.lines?.length > 0 && pr.lines.every((line) => line.itemId);
+  const toStock = !pr.materialRequisitionId && (pr.source === 'REORDER' || (pr.requestingDepartment === 'STORES' && stockOnly));
   const issuanceLane = toStock ? lane('TO_STOCK', received > 0 ? 'Into stock' : 'Restocks the store', 'default')
     : pr.receiptConfirmedAt ? lane('CONFIRMED', 'Receipt confirmed', 'success', { at: pr.receiptConfirmedAt })
       : materialRequisition && materialRequisition.status === 'ISSUED' ? lane('ISSUED', 'Issued; to confirm', 'info')
@@ -165,7 +169,7 @@ export function requestTracker(pr, { orders = [], rfqs = [], bills = [], advance
   else if (deliveryLane.status !== 'RECEIVED') next = { action: late ? 'Chase the late delivery' : 'Receive the goods', who: 'STORES' };
   else if (['ISSUED', 'TO_CONFIRM'].includes(issuanceLane.status)) next = { action: 'Confirm receipt', who: 'REQUESTER' };
   else if (['TO_ISSUE', 'PARTIAL'].includes(issuanceLane.status)) next = { action: 'Issue to the department', who: 'STORES' };
-  else if (['TO_BILL', 'BILLED', 'PART_PAID'].includes(paymentLane.status)) next = { action: paymentLane.status === 'TO_BILL' ? 'Record the supplier’s bill' : 'Pay the supplier', who: 'FINANCE' };
+  else if (['TO_BILL', 'BILLED', 'PART_PAID'].includes(paymentLane.status)) next = { action: paid + 0.005 >= billed ? 'Record the supplier’s bill' : 'Pay the supplier', who: 'FINANCE' };
   const steps = [approvalLane.status === 'APPROVED', ['ORDERED'].includes(procurementLane.status), deliveryLane.status === 'RECEIVED', ['CONFIRMED', 'TO_STOCK'].includes(issuanceLane.status) && deliveryLane.status === 'RECEIVED', paymentLane.status === 'PAID'];
   const stage = stopped ? pr.status
     : pr.status === 'SUBMITTED' || pr.status === 'RETURNED' ? 'APPROVAL'
@@ -186,7 +190,7 @@ async function contextFor(prs, user = null) {
   const ids = prs.map((p) => p.id);
   if (!ids.length) return { orders: new Map(), rfqs: new Map(), bills: [], mrs: new Map(), states: new Map(), names: new Map(), stock: new Map() };
   const [orders, rfqs, mrs, states] = await Promise.all([
-    prisma.purchaseOrder.findMany({ where: { requisitionId: { in: ids } }, select: { id: true, number: true, requisitionId: true, status: true, expectedAt: true, supplierName: true, total: true, currency: true, lines: { select: { quantity: true, receivedQty: true } } } }),
+    prisma.purchaseOrder.findMany({ where: { requisitionId: { in: ids } }, select: { id: true, number: true, requisitionId: true, status: true, expectedAt: true, supplierName: true, total: true, currency: true, lines: { select: { quantity: true, receivedQty: true, unitCost: true } } } }),
     prisma.purchaseRfq.findMany({ where: { requisitionId: { in: ids } }, select: { id: true, companyId: true, number: true, requisitionId: true, status: true, approvalChain: true, recommendedById: true } }).catch(() => []),
     prisma.materialRequisition.findMany({ where: { id: { in: prs.map((p) => p.materialRequisitionId).filter(Boolean) } }, select: { id: true, number: true, status: true } }),
     purchaseStates(prs, user),
@@ -200,9 +204,28 @@ async function contextFor(prs, user = null) {
   // Goods rejected at inspection on these orders.
   const rejected = orders.length ? await (async () => prisma.goodsReceiptLine.findMany({ where: { rejectedQty: { gt: 0 }, receipt: { orderId: { in: orders.map((o) => o.id) } } }, select: { rejectedQty: true, returnStatus: true, receipt: { select: { orderId: true } } } }))().catch(() => []) : [];
   const orderNo = new Map(orders.map((o) => [o.id, o.number]));
-  // Advance payment requests raised from the orders' payment terms.
-  const advances = orders.length ? await (async () => prisma.paymentRequest.findMany({ where: { purchaseOrderNumber: { in: orders.map((o) => o.number) }, deletedAt: null }, select: { number: true, status: true, totalAmount: true, paidAmount: true, purchaseOrderNumber: true } }))().catch(() => []) : [];
-  const bills = orders.length ? await prisma.finSupplierBill.findMany({ where: { purchaseOrderRef: { in: orders.map((o) => o.number) } }, select: { purchaseOrderRef: true, amount: true, amountPaid: true, status: true, dueDate: true } }) : [];
+  // Purchase order numbers are unique within a company.
+  const companyOf = new Map(prs.map((pr) => [pr.id, pr.companyId]));
+  const orderCompanies = new Map();
+  for (const order of orders) {
+    const companyId = companyOf.get(order.requisitionId);
+    if (!orderCompanies.has(companyId)) orderCompanies.set(companyId, []);
+    orderCompanies.get(companyId).push(order.number);
+  }
+  const orderGroups = [...orderCompanies];
+  const [advances, bills] = orderGroups.length ? await Promise.all([
+    prisma.paymentRequest.findMany({
+      where: {
+        OR: orderGroups.map(([companyId, numbers]) => ({ companyId, purchaseOrderNumber: { in: numbers } })),
+        deletedAt: null, riskFlags: { path: ['category'], equals: 'SUPPLIER_ADVANCE' },
+      },
+      select: { companyId: true, number: true, status: true, totalAmount: true, paidAmount: true, purchaseOrderNumber: true },
+    }),
+    prisma.finSupplierBill.findMany({
+      where: { OR: orderGroups.map(([companyId, numbers]) => ({ companyId, purchaseOrderRef: { in: numbers } })) },
+      select: { companyId: true, purchaseOrderRef: true, amount: true, amountPaid: true, status: true, dueDate: true },
+    }),
+  ]) : [[], []];
   const userIds = [...new Set(prs.flatMap((p) => [p.requestedById, p.officerId, p.receiptConfirmedById]).filter(Boolean))];
   const itemIds = [...new Set(prs.flatMap((p) => (p.lines || []).map((l) => l.itemId)).filter(Boolean))];
   const [users, balances] = await Promise.all([
@@ -213,7 +236,7 @@ async function contextFor(prs, user = null) {
   const stock = new Map();
   for (const b of balances) stock.set(b.itemId, (stock.get(b.itemId) || 0) + Math.max(0, Number(b.quantity) - Number(b.reserved || 0)));
   return {
-    orders: group(orders, 'requisitionId'), rfqs: group(rfqs, 'requisitionId'), bills, rejected: rejected.map((r) => ({ orderNumber: orderNo.get(r.receipt.orderId), rejectedQty: Number(r.rejectedQty), returnStatus: r.returnStatus })), advances: advances.map((a) => ({ ...a, totalAmount: Number(a.totalAmount), paidAmount: Number(a.paidAmount || 0) })),
+    orders: group(orders, 'requisitionId'), rfqs: group(rfqs, 'requisitionId'), bills, rejected: rejected.map((r) => ({ orderId: r.receipt.orderId, orderNumber: orderNo.get(r.receipt.orderId), rejectedQty: Number(r.rejectedQty), returnStatus: r.returnStatus })), advances: advances.map((a) => ({ ...a, totalAmount: Number(a.totalAmount), paidAmount: Number(a.paidAmount || 0) })),
     mrs: new Map(mrs.map((m) => [m.id, m])), states,
     names: new Map(users.map((u) => [u.id, `${u.firstName || ''} ${u.lastName || ''}`.trim()])), stock,
   };
@@ -222,9 +245,16 @@ async function contextFor(prs, user = null) {
 /** One request as the queue and the departments see it. */
 function shapeRequest(pr, ctx) {
   const dept = departmentOf(pr);
-  const orders = (ctx.orders.get(pr.id) || []).map((o) => ({ ...o, total: Number(o.total), lines: o.lines.map((l) => ({ quantity: Number(l.quantity), receivedQty: Number(l.receivedQty || 0) })) }));
+  const orders = (ctx.orders.get(pr.id) || []).map((o) => ({ ...o, total: Number(o.total) }));
+  const orderIds = new Set(orders.map((o) => o.id));
   const mr = pr.materialRequisitionId ? ctx.mrs.get(pr.materialRequisitionId) || null : null;
-  const tracker = requestTracker(pr, { orders, rfqs: ctx.rfqs.get(pr.id) || [], advances: ctx.advances || [], rejected: ctx.rejected || [], bills: ctx.bills.map((b) => ({ ...b, amount: Number(b.amount), amountPaid: Number(b.amountPaid || 0) })), materialRequisition: mr, approval: ctx.states.get(pr.id) });
+  const tracker = requestTracker(pr, {
+    orders, rfqs: ctx.rfqs.get(pr.id) || [],
+    advances: (ctx.advances || []).filter((a) => a.companyId === pr.companyId),
+    rejected: (ctx.rejected || []).filter((row) => orderIds.has(row.orderId)),
+    bills: ctx.bills.filter((b) => b.companyId === pr.companyId),
+    materialRequisition: mr, approval: ctx.states.get(pr.id),
+  });
   return {
     id: pr.id, number: pr.number, companyId: pr.companyId, status: pr.status, category: pr.category, categoryLabel: PURCHASE_CATEGORIES[pr.category] || pr.category,
     urgency: pr.urgency, justification: pr.justification, currency: pr.currency, estimatedTotal: Number(pr.estimatedTotal), createdAt: pr.createdAt, neededBy: pr.neededBy,

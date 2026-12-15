@@ -12,7 +12,7 @@ import { COST_GROUPS, COST_GROUP_KEYS } from '../../services/finance/constants.j
 import { monthsBetween, periodOf, rangeFromQuery, round2 } from '../../services/finance/money.js';
 import { converterFor, getFinanceSettings, loadCostLines } from '../../services/finance/ledger.service.js';
 import {
-  assertApprovalAuthority, assertNotSelf, assertPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
+  assertApprovalAuthority, assertNotSelf, assertPostingPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
 } from '../../services/finance/guards.js';
 import { recordCashMovement } from './cashController.js';
 import { costLinesFor } from '../../services/finance/payrollPrivacy.service.js';
@@ -20,6 +20,7 @@ import { costLinesFor } from '../../services/finance/payrollPrivacy.service.js';
 export const listExpenses = asyncHandler(async (req, res) => {
   const companyWhere = await financeScope(req);
   const where = { ...companyWhere };
+  if (typeof req.query.id === 'string') where.id = req.query.id;
   if (req.query.status === 'PENDING') where.status = { in: ['SUBMITTED', 'VERIFIED'] };
   else if (req.query.status) where.status = String(req.query.status);
   if (req.query.category) where.category = String(req.query.category);
@@ -40,7 +41,6 @@ export const createExpense = asyncHandler(async (req, res) => {
   const description = String(body.description || '').trim();
   if (!description) throw ApiError.badRequest('Description is required');
   const expenseDate = dateOr(body.expenseDate);
-  await assertPeriodOpen(companyId, expenseDate);
   if (body.tripId) {
     const trip = await prisma.trip.findFirst({ where: { id: body.tripId, companyId }, select: { id: true } });
     if (!trip) throw ApiError.badRequest('Trip not found in this company');
@@ -49,10 +49,11 @@ export const createExpense = asyncHandler(async (req, res) => {
     const v = await prisma.vehicle.findFirst({ where: { id: body.vehicleId, companyId }, select: { id: true } });
     if (!v) throw ApiError.badRequest('Truck not found in this company');
   }
-  const expense = await withNumberRetry(async () => prisma.finExpense.create({
-    data: {
+  const expense = await withNumberRetry(() => prisma.$transaction(async (tx) => {
+    await assertPostingPeriodOpen(tx, companyId, expenseDate);
+    return tx.finExpense.create({ data: {
       companyId,
-      number: await nextNumber(prisma, 'finExpense', companyId, 'EXP', expenseDate),
+      number: await nextNumber(tx, 'finExpense', companyId, 'EXP', expenseDate),
       category,
       subcategory: body.subcategory || null,
       description,
@@ -67,7 +68,7 @@ export const createExpense = asyncHandler(async (req, res) => {
       documentKey: body.documentKey || null,
       accountId: body.accountId || null,
       createdById: req.user.id,
-    },
+    } });
   }));
   await audit(req, 'CREATE', 'FinExpense', expense.id, { number: expense.number, amount: Number(expense.amount), category });
   res.status(201).json({ success: true, data: expense });
@@ -87,13 +88,14 @@ export const approveExpense = asyncHandler(async (req, res) => {
   if (exp.status !== 'VERIFIED') throw ApiError.conflict('Finance must verify the expense before it is approved');
   assertNotSelf(exp, req.user);
   await assertApprovalAuthority(req.user, exp.companyId, exp.amount, exp.currency);
-  await assertPeriodOpen(exp.companyId, exp.expenseDate);
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.finExpense.update({ where: { id: exp.id }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
+    await assertPostingPeriodOpen(tx, exp.companyId, exp.expenseDate);
+    const approved = await tx.finExpense.updateMany({ where: { id: exp.id, status: 'VERIFIED' }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
+    if (!approved.count) throw ApiError.conflict('The expense changed while it was being approved');
     if (exp.accountId) {
       await recordCashMovement(tx, { companyId: exp.companyId, accountId: exp.accountId, direction: 'OUT', amount: Number(exp.amount), currency: exp.currency, txnDate: exp.expenseDate, description: `Expense ${exp.number} · ${exp.description}`, sourceType: 'EXPENSE', sourceId: exp.id, userId: req.user.id });
     }
-    return row;
+    return tx.finExpense.findUniqueOrThrow({ where: { id: exp.id } });
   });
   await audit(req, 'APPROVE', 'FinExpense', exp.id, { number: exp.number });
   res.json({ success: true, data: updated });
@@ -118,10 +120,11 @@ export const reverseExpense = asyncHandler(async (req, res) => {
   if (!reason) throw ApiError.badRequest('A reason is required');
   const exp = await loadOwned(req, 'finExpense', req.params.id);
   if (exp.status !== 'APPROVED') throw ApiError.conflict('Only an approved expense can be reversed');
-  await assertPeriodOpen(exp.companyId, exp.expenseDate);
   const now = new Date();
   await prisma.$transaction(async (tx) => {
-    await tx.finExpense.update({ where: { id: exp.id }, data: { status: 'REVERSED', reversalReason: reason, reversedById: req.user.id, reversedAt: now } });
+    await assertPostingPeriodOpen(tx, exp.companyId, now);
+    const reversed = await tx.finExpense.updateMany({ where: { id: exp.id, status: 'APPROVED' }, data: { status: 'REVERSED', reversalReason: reason, reversedById: req.user.id, reversedAt: now } });
+    if (!reversed.count) throw ApiError.conflict('The expense was already reversed');
     if (exp.accountId) {
       await recordCashMovement(tx, { companyId: exp.companyId, accountId: exp.accountId, direction: 'IN', amount: Number(exp.amount), currency: exp.currency, txnDate: now, description: `Reversal of ${exp.number}: ${reason}`, sourceType: 'REVERSAL', sourceId: exp.id, userId: req.user.id });
     }

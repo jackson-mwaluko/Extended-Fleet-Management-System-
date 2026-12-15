@@ -208,8 +208,9 @@ export default function WorkshopAssets() {
   const decide = async (request, action, extra = {}) => {
     setSaving(true);
     try {
-      await api.post(`/fleet/workshop/stock-requests/${request.id}/decide`, { action, note: '', ...extra }, { _silent: true });
-      toast.success({ APPROVE: 'Request approved', REJECT: 'Request rejected', FULFIL: 'Stock issued', RETURN: 'Marked as returned' }[action] || 'Request updated');
+      const response = await api.post(`/fleet/workshop/stock-requests/${request.id}/decide`, { action, note: '', ...extra }, { _silent: true });
+      const pending = response?.data?.data?.status === 'PENDING';
+      toast.success({ APPROVE: pending ? 'Level approved' : 'Request approved', REJECT: 'Request rejected', FULFIL: 'Stock issued', RETURN: 'Marked as returned' }[action] || 'Request updated');
       setDialog(null); load();
     } catch (e) { toast.error(e.response?.data?.message || 'Could not update the request'); }
     finally { setSaving(false); }
@@ -354,7 +355,8 @@ export default function WorkshopAssets() {
             {requestRows.map((r) => {
               const c = REQUEST_LOOK[r.status] || '#64748b';
               const name = nameOfDriver(r);
-              const canIssue = canStock && ['PENDING', 'APPROVED', 'PARTIALLY_FULFILLED'].includes(r.status);
+              const canIssue = canStock && (['APPROVED', 'PARTIALLY_FULFILLED'].includes(r.status) || (r.status === 'PENDING' && !r.approval));
+              const canReview = canStock && r.status === 'PENDING' && (r.approval?.canAct ?? true);
               return (
                 <Row key={r.id} tone={r.status === 'PENDING' ? c : null}>
                   <Box sx={{ width: 44, height: 44, borderRadius: '50%', display: 'grid', placeItems: 'center', fontSize: 14, fontWeight: 850, color: 'primary.main', bgcolor: (t) => alpha(t.palette.primary.main, 0.1) }}>{initials(name)}</Box>
@@ -368,11 +370,12 @@ export default function WorkshopAssets() {
                   </Cell>
                   <Cell span>
                     <SoftPill label={pretty(r.status)} color={c} />
+                    {r.status === 'PENDING' && r.approval?.next && <Typography variant="caption" display="block">Level {r.approval.done + 1} of {r.approval.total} · {r.approval.next}</Typography>}
                     {r.workshopNote && <Typography sx={{ fontSize: 12, color: 'text.secondary', mt: 0.4 }} noWrap title={r.workshopNote}>Workshop: {r.workshopNote}</Typography>}
                   </Cell>
                   <Stack direction="row" spacing={0.5} sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, justifySelf: { md: 'end' } }}>
-                    {canStock && r.status === 'PENDING' && <Button size="small" color="error" onClick={() => openReject(r)} sx={{ textTransform: 'none', fontWeight: 750 }}>Reject</Button>}
-                    {canStock && r.status === 'PENDING' && <Button size="small" variant="outlined" disabled={saving} onClick={() => decide(r, 'APPROVE')} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 750 }}>Approve</Button>}
+                    {canReview && <Button size="small" color="error" onClick={() => openReject(r)} sx={{ textTransform: 'none', fontWeight: 750 }}>Reject</Button>}
+                    {canReview && <Button size="small" variant="outlined" disabled={saving} onClick={() => decide(r, 'APPROVE')} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 750 }}>Approve</Button>}
                     {canIssue && <Button size="small" variant="contained" disableElevation onClick={() => openIssue(r)} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 800 }}>Issue</Button>}
                     {canStock && r.returnRequired && ['FULFILLED', 'PARTIALLY_FULFILLED'].includes(r.status) && <Button size="small" variant="outlined" disabled={saving} onClick={() => decide(r, 'RETURN')} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 750 }}>Returned</Button>}
                   </Stack>

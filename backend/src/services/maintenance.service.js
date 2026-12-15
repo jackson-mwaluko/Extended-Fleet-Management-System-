@@ -1,4 +1,5 @@
 import prisma from '../config/prisma.js';
+import { cached, invalidate } from '../utils/ttlCache.js';
 
 // System maintenance mode. Super Admin can switch it on now, or schedule a
 // window (startsAt → endsAt) that switches it on and off by itself. While it
@@ -14,13 +15,10 @@ export const MAINTENANCE_KEYS = {
 
 export const DEFAULT_MAINTENANCE_MESSAGE = 'FleetOps is undergoing scheduled maintenance. Please check back shortly.';
 
-// Read on every authenticated request (auth middleware), so it is cached for
-// 30s and concurrent misses share one query. Saving clears it at once here;
-// another server instance catches up within the TTL.
+// Auth and module guards share the same settings read. Cache the configuration,
+// so a scheduled window still starts and ends against each request's clock.
 const CACHE_TTL_MS = 30_000;
-let cache = null;
-let rawLoading = null;
-let generation = 0; // bumped on save: a read begun before it must not refill the cache
+const CACHE_KEY = 'maintenance:settings';
 
 const parseDate = (value) => {
   if (!value) return null;
@@ -49,29 +47,23 @@ export function describeMaintenance(raw = {}, now = new Date()) {
   };
 }
 
-async function readRaw() {
-  const rows = await prisma.setting.findMany({
-    where: { key: { in: Object.values(MAINTENANCE_KEYS) } },
-    select: { key: true, value: true },
+function readSettings() {
+  return cached(CACHE_KEY, CACHE_TTL_MS, async () => {
+    const rows = await prisma.setting.findMany({
+      where: { key: { in: [...Object.values(MAINTENANCE_KEYS), SCOPED_MAINTENANCE_KEY] } },
+      select: { key: true, value: true },
+    });
+    const map = new Map(rows.map((row) => [row.key, row.value]));
+    return {
+      global: Object.fromEntries(Object.entries(MAINTENANCE_KEYS).map(([field, key]) => [field, map.get(key) ?? null])),
+      scoped: parseList(map.get(SCOPED_MAINTENANCE_KEY)),
+    };
   });
-  const map = new Map(rows.map((r) => [r.key, r.value]));
-  return Object.fromEntries(Object.entries(MAINTENANCE_KEYS).map(([field, key]) => [field, map.get(key) ?? null]));
 }
 
 export async function getMaintenanceStatus(now = new Date()) {
-  if (!cache || Date.now() - cache.at > CACHE_TTL_MS) {
-    try {
-      const gen = generation;
-      rawLoading ||= readRaw().finally(() => { rawLoading = null; });
-      const raw = await rawLoading;
-      if (gen !== generation) return describeMaintenance(raw, now);
-      cache = { at: Date.now(), raw };
-    } catch {
-      // A settings hiccup must never lock everyone out.
-      return describeMaintenance({}, now);
-    }
-  }
-  return describeMaintenance(cache.raw, now);
+  const settings = await readSettings().catch(() => null);
+  return describeMaintenance(settings?.global, now);
 }
 
 export async function saveMaintenance({ enabled, message, startsAt, endsAt }) {
@@ -84,9 +76,7 @@ export async function saveMaintenance({ enabled, message, startsAt, endsAt }) {
   await prisma.$transaction(Object.entries(values).map(([key, value]) => (
     prisma.setting.upsert({ where: { key }, update: { value }, create: { key, value } })
   )));
-  generation += 1;
-  cache = null;
-  rawLoading = null;
+  invalidate(CACHE_KEY);
   return getMaintenanceStatus();
 }
 
@@ -103,8 +93,6 @@ export const MAINTENANCE_MODULE_LABELS = {
   fleet: 'Fleet & Transport', compliance: 'Compliance', workshop: 'Workshop', sheq: 'SHEQ',
   ict: 'ICT Operations', governance: 'Governance & Audit', finance: 'Finance', fx: 'Exchange Rates',
 };
-let scopedCache = null;
-let scopedLoading = null;
 
 const parseList = (value) => {
   try {
@@ -132,23 +120,10 @@ export function describeScoped(entry = {}, now = new Date()) {
   };
 }
 
-async function readScoped() {
-  if (!scopedCache || Date.now() - scopedCache.at > CACHE_TTL_MS) {
-    scopedLoading ||= prisma.setting.findUnique({ where: { key: SCOPED_MAINTENANCE_KEY }, select: { value: true } })
-      .finally(() => { scopedLoading = null; });
-    const gen = generation;
-    const row = await scopedLoading;
-    const list = parseList(row?.value);
-    if (gen !== generation) return list;
-    scopedCache = { at: Date.now(), list };
-  }
-  return scopedCache.list;
-}
-
 /** Every stored scoped window, described. Never throws: a hiccup must not lock anyone out. */
 export async function listScopedMaintenance(now = new Date()) {
   try {
-    return (await readScoped()).map((entry) => describeScoped(entry, now));
+    return (await readSettings()).scoped.map((entry) => describeScoped(entry, now));
   } catch { return []; }
 }
 
@@ -188,15 +163,13 @@ export async function saveScopedMaintenance(list) {
     endsAt: entry.endsAt ? new Date(entry.endsAt).toISOString() : null,
   })));
   await prisma.setting.upsert({ where: { key: SCOPED_MAINTENANCE_KEY }, update: { value }, create: { key: SCOPED_MAINTENANCE_KEY, value } });
-  generation += 1;
-  scopedCache = null;
-  scopedLoading = null;
+  invalidate(CACHE_KEY);
   return listScopedMaintenance();
 }
 
 /** Stored entries as saved (for editing), dropping windows that have fully passed. */
 export async function readScopedForEdit(now = new Date()) {
-  return (await readScoped()).filter((entry) => describeScoped(entry, now).live);
+  return (await readSettings()).scoped.filter((entry) => describeScoped(entry, now).live);
 }
 
 /** The 503 every client recognises; company-wide windows use the full-screen code. */

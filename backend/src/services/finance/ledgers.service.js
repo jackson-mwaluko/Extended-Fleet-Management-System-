@@ -13,12 +13,38 @@
  */
 import prisma from '../../config/prisma.js';
 import { D, round2, AGEING_BUCKETS, ageingBucket } from './money.js';
+import { invoiceCancellationDate, issuedInvoiceWhere } from './invoicePosting.js';
 
 // Documents the journal posts (journal.service.js → loadJournalDocs).
-export const POSTED_INVOICE = { notIn: ['DRAFT', 'APPROVED', 'CANCELLED'] };
 export const POSTED_BILL = ['APPROVED', 'PARTIALLY_PAID', 'PAID'];
 
 const norm = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const byDate = (value, to) => !to || new Date(value) <= new Date(to);
+const ageingDate = (now, to) => to && new Date(to) < now ? new Date(to) : now;
+
+export function paymentsAsOf(payments, to, idField, dateField) {
+  const paid = new Map();
+  for (const payment of payments) {
+    if (!byDate(payment[dateField], to) || (payment.reversedAt && byDate(payment.reversedAt, to))) continue;
+    const id = payment[idField];
+    paid.set(id, D(paid.get(id)).plus(payment.amount));
+  }
+  return paid;
+}
+
+function customerMovement(lines) {
+  return {
+    invoiced: round2(lines.reduce((sum, line) => sum.plus(line.type === 'INVOICE' ? line.debit : line.type === 'INVOICE_CANCEL' ? -line.credit : 0), D(0))),
+    received: round2(lines.reduce((sum, line) => sum.plus(line.type === 'RECEIPT' ? line.credit : line.type === 'RECEIPT_REVERSAL' ? -line.debit : 0), D(0))),
+  };
+}
+
+function vendorMovement(lines) {
+  return {
+    billed: round2(lines.reduce((sum, line) => sum.plus(line.type === 'BILL' ? line.credit : 0), D(0))),
+    paid: round2(lines.reduce((sum, line) => sum.plus(line.type === 'PAYMENT' ? line.debit : line.type === 'PAYMENT_REVERSAL' ? -line.credit : 0), D(0))),
+  };
+}
 /** A party's key: its record id, else its name as typed. */
 export const partyKey = (id, name) => (id ? `id:${id}` : `name:${norm(name)}`);
 export const parseKey = (key) => {
@@ -76,19 +102,20 @@ export function openItemAgeing(items, now = new Date()) {
 async function customerDocs(companyWhere, to, party = null) {
   const partyWhere = party?.id ? { clientId: party.id } : party?.name ? { clientId: null, customerName: { equals: party.name, mode: 'insensitive' } } : {};
   const invoices = await prisma.finInvoice.findMany({
-    where: { ...companyWhere, ...partyWhere, status: POSTED_INVOICE, ...(to ? { issueDate: { lte: to } } : {}) },
-    select: { id: true, number: true, clientId: true, customerName: true, currency: true, total: true, amountPaid: true, issueDate: true, dueDate: true, status: true },
+    where: { AND: [companyWhere, partyWhere, issuedInvoiceWhere], ...(to ? { issueDate: { lte: to } } : {}) },
+    select: { id: true, number: true, clientId: true, customerName: true, currency: true, total: true, issueDate: true, dueDate: true, status: true, updatedAt: true },
   });
   const receipts = invoices.length ? await prisma.finReceipt.findMany({
-    where: { invoiceId: { in: invoices.map((i) => i.id) } },
+    where: { invoiceId: { in: invoices.map((i) => i.id) }, ...(to ? { receivedAt: { lte: to } } : {}) },
     select: { id: true, number: true, invoiceId: true, amount: true, currency: true, receivedAt: true, method: true, reference: true, reversedAt: true, reversalReason: true },
   }) : [];
   return { invoices, receipts };
 }
 
 /** Ledger entries per party and currency (pure). */
-export function customerEntries({ invoices, receipts }) {
+export function customerEntries({ invoices, receipts }, to = null) {
   const inv = new Map(invoices.map((i) => [i.id, i]));
+  const paid = paymentsAsOf(receipts, to, 'invoiceId', 'receivedAt');
   const out = new Map();
   const add = (i, e) => {
     const k = `${partyKey(i.clientId, i.customerName)}|${i.currency}`;
@@ -98,7 +125,9 @@ export function customerEntries({ invoices, receipts }) {
   };
   for (const i of invoices) {
     const p = add(i, { date: i.issueDate, type: 'INVOICE', number: i.number, memo: `Invoice ${i.number}`, debit: Number(i.total), credit: 0, docId: i.id, dueDate: i.dueDate, ref: i.number });
-    p.invoices.push({ id: i.id, number: i.number, dueDate: i.dueDate, open: round2(D(i.total).minus(D(i.amountPaid))), total: Number(i.total) });
+    const cancelled = invoiceCancellationDate(i);
+    if (cancelled && byDate(cancelled, to)) add(i, { date: cancelled, type: 'INVOICE_CANCEL', number: i.number, memo: `Cancelled invoice ${i.number}`, debit: 0, credit: Number(i.total), docId: i.id, ref: i.number });
+    else p.invoices.push({ id: i.id, number: i.number, dueDate: i.dueDate, open: round2(D(i.total).minus(D(paid.get(i.id)))), total: Number(i.total) });
   }
   for (const r of receipts) {
     const i = inv.get(r.invoiceId);
@@ -111,13 +140,13 @@ export function customerEntries({ invoices, receipts }) {
 
 /** One row per customer and currency for a period. */
 export async function customerLedgerSummary(companyWhere, { from, to, now = new Date() }) {
-  const parties = customerEntries(await customerDocs(companyWhere, to));
+  const parties = customerEntries(await customerDocs(companyWhere, to), to);
   return parties.map((p) => {
     const l = buildLedger(p.entries, { from, to, side: 'customer' });
-    const age = openItemAgeing(p.invoices, now);
+    const age = openItemAgeing(p.invoices, ageingDate(now, to));
     return {
       key: p.key, name: p.name, clientId: p.clientId, currency: p.currency,
-      opening: l.opening, invoiced: l.debit, received: l.credit, closing: l.closing,
+      opening: l.opening, ...customerMovement(l.lines), closing: l.closing,
       overdue: round2(D(age.total).minus(D(age.current))), ageing: age, entries: l.lines.length,
     };
   }).filter((r) => r.entries || r.opening || r.closing).sort((a, b) => b.closing - a.closing || a.name.localeCompare(b.name));
@@ -126,13 +155,16 @@ export async function customerLedgerSummary(companyWhere, { from, to, now = new 
 /** One customer's ledger in each currency they were billed in. */
 export async function customerLedger(companyWhere, key, { from, to, now = new Date() }) {
   const party = parseKey(key);
-  const parties = customerEntries(await customerDocs(companyWhere, to, party)).filter((p) => p.key === (party.id ? `id:${party.id}` : `name:${party.name}`));
-  return parties.map((p) => ({
-    key: p.key, name: p.name, clientId: p.clientId, currency: p.currency,
-    ...buildLedger(p.entries, { from, to, side: 'customer' }),
-    ageing: openItemAgeing(p.invoices, now),
-    openInvoices: p.invoices.filter((i) => i.open > 0.005).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate)),
-  }));
+  const parties = customerEntries(await customerDocs(companyWhere, to, party), to).filter((p) => p.key === (party.id ? `id:${party.id}` : `name:${party.name}`));
+  return parties.map((p) => {
+    const book = buildLedger(p.entries, { from, to, side: 'customer' });
+    return {
+      key: p.key, name: p.name, clientId: p.clientId, currency: p.currency,
+      ...book, ...customerMovement(book.lines),
+      ageing: openItemAgeing(p.invoices, ageingDate(now, to)),
+      openInvoices: p.invoices.filter((i) => i.open > 0.005).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate)),
+    };
+  });
 }
 
 /* ── Vendors ───────────────────────────────────────────────────────────── */
@@ -144,14 +176,15 @@ async function vendorDocs(companyWhere, to, party = null) {
     select: { id: true, number: true, vendorId: true, supplierName: true, supplierInvoiceNo: true, currency: true, amount: true, amountPaid: true, billDate: true, dueDate: true, status: true, category: true },
   });
   const payments = bills.length ? await prisma.finSupplierPayment.findMany({
-    where: { billId: { in: bills.map((b) => b.id) } },
+    where: { billId: { in: bills.map((b) => b.id) }, ...(to ? { paidAt: { lte: to } } : {}) },
     select: { id: true, number: true, billId: true, amount: true, currency: true, paidAt: true, method: true, reference: true, reversedAt: true, reversalReason: true },
   }) : [];
   return { bills, payments };
 }
 
-export function vendorEntries({ bills, payments }) {
+export function vendorEntries({ bills, payments }, to = null) {
   const bill = new Map(bills.map((b) => [b.id, b]));
+  const paid = paymentsAsOf(payments, to, 'billId', 'paidAt');
   const out = new Map();
   const add = (b, e) => {
     const k = `${partyKey(b.vendorId, b.supplierName)}|${b.currency}`;
@@ -162,7 +195,7 @@ export function vendorEntries({ bills, payments }) {
   for (const b of bills) {
     const ref = b.supplierInvoiceNo || b.number;
     const p = add(b, { date: b.billDate, type: 'BILL', number: b.number, memo: `Bill ${ref}`, debit: 0, credit: Number(b.amount), docId: b.id, dueDate: b.dueDate, ref: b.number });
-    p.invoices.push({ id: b.id, number: ref, dueDate: b.dueDate, open: round2(D(b.amount).minus(D(b.amountPaid))), total: Number(b.amount) });
+    p.invoices.push({ id: b.id, number: ref, dueDate: b.dueDate, open: round2(D(b.amount).minus(D(paid.get(b.id)))), total: Number(b.amount) });
   }
   for (const pmt of payments) {
     const b = bill.get(pmt.billId);
@@ -175,13 +208,13 @@ export function vendorEntries({ bills, payments }) {
 }
 
 export async function vendorLedgerSummary(companyWhere, { from, to, now = new Date() }) {
-  const parties = vendorEntries(await vendorDocs(companyWhere, to));
+  const parties = vendorEntries(await vendorDocs(companyWhere, to), to);
   return parties.map((p) => {
     const l = buildLedger(p.entries, { from, to, side: 'vendor' });
-    const age = openItemAgeing(p.invoices, now);
+    const age = openItemAgeing(p.invoices, ageingDate(now, to));
     return {
       key: p.key, name: p.name, vendorId: p.vendorId, currency: p.currency,
-      opening: l.opening, billed: l.credit, paid: l.debit, closing: l.closing,
+      opening: l.opening, ...vendorMovement(l.lines), closing: l.closing,
       overdue: round2(D(age.total).minus(D(age.current))), ageing: age, entries: l.lines.length,
     };
   }).filter((r) => r.entries || r.opening || r.closing).sort((a, b) => b.closing - a.closing || a.name.localeCompare(b.name));
@@ -189,11 +222,14 @@ export async function vendorLedgerSummary(companyWhere, { from, to, now = new Da
 
 export async function vendorLedger(companyWhere, key, { from, to, now = new Date() }) {
   const party = parseKey(key);
-  const parties = vendorEntries(await vendorDocs(companyWhere, to, party)).filter((p) => p.key === (party.id ? `id:${party.id}` : `name:${party.name}`));
-  return parties.map((p) => ({
-    key: p.key, name: p.name, vendorId: p.vendorId, currency: p.currency,
-    ...buildLedger(p.entries, { from, to, side: 'vendor' }),
-    ageing: openItemAgeing(p.invoices, now),
-    openBills: p.invoices.filter((i) => i.open > 0.005).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate)),
-  }));
+  const parties = vendorEntries(await vendorDocs(companyWhere, to, party), to).filter((p) => p.key === (party.id ? `id:${party.id}` : `name:${party.name}`));
+  return parties.map((p) => {
+    const book = buildLedger(p.entries, { from, to, side: 'vendor' });
+    return {
+      key: p.key, name: p.name, vendorId: p.vendorId, currency: p.currency,
+      ...book, ...vendorMovement(book.lines),
+      ageing: openItemAgeing(p.invoices, ageingDate(now, to)),
+      openBills: p.invoices.filter((i) => i.open > 0.005).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate)),
+    };
+  });
 }

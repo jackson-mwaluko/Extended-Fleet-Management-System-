@@ -36,7 +36,7 @@ function match(row, w = {}) {
   });
 }
 function makeTx() {
-  const tx = {};
+  const tx = { setting: { findUnique: async ({ where }) => db.settings.get(where.key) || null } };
   for (const [delegate, name] of Object.entries(TABLES)) {
     const withKids = (r, include) => {
       if (!r) return null;
@@ -84,6 +84,7 @@ const bal = (itemId, warehouseId = 'wh-main') => db.balances.find((b) => b.itemI
 
 beforeEach(() => {
   db.seq = 0;
+  db.settings = new Map();
   for (const name of Object.values(TABLES)) db[name] = [];
   db.warehouses.push({ id: 'wh-main', companyId: 'c1', code: 'MAIN', name: 'Main store', isActive: true, createdAt: new Date(0) });
   db.warehouses.push({ id: 'wh-site', companyId: 'c1', code: 'SITE', name: 'Site store', isActive: true, createdAt: new Date(1) });
@@ -164,6 +165,21 @@ describe('PPE requisitions (phase 4)', () => {
 });
 
 describe('requisitions', () => {
+  it('pins the approval order and only reserves stock after the last level', async () => {
+    const key = 'company.c1.approvalChain.workshopParts';
+    db.settings.set(key, { value: JSON.stringify([{ roles: [manager.role], userIds: [manager.id] }, { roles: [keeper.role], userIds: [keeper.id] }]) });
+    await receiveStock(tx, { companyId: 'c1', warehouseId: 'wh-main', actor: keeper, supplierName: 'Parts Ltd', lines: [{ itemId: 'pad', quantity: 3, unitCost: 100 }] });
+    const requisition = await req.createRequisition(tx, { companyId: 'c1', jobId: 'job1', lines: [{ itemId: 'pad', quantity: 2 }] }, mechanic);
+    db.settings.delete(key);
+    await expect(req.approveRequisition(tx, requisition.id, keeper)).rejects.toThrow(/current level/);
+    await expect(req.issueRequisition(tx, requisition.id, keeper)).rejects.toThrow(/before issuing/);
+    const intermediate = await req.approveRequisition(tx, requisition.id, manager);
+    expect(intermediate.status).toBe('SUBMITTED');
+    expect(bal('pad').reserved).toBe(0);
+    await expect(req.approveRequisition(tx, requisition.id, manager)).rejects.toThrow(/current level/);
+    expect((await req.approveRequisition(tx, requisition.id, keeper)).status).toBe('APPROVED');
+    expect(bal('pad').reserved).toBe(2);
+  });
   async function raise() {
     return req.createRequisition(tx, { companyId: 'c1', warehouseId: 'wh-main', jobId: 'job1', lines: [{ itemId: 'pad', quantity: 4 }, { itemId: 'oil', quantity: 10 }] }, mechanic);
   }
@@ -199,6 +215,9 @@ describe('requisitions', () => {
     const r = await raise();
     await expect(req.issueRequisition(tx, r.id, keeper)).rejects.toThrow(/Approve/);
     await req.approveRequisition(tx, r.id, manager);
+    const pad = r.lines.find((line) => line.itemId === 'pad');
+    await expect(req.issueRequisition(tx, r.id, keeper, { lines: [{ lineId: pad.id, quantity: 3 }, { lineId: pad.id, quantity: 2 }] })).rejects.toThrow(/line once/);
+    expect(bal('pad')).toMatchObject({ quantity: 10, reserved: 4 });
     const out = await req.issueRequisition(tx, r.id, keeper);
     expect(out.issued.map((i) => [i.name, i.quantity, i.totalCost])).toEqual([['Brake pad', 4, 400], ['Engine oil 15W40', 6, 48000]]);
     expect(out.requisition.status).toBe('PARTIALLY_ISSUED'); // 4 L of oil still short

@@ -20,6 +20,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNewRounded';
 import DownloadIcon from '@mui/icons-material/DownloadRounded';
 import { downloadFile } from '../../../components/fleet/DriverDocumentsCard.jsx';
 import RouteDetailsDialog, { needsRouteDetails } from './RouteDetailsDialog.jsx';
+import PreTripInspectionDialog from './PreTripInspectionDialog.jsx';
 import ShipmentExpenseDialog from './ShipmentExpenseDialog.jsx';
 import IssueFuelDialog from '../../../components/fleet/IssueFuelDialog.jsx';
 import GasIcon from '@mui/icons-material/LocalGasStationOutlined';
@@ -269,6 +270,7 @@ export default function CargoShipmentDetail({
   const [activityVersion, setActivityVersion] = useState(0);
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [fuelOpen, setFuelOpen] = useState(false);
+  const [inspectionOpen, setInspectionOpen] = useState(false);
   // The shipment number, typed to match the company's other system.
   const saveShipmentNumber = async (value) => {
     try {
@@ -302,7 +304,7 @@ export default function CargoShipmentDetail({
 
   useEffect(() => {
     if (open && shipmentId) load();
-    else { setTrip(null); setAction(null); setForm({}); setPodFile(null); }
+    else { setTrip(null); setAction(null); setForm({}); setPodFile(null); setInspectionOpen(false); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, shipmentId]);
 
@@ -404,6 +406,9 @@ export default function CargoShipmentDetail({
     if (!trip) return;
     if (action === 'load' && !(Number(form.actualTonnage) > 0)) return toast.error('Enter the tonnage loaded');
     if (action === 'offload' && !(Number(form.deliveredTonnage) > 0)) return toast.error('Enter the tonnage delivered');
+    if ((action === 'load' && Number(form.actualTonnage) > 200) || (action === 'offload' && Number(form.deliveredTonnage) > 200)) {
+      return toast.error('Enter the weight in tonnes, not kilograms');
+    }
     setSaving(true);
     try {
       if (action === 'load') {
@@ -583,6 +588,21 @@ export default function CargoShipmentDetail({
                   ))}
                 </Box>
               )}
+              {['ALLOCATED', 'LOADED'].includes(trip.status) && !trip.safetyCleared && (
+                <Alert severity={trip.status === 'LOADED' ? 'warning' : 'info'}
+                  action={can('fleet.safety.inspect')
+                    ? <Button color="inherit" onClick={() => setInspectionOpen(true)}>Pre-trip inspection</Button>
+                    : <Button color="inherit" onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(new URL(`/sheq/fleet-safety/shipments/${trip.id}`, window.location.origin).href);
+                        toast.success('Inspection link copied');
+                      } catch {
+                        toast.error('Could not copy the inspection link');
+                      }
+                    }}>Copy inspection link</Button>}>
+                  A safety inspector must clear the pre-trip checklist before departure.
+                </Alert>
+              )}
 
               {(loadingRec?.remarks || offloadRec?.remarks || trip.comment) && (
                 <Stack direction="row" spacing={1.5} alignItems="flex-start" sx={{ ...panel, bgcolor: (t) => alpha(t.palette.primary.main, 0.04) }}>
@@ -697,6 +717,13 @@ export default function CargoShipmentDetail({
       </Dialog>
 
       <RouteDetailsDialog open={routeOpen} trip={trip} locations={locations} onClose={() => setRouteOpen(false)} onSaved={() => { load(); onUpdated?.(); }} />
+      {trip && inspectionOpen && <PreTripInspectionDialog key={trip.id} trip={trip} onClose={() => setInspectionOpen(false)} onSaved={(status) => {
+        if (status === 'PASSED') {
+          setInspectionOpen(false);
+          toast.success('Pre-trip inspection passed');
+        }
+        refresh();
+      }} />}
       {trip && <IssueFuelDialog open={fuelOpen} trip={trip} truckLabel={trip.vehicle?.registrationNumber || ''} onClose={() => setFuelOpen(false)} onSaved={() => { setActivityVersion((n) => n + 1); onUpdated?.(); }} />}
       {trip && <ShipmentExpenseDialog open={expenseOpen} trip={trip} onClose={() => setExpenseOpen(false)} onSaved={() => { setActivityVersion((n) => n + 1); onUpdated?.(); }} />}
       <ReasonDialog
