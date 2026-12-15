@@ -150,9 +150,11 @@ describe('module scope', () => {
     expect(fuel).not.toContain('business_overview');
     expect(fuel).toContain('fuel_losses');
     expect(await A.allowedTools(req('SUPER_ADMIN'), 'fleet')).toEqual(['saved_routes', 'route_options', 'route_fuel_plans', 'fuel_stop_advice', 'fuel_efficiency', 'fuel_prices', 'route_profitability', 'truck_profitability']);
-    expect(await A.allowedTools(req('SUPER_ADMIN'), 'compliance')).toEqual([]);
+    expect(await A.allowedTools(req('SUPER_ADMIN'), 'governance')).toEqual([]);
     expect(A.moduleScope(undefined)).toBe('overview');
-    expect(A.moduleScope('compliance')).toBeNull();
+    expect(A.moduleScope('governance')).toBeNull();
+    for (const m of ['compliance', 'sheq', 'workshop', 'ict', 'hr']) expect(A.moduleScope(m)).toBe(m);
+    expect(A.MODULE_TOOLS.hr).toEqual(['hr_overview', 'leave_overview', 'attendance_day', 'payroll_runs', 'advances_loans']);
     expect(A.moduleScope('__proto__')).toBeNull();
   });
 
@@ -168,7 +170,7 @@ describe('module scope', () => {
     expect(create.mock.calls[1][0].messages[2].content[0]).toMatchObject({ is_error: true, content: 'This report is not available to you' });
     expect(seen.calls).toEqual([]);
     expect(out.module).toBe('fuel');
-    await expect(A.askAssistant(req('SUPER_ADMIN'), 'x', [], { now: NOW, module: 'compliance' })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(A.askAssistant(req('SUPER_ADMIN'), 'x', [], { now: NOW, module: 'governance' })).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('sends attached files with the question, and keeps them out of the audit', async () => {
@@ -202,7 +204,7 @@ describe('module scope', () => {
 
   it('is off in modules it does not cover', async () => {
     const r = { body: null, json: vi.fn((b) => { r.body = b; return r; }) };
-    await ctrl.assistantStatus({ ...req('SUPER_ADMIN'), query: { module: 'compliance' } }, r, (e) => { throw e; });
+    await ctrl.assistantStatus({ ...req('SUPER_ADMIN'), query: { module: 'governance' } }, r, (e) => { throw e; });
     expect(r.body.data).toMatchObject({ enabled: false, module: null, reports: [] });
     await ctrl.assistantStatus({ ...req('SUPER_ADMIN'), query: { module: 'finance' } }, r, (e) => { throw e; });
     expect(r.body.data).toMatchObject({ enabled: true, module: 'finance', moduleLabel: 'Finance' });

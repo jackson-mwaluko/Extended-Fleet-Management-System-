@@ -22,11 +22,16 @@ import { aiEnabled } from '../finance/budgetAi.service.js';
 import { FINANCE_TOOLS } from './financeTools.js';
 import { FLEET_TOOLS } from './fleetTools.js';
 import { STORES_TOOLS } from './storesTools.js';
+import { COMPLIANCE_TOOLS } from './complianceTools.js';
+import { SHEQ_TOOLS } from './sheqTools.js';
+import { WORKSHOP_TOOLS } from './workshopTools.js';
+import { ICT_TOOLS } from './ictTools.js';
+import { HR_TOOLS } from './hrTools.js';
 import { passesGuards } from './toolKit.js';
 import { ASSISTANT_ACTION, assertAiAllowed, fallbackOptions } from './aiSettings.service.js';
 import { attachmentBlocks } from './attachments.js';
 
-export const TOOLS = { ...FINANCE_TOOLS, ...FLEET_TOOLS, ...STORES_TOOLS };
+export const TOOLS = { ...FINANCE_TOOLS, ...FLEET_TOOLS, ...STORES_TOOLS, ...COMPLIANCE_TOOLS, ...SHEQ_TOOLS, ...WORKSHOP_TOOLS, ...ICT_TOOLS, ...HR_TOOLS };
 
 /**
  * Which reports the assistant uses in each part of FleetOps: it answers about
@@ -42,8 +47,13 @@ export const MODULE_TOOLS = {
   fleet: FLEET_REPORTS,
   fuel: FUEL_REPORTS,
   stores: Object.keys(STORES_TOOLS),
+  compliance: Object.keys(COMPLIANCE_TOOLS),
+  sheq: Object.keys(SHEQ_TOOLS),
+  workshop: Object.keys(WORKSHOP_TOOLS),
+  ict: Object.keys(ICT_TOOLS),
+  hr: Object.keys(HR_TOOLS),
 };
-export const MODULE_LABEL = { overview: 'the whole business', finance: 'Finance', fleet: 'Fleet', fuel: 'Fuel', stores: 'Stores & Procurement' };
+export const MODULE_LABEL = { overview: 'the whole business', finance: 'Finance', fleet: 'Fleet', fuel: 'Fuel', stores: 'Stores & Procurement', compliance: 'Compliance', sheq: 'SHEQ', workshop: 'Workshop and Maintenance', ict: 'ICT Operations', hr: 'HR & Payroll' };
 /** The assistant's scope for a module key from the browser; null when it has none (pure). */
 export const moduleScope = (module) => (Object.hasOwn(MODULE_TOOLS, String(module || 'overview')) ? String(module || 'overview') : null);
 const MAX_TURNS = 8;
@@ -70,7 +80,7 @@ export async function allowedTools(req, module = 'overview') {
 
 const definitions = (names) => names.map((name) => ({ name, description: TOOLS[name].description, input_schema: TOOLS[name].schema, strict: true }));
 
-const system = (now, scope) => `You are the AI assistant in FleetOps, a transport company's operations and accounting system (fleet, routes, fuel, finance). You answer questions from staff using only the read-only report tools provided. Today is ${now.toISOString().slice(0, 10)}.
+const system = (now, scope) => `You are the AI assistant in FleetOps, a transport company's operations and accounting system (fleet, routes, fuel, stores, workshop, compliance, SHEQ, ICT, HR and payroll, finance). You answer questions from staff using only the read-only report tools provided. Today is ${now.toISOString().slice(0, 10)}.
 
 The user is working in ${scope === 'overview' ? 'the home dashboard' : `the ${MODULE_LABEL[scope]} module`}: answer about ${MODULE_LABEL[scope]} only. If they ask about another area (for example company profit while in Fuel), say that it is outside this module and that they can ask the assistant in that module, if their access allows.
 
@@ -83,6 +93,11 @@ How to answer:
 - For revenue advice, point to routes, customers or trucks priced below cost or below their usual margin, and suggest what to review (rates, empty legs, fuel use). Advice only: people decide.
 - For stores questions, separate stock on hand from reserved and free, flag items at or below reorder level, and point to slow-moving stock and purchases waiting; for usage, give quantities and value by item and truck.
 - For fuel questions, separate measured tank use from fuel issued, name likely causes and the missing evidence (tank readings, receipts, GPS km). Never conclude a driver is at fault: loss decisions stay with the approvers.
+- For compliance questions, lead with what blocks trips or bookings (expired, missing, rejected documents), then what expires next and who owns the renewal; name trucks and documents, not drivers.
+- For SHEQ questions, put critical and overdue cases and actions first. Describe trends and gaps; never blame or judge a named person: investigations decide causes.
+- For workshop questions, separate safety-critical and grounded trucks from routine work, give turnaround and downtime with cost, and point to overdue services.
+- For ICT questions, put SLA breaches, open urgent issues and renewals due without a payment request first.
+- For HR and payroll questions, give counts and totals only: never name employees or give one person's pay, leave or attendance. Payroll figures are totals of runs.
 - Mention data caveats that affect the answer.
 - When a period is not given, use the year to date for performance questions, and say so.
 - You cannot change anything in FleetOps. If asked to, say which page to use.

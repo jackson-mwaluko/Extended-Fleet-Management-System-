@@ -35,6 +35,23 @@ export async function passesGuards(guards, req) {
   return true;
 }
 
+/**
+ * A route guard run as the GET request it protects. The assistant's own
+ * request is a POST to /ai/assistant/ask, and some guards look at the method
+ * and path (executiveModuleAccess picks the permission by path and refuses
+ * executives anything but reads), so they see the page's route instead.
+ */
+export function asGet(guard, { path = '/', baseUrl = '', query = {} } = {}) {
+  return (req, res, next) => {
+    const view = Object.create(req);
+    Object.defineProperty(view, 'method', { value: 'GET' });
+    Object.defineProperty(view, 'path', { value: path });
+    Object.defineProperty(view, 'baseUrl', { value: baseUrl });
+    Object.defineProperty(view, 'query', { value: query });
+    return guard(view, res, next);
+  };
+}
+
 const dateRe = /^\d{4}-\d{2}-\d{2}$/;
 export function period(input) {
   const from = String(input?.from || ''); const to = String(input?.to || '');

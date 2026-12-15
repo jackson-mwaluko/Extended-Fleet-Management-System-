@@ -48,11 +48,11 @@ export const AI_MODULES = [
   { key: 'fleet', label: 'Fleet and Transport', assistant: true },
   { key: 'fuel', label: 'Fuel', assistant: true },
   { key: 'stores', label: 'Stores & Procurement', assistant: true },
-  { key: 'compliance', label: 'Compliance', assistant: false },
-  { key: 'workshop', label: 'Workshop and Maintenance', assistant: false },
-  { key: 'sheq', label: 'SHEQ', assistant: false },
-  { key: 'ict', label: 'ICT Operations', assistant: false },
-  { key: 'hr', label: 'HR & Payroll', assistant: false },
+  { key: 'compliance', label: 'Compliance', assistant: true },
+  { key: 'workshop', label: 'Workshop and Maintenance', assistant: true },
+  { key: 'sheq', label: 'SHEQ', assistant: true },
+  { key: 'ict', label: 'ICT Operations', assistant: true },
+  { key: 'hr', label: 'HR & Payroll', assistant: true },
 ];
 const MODULE_KEYS = new Set(AI_MODULES.map((m) => m.key));
 
