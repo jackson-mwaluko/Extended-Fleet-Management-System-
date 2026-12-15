@@ -83,6 +83,9 @@ export function parseNetwork(entry) {
   const s = normalizeIp(entry);
   const [addr, bits, extra] = s.split('/');
   if (extra !== undefined) throw new Error(`"${entry}" is not a network address.`);
+  if (isPrivateIp(addr)) {
+    throw new Error(`"${entry}" is a private address inside a local network, which the server never sees. Use the public address shown by "Add this network".`);
+  }
   if (IPV4.test(addr)) {
     if (bits === undefined) return addr;
     const n = Number(bits);
@@ -113,6 +116,28 @@ export async function locationNetworks() {
   } catch {
     return {};
   }
+}
+
+const PRIVATE_NETWORKS = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16'];
+const isPrivateIp = (ip) => {
+  const a = normalizeIp(ip);
+  if (IPV4.test(a)) return PRIVATE_NETWORKS.some((n) => ipInNetwork(a, n));
+  return a === '::1' || /^(fc|fd|fe80)/.test(a);
+};
+const validIp = (ip) => { const a = normalizeIp(ip); return IPV4.test(a) || (a.includes(':') && IPV6.test(a)) ? a : null; };
+
+/**
+ * The visitor's public internet address. The host puts proxies in front of the
+ * app (Cloudflare, then its own load balancers on 10.x addresses), so req.ip is
+ * often a proxy: take Cloudflare's client header, else the nearest public
+ * address in X-Forwarded-For, else req.ip.
+ */
+export function clientIp(req) {
+  const cf = validIp(req.get?.('cf-connecting-ip'));
+  if (cf) return cf;
+  const chain = String(req.headers?.['x-forwarded-for'] || '').split(',').map(validIp).filter(Boolean);
+  for (let i = chain.length - 1; i >= 0; i -= 1) if (!isPrivateIp(chain[i])) return chain[i];
+  return normalizeIp(req.ip);
 }
 
 /** Check and save one location's networks (an empty list removes them). Returns the saved list. */

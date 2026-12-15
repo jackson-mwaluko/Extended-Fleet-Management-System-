@@ -9,7 +9,9 @@ import 'package:fleetops_mobile/features/attendance/attendance_data.dart';
 import 'package:fleetops_mobile/features/attendance/attendance_screens.dart';
 import 'package:fleetops_mobile/features/attendance/live_selfie.dart';
 import 'package:fleetops_mobile/features/notifications/notifications.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -26,6 +28,8 @@ class _FakeTools extends ClockTools {
   final GpsFix fix;
   final FaceVerdict face;
   final sent = <String>[];
+  int locationChecks = 0;
+  GpsFix? sentFix;
 
   Map<String, Object?>? liveness;
 
@@ -35,10 +39,14 @@ class _FakeTools extends ClockTools {
   @override
   Future<FaceVerdict> checkFace(XFile photo) async => face;
   @override
-  Future<GpsFix> locate() async => fix;
+  Future<GpsFix> locate() async {
+    locationChecks++;
+    return fix;
+  }
   @override
-  Future<Json> send(Session s, {required String type, required XFile selfie, required GpsFix fix, required Map<String, Object?> liveness}) async {
+  Future<Json> send(Session s, {required String type, required XFile selfie, required GpsFix? fix, required Map<String, Object?> liveness}) async {
     sent.add(type);
+    sentFix = fix;
     this.liveness = liveness;
     return {'location': {'name': 'Head Office', 'distance': 56}};
   }
@@ -52,7 +60,7 @@ Session _session() => Session(ApiClient(TokenStore()))
 
 final _office = {'id': 'loc1', 'name': 'Head Office', 'gpsLat': '-6.8', 'gpsLng': '39.28', 'radiusMeters': 200};
 
-Future<void> _pump(WidgetTester tester, _FakeTools tools, {Json? today}) async {
+Future<void> _pump(WidgetTester tester, _FakeTools tools, {Json? today, String? networkLocationName}) async {
   tester.view.physicalSize = const Size(1080, 2340);
   tester.view.devicePixelRatio = 2.75;
   addTearDown(tester.view.reset);
@@ -69,7 +77,7 @@ Future<void> _pump(WidgetTester tester, _FakeTools tools, {Json? today}) async {
             {'id': 'a9', 'workDate': '2026-12-09T00:00:00.000Z', 'status': 'PRESENT', 'clockIn': '2026-12-09T05:00:00.000Z', 'clockOut': '2026-12-09T14:05:00.000Z', 'workedHours': '8.58', 'overtimeHours': '0.58'},
           ]),
       myAttendanceSummaryProvider.overrideWith((ref) async => {'workingDays': 23}),
-      myAttendanceLocationsProvider.overrideWith((ref) async => [_office]),
+      myAttendanceLocationsProvider.overrideWith((ref) async => (places: [_office], networkLocationName: networkLocationName)),
     ],
     child: const MaterialApp(home: MyAttendanceScreen()),
   ));
@@ -85,6 +93,77 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('Android attendance location', () {
+    const channel = MethodChannel('flutter.baseflow.com/geolocator');
+    const gpsChannel = MethodChannel('fleetops/attendance_location');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+    void handlePosition(Future<Object> Function() position, {Object? gpsReading, Object? networkReading}) {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'isLocationServiceEnabled':
+            return true;
+          case 'checkPermission':
+            return 2; // While in use.
+          case 'getCurrentPosition':
+            return position();
+        }
+        throw MissingPluginException(call.method);
+      });
+      messenger.setMockMethodCallHandler(gpsChannel, (call) async {
+        expect(call.method, 'currentGpsPosition');
+        return (call.arguments as Map)['provider'] == 'network' ? networkReading : gpsReading;
+      });
+    }
+
+    Map<String, Object> reading(double accuracy, {int age = 0, bool mocked = false}) => {
+      'latitude': -6.8,
+      'longitude': 39.28,
+      'accuracy': accuracy,
+      'timestamp': DateTime.now().subtract(Duration(seconds: age)).millisecondsSinceEpoch,
+      'is_mocked': mocked,
+    };
+
+    tearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(gpsChannel, null);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    test('accepts a recent accurate reading returned by Android', () async {
+      handlePosition(() async => reading(12, age: 7), gpsReading: reading(8));
+
+      expect((await const ClockTools().locate()).accuracy, 12);
+    });
+
+    test('uses satellite GPS when the first provider fails or reports a rough reading', () async {
+      handlePosition(() async => throw PlatformException(code: 'LOCATION_UPDATE_FAILURE'), gpsReading: reading(18));
+      expect((await const ClockTools().locate()).accuracy, 18);
+
+      handlePosition(() async => reading(300), gpsReading: reading(18));
+      expect((await const ClockTools().locate()).accuracy, 18);
+    });
+
+    test('rejects stale and mocked GPS readings', () async {
+      handlePosition(() async => reading(10, age: 120), gpsReading: reading(10, age: 120));
+      await expectLater(const ClockTools().locate(), throwsA(isA<ClockProblem>()));
+
+      handlePosition(() async => reading(10, mocked: true), gpsReading: reading(8));
+      await expectLater(const ClockTools().locate(), throwsA(isA<ClockProblem>()));
+    });
+
+    test('falls back to the network position when GPS has no signal indoors', () async {
+      handlePosition(() async => throw PlatformException(code: 'LOCATION_UPDATE_FAILURE'), networkReading: reading(40));
+      expect((await const ClockTools().locate()).accuracy, 40);
+
+      handlePosition(() async => throw PlatformException(code: 'LOCATION_UPDATE_FAILURE'));
+      await expectLater(const ClockTools().locate(), throwsA(isA<ClockProblem>()));
+    });
+  });
+
   test('distance and the nearest approved place', () {
     expect(distanceMeters(-6.8, 39.28, -6.801, 39.28).round(), 111);
     expect(nearestPlace([_office], -6.8005, 39.28)!.inside, isTrue);
@@ -140,7 +219,35 @@ void main() {
     await tester.tap(find.text('Confirm clock in'));
     await _settle(tester);
     expect(tools.sent, ['CLOCK_IN']);
+    expect(tools.sentFix, same(tools.fix));
+    expect(tools.locationChecks, 2);
     expect(tools.liveness, containsPair('passed', true));
+  });
+
+  testWidgets('uses a server-approved office network without requiring GPS', (tester) async {
+    final tools = _FakeTools(fix: const GpsFix(-6.816, 39.28, 1800));
+    await _pump(tester, tools, networkLocationName: 'Head Office');
+    await tester.tap(find.text('Clock in'));
+    await _settle(tester);
+    expect(find.text('At Head Office · Approved office network'), findsOneWidget);
+
+    await tester.tap(find.text('Take selfie'));
+    await _settle(tester);
+    await tester.tap(find.text('Confirm clock in'));
+    await _settle(tester);
+    expect(tools.sent, ['CLOCK_IN']);
+    expect(tools.sentFix, isNull);
+    expect(tools.locationChecks, 0);
+  });
+
+  testWidgets('reports poor GPS accuracy before showing a distance to the office', (tester) async {
+    final tools = _FakeTools(fix: const GpsFix(-6.816, 39.28, 1800));
+    await _pump(tester, tools);
+    await tester.tap(find.text('Clock in'));
+    await _settle(tester);
+    expect(find.textContaining('GPS accuracy ±1.8 km'), findsOneWidget);
+    expect(find.textContaining('from Head Office'), findsNothing);
+    expect(find.text('Take selfie'), findsNothing);
   });
 
   testWidgets('never takes attendance away from the approved place', (tester) async {

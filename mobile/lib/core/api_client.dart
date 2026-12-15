@@ -418,7 +418,7 @@ class ApiClient {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.connectionError:
-        return ApiException('No connection to FleetOps. Check your network and try again.');
+        return ApiException('Could not reach the FleetOps server. Please try again in a moment.');
       default:
         return ApiException(status == null ? 'Something went wrong. Please try again.' : 'Request failed ($status)', status: status);
     }

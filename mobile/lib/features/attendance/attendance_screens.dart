@@ -208,6 +208,7 @@ class _ClockSheetState extends ConsumerState<ClockSheet> {
   String? _problem;
   GpsFix? _fix;
   NearestPlace? _place;
+  String? _networkLocationName;
   XFile? _selfie;
   Uint8List? _bytes;
   Map<String, Object?>? _liveness;
@@ -220,29 +221,45 @@ class _ClockSheetState extends ConsumerState<ClockSheet> {
 
   Future<void> _locate() async {
     final tr = ref.read(trProvider);
-    setState(() { _step = _Step.locating; _problem = null; _place = null; });
+    setState(() {
+      _step = _Step.locating;
+      _problem = null;
+      _place = null;
+      _fix = null;
+      _networkLocationName = null;
+    });
     try {
-      final tools = ref.read(clockToolsProvider);
-      final fix = await tools.locate();
-      final locations = await ref.read(myAttendanceLocationsProvider.future);
+      final locations = await ref.refresh(myAttendanceLocationsProvider.future);
       if (!mounted) return;
-      if (locations.isEmpty) {
+      if (locations.networkLocationName != null) {
+        setState(() {
+          _networkLocationName = locations.networkLocationName;
+          _step = _Step.ready;
+        });
+        return;
+      }
+      if (locations.places.isEmpty) {
         setState(() { _problem = tr('HR has not set up an attendance location yet, so attendance cannot be recorded. Contact HR.'); _step = _Step.blocked; });
         return;
       }
-      final place = nearestPlace(locations, fix.lat, fix.lng);
+      final fix = await ref.read(clockToolsProvider).locate();
+      if (!mounted) return;
+      if (!fix.isPrecise) {
+        setState(() {
+          _problem = _impreciseLocation(fix);
+          _step = _Step.blocked;
+        });
+        return;
+      }
+      final place = nearestPlace(locations.places, fix.lat, fix.lng);
       setState(() { _fix = fix; _place = place; });
       if (place == null || !place.inside) {
         setState(() {
           _problem = place == null
               ? tr('HR has not set up an attendance location yet, so attendance cannot be recorded. Contact HR.')
-              : '${tr('You are')} ${formatDistance(place.distance)} ${tr('from')} ${place.name}. ${tr('Clock in and out only from an approved location')} (${place.radius} m).';
+              : '${tr('You are')} ${formatDistance(place.distance)} ${tr('from')} ${place.name} (GPS ±${formatDistance(fix.accuracy)}). ${tr('Clock in and out only from an approved location')} (${place.radius} m).';
           _step = _Step.blocked;
         });
-        return;
-      }
-      if (fix.accuracy > 150) {
-        setState(() { _problem = tr('Your location is not precise enough. Turn on precise location or move to an open area and try again.'); _step = _Step.blocked; });
         return;
       }
       setState(() => _step = _Step.ready);
@@ -251,6 +268,11 @@ class _ClockSheetState extends ConsumerState<ClockSheet> {
     } on ApiException catch (e) {
       if (mounted) setState(() { _problem = e.message; _step = _Step.blocked; });
     }
+  }
+
+  String _impreciseLocation(GpsFix fix) {
+    final tr = ref.read(trProvider);
+    return '${tr('GPS accuracy')} ±${formatDistance(fix.accuracy)}. ${tr('Your location is not precise enough. Turn on precise location or move to an open area and try again.')}';
   }
 
   Future<void> _takeSelfie() async {
@@ -279,14 +301,16 @@ class _ClockSheetState extends ConsumerState<ClockSheet> {
     final tools = ref.read(clockToolsProvider);
     setState(() { _step = _Step.sending; _problem = null; });
     try {
-      // A fresh position at the moment of sending.
-      final fix = await tools.locate().catchError((_) => _fix!);
+      // The server verifies the office network again when it receives the punch.
+      final fix = _networkLocationName == null ? await tools.locate() : null;
+      if (!mounted) return;
+      if (fix != null && !fix.isPrecise) throw ClockProblem(_impreciseLocation(fix));
       final result = await tools.send(ref.read(sessionProvider), type: widget.type, selfie: _selfie!, fix: fix, liveness: _liveness ?? const {});
       if (mounted) Navigator.of(context).pop(result);
     } on ApiException catch (e) {
       if (mounted) setState(() { _problem = e.message; _step = _Step.review; });
     } on ClockProblem catch (e) {
-      if (mounted) setState(() { _problem = e.message; _step = _Step.review; });
+      if (mounted) setState(() { _problem = ref.read(trProvider)(e.message); _step = _Step.review; });
     }
   }
 
@@ -294,7 +318,13 @@ class _ClockSheetState extends ConsumerState<ClockSheet> {
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
     final title = tr(widget.type == 'CLOCK_OUT' ? 'Clock out' : 'Clock in');
-    final ok = _place?.inside == true && _step != _Step.blocked;
+    final networkName = _networkLocationName;
+    final ok = (networkName != null || _place?.inside == true) && _step != _Step.blocked;
+    final locationLabel = networkName != null
+        ? '${tr('At')} $networkName · ${tr('Approved office network')}'
+        : _place != null && _fix != null
+            ? '${tr('At')} ${_place!.name} · ${formatDistance(_place!.distance)} (±${formatDistance(_fix!.accuracy)})'
+            : '';
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -312,8 +342,8 @@ class _ClockSheetState extends ConsumerState<ClockSheet> {
               _step == _Step.locating
                   ? tr('Checking your location…')
                   : ok
-                      ? '${tr('At')} ${_place!.name} · ${formatDistance(_place!.distance)}${_fix != null ? ' (±${_fix!.accuracy.round()} m)' : ''}'
-                      : tr('Not at an approved location'),
+                      ? locationLabel
+                      : tr('Location check needs attention'),
               key: const Key('clock-location'),
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),

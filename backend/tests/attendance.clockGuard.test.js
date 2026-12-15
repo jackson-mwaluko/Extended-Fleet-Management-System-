@@ -26,7 +26,7 @@ import prisma from '../src/config/prisma.js';
 import { logActivity } from '../src/utils/activity.js';
 import { storePrivateFile } from '../src/services/storage.service.js';
 import {
-  distanceMeters, nearestLocation, photoType, parseNetwork, ipInNetwork, checkLiveness, saveLocationNetworks,
+  distanceMeters, nearestLocation, photoType, parseNetwork, ipInNetwork, clientIp, checkLiveness, saveLocationNetworks,
 } from '../src/services/attendance/clockGuard.service.js';
 import { punch, punchSelfie } from '../src/controllers/attendance/attendanceController.js';
 import { locationData } from '../src/controllers/attendance/configController.js';
@@ -153,12 +153,22 @@ describe('attendance location settings', () => {
 });
 
 describe('office networks and liveness', () => {
+  it('finds the visitor address behind the host proxies', () => {
+    const req = (headers, ip = '10.197.204.123') => ({ ip, headers, get: (h) => headers[h] });
+    expect(clientIp(req({ 'cf-connecting-ip': '102.205.248.196', 'x-forwarded-for': '102.205.248.196, 10.197.204.123' }))).toBe('102.205.248.196');
+    expect(clientIp(req({ 'x-forwarded-for': '102.205.248.196, 10.197.204.123, 10.0.0.4' }))).toBe('102.205.248.196');
+    expect(clientIp(req({ 'x-forwarded-for': '1.2.3.4, 102.205.248.196, 10.0.0.4' }))).toBe('102.205.248.196');
+    expect(clientIp(req({}, '::ffff:41.59.10.20'))).toBe('41.59.10.20');
+  });
+
   it('reads addresses and ranges', () => {
     expect(parseNetwork(' 41.59.10.20 ')).toBe('41.59.10.20');
     expect(parseNetwork('41.59.10.0/24')).toBe('41.59.10.0/24');
     expect(parseNetwork('2001:db8::1')).toBe('2001:db8::1');
     expect(() => parseNetwork('41.59.0.0/8')).toThrow(/16 to \/32/);
     expect(() => parseNetwork('office wifi')).toThrow(/not a network/);
+    expect(() => parseNetwork('10.197.204.123')).toThrow(/private address/);
+    expect(() => parseNetwork('192.168.1.0/24')).toThrow(/private address/);
     expect(ipInNetwork('41.59.10.200', '41.59.10.0/24')).toBe(true);
     expect(ipInNetwork('41.59.11.1', '41.59.10.0/24')).toBe(false);
     expect(ipInNetwork('::ffff:41.59.10.20', '41.59.10.20')).toBe(true);

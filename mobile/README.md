@@ -7,10 +7,10 @@ Flutter app for the FleetOps backend in `../backend`. One app, role-based: each 
 ```bash
 cd mobile
 flutter pub get
-# Android emulator → backend on the host machine (default)
+# Use the production FleetOps backend (default)
 flutter run
-# Any other backend
-flutter run --dart-define=API_URL=https://fleet.example.com/api
+# Use a backend running on the host from the Android emulator
+flutter run --dart-define=API_URL=http://10.0.2.2:4000/api
 ```
 
 Debug builds allow plain HTTP for local development. Release builds require HTTPS.

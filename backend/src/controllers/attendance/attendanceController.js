@@ -9,7 +9,7 @@ import { computeAndUpsert, startOfDay, resolveShift } from '../../services/atten
 import { roleHasPermission } from '../../config/permissions.js';
 import * as corr from '../../services/attendance/correction.service.js';
 import {
-  GUARDED_PUNCHES, ClockRefused, checkSelfie, checkLocation, checkLiveness, companyLocations, locationNetworks, networkLocation, normalizeIp,
+  GUARDED_PUNCHES, ClockRefused, checkSelfie, checkLocation, checkLiveness, companyLocations, locationNetworks, networkLocation, normalizeIp, clientIp,
 } from '../../services/attendance/clockGuard.service.js';
 import { storePrivateFile, readPrivateFile } from '../../services/storage.service.js';
 import { syncAttendanceToPayroll, buildTimesheet } from '../../services/attendance/payrollSync.service.js';
@@ -133,7 +133,7 @@ export const punch = asyncHandler(async (req, res) => {
   if (GUARDED_PUNCHES.includes(type)) {
     try {
       const ext = checkSelfie(req.file);
-      guard = await checkLocation(emp.companyId, req.body, { ip: req.ip });
+      guard = await checkLocation(emp.companyId, req.body, { ip: clientIp(req) });
       guard.liveness = checkLiveness(req.body.liveness);
       const stored = await storePrivateFile({ bucket: 'hr-document', buffer: req.file.buffer, originalName: `selfie-${emp.id}-${type.toLowerCase()}.${ext}`, mimeType: req.file.mimetype || `image/${ext === 'jpg' ? 'jpeg' : ext}` });
       selfieKey = stored.key;
@@ -156,7 +156,7 @@ export const punch = asyncHandler(async (req, res) => {
       raw: guard ? {
         selfieKey, distanceMeters: guard.distance, accuracy: guard.accuracy, locationName: guard.location.name,
         faceScore: req.body.faceScore != null ? Number(req.body.faceScore) : null,
-        method: guard.method, liveness: guard.liveness, ...(guard.method === 'NETWORK' ? { ip: normalizeIp(req.ip) } : {}),
+        method: guard.method, liveness: guard.liveness, ...(guard.method === 'NETWORK' ? { ip: clientIp(req) } : {}),
       } : undefined,
     },
   });
@@ -170,7 +170,7 @@ export const myLocations = asyncHandler(async (req, res) => {
   const emp = await selfEmployee(req);
   const all = await companyLocations(emp.companyId);
   // `network` says whether this connection is one of the office networks, so a computer without GPS can still clock in there.
-  const onNetwork = networkLocation(all, await locationNetworks(), normalizeIp(req.ip));
+  const onNetwork = networkLocation(all, await locationNetworks(), clientIp(req));
   res.json({
     success: true,
     data: all.filter((l) => l.gpsLat != null && l.gpsLng != null),
@@ -180,7 +180,7 @@ export const myLocations = asyncHandler(async (req, res) => {
 
 // GET /attendance/network/mine — this connection's address, for HR to register an office network.
 export const myNetwork = asyncHandler(async (req, res) => {
-  ok(res, { ip: normalizeIp(req.ip) || null });
+  ok(res, { ip: clientIp(req) || null });
 });
 
 /* ── Punches and selfies (supervisors / HR) ───────────── */

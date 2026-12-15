@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -15,8 +17,8 @@ import '../../core/session.dart';
 
 /// Attendance on the phone: the in-app HR module's attendance API, the same
 /// one the web My Attendance page uses. Clock in and clock out need a live
-/// selfie with one face and a GPS position inside a location HR set up; the
-/// server checks both again and records nothing if either fails.
+/// selfie with one face and either GPS within an HR-approved location or an
+/// approved office network. The server verifies the selfie and location.
 
 extension AttendanceAccess on Session {
   bool get attendanceOn => moduleOn('hr') && hrCan('attendance.self.view');
@@ -53,9 +55,12 @@ final myAttendanceSummaryProvider = FutureProvider.autoDispose<Json>((ref) async
 });
 
 /// Where I may clock in and out.
-final myAttendanceLocationsProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
+typedef AttendanceLocations = ({List<Json> places, String? networkLocationName});
+
+final myAttendanceLocationsProvider = FutureProvider.autoDispose<AttendanceLocations>((ref) async {
   ref.watch(actingCompanyProvider);
-  return asJsonList(await ref.watch(apiProvider).get('/attendance/locations/mine', cache: false));
+  final response = await ref.watch(apiProvider).getRaw('/attendance/locations/mine', cache: false);
+  return (places: asJsonList(response['data']), networkLocationName: response.obj('network')?.str('locationName'));
 });
 
 /// Where today stands.
@@ -124,9 +129,13 @@ FaceVerdict judgeFaces(List<Rect> faces, double imageWidth) {
 
 class GpsFix {
   const GpsFix(this.lat, this.lng, this.accuracy);
+  // The backend uses the same limit for GPS attendance.
+  static const maxAccuracy = 150;
   final double lat;
   final double lng;
   final double accuracy;
+
+  bool get isPrecise => accuracy <= maxAccuracy;
 }
 
 class ClockProblem implements Exception {
@@ -165,29 +174,56 @@ class ClockTools {
     if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
       throw const ClockProblem('Location is blocked for this app. Allow location in the phone settings, then try again.');
     }
-    try {
-      final p = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 20)),
-      );
-      // A position from a fake-GPS app is never accepted.
-      if (p.isMocked) throw const ClockProblem('Fake location apps are not allowed. Turn them off to record attendance.');
-      return GpsFix(p.latitude, p.longitude, p.accuracy);
-    } on ClockProblem {
-      rethrow;
-    } catch (_) {
-      throw const ClockProblem('Your location could not be found. Move to an open area and try again.');
-    }
+    final first = await _readFix(() => Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 15)),
+    ));
+    if (first != null && first.accuracy <= 30) return first;
+
+    // Ask for satellite GPS on Android when the combined location estimate is rough or unavailable.
+    final android = defaultTargetPlatform == TargetPlatform.android;
+    var retry = await _readFix(android
+        ? () => _androidPosition('gps')
+        : () => Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 14)),
+            ));
+    // Indoors satellite GPS often gets no signal: fall back to the Wi-Fi/cell network position.
+    if (android && retry == null && first == null) retry = await _readFix(() => _androidPosition('network'));
+    if (retry != null && (first == null || retry.accuracy < first.accuracy)) return retry;
+    if (first != null) return first;
+    throw const ClockProblem('Your phone could not find your location. Move near a window or outside, check that the phone date and time are set automatically, then try again.');
   }
 
-  /// Sends the punch with the selfie and position.
-  Future<Json> send(Session s, {required String type, required XFile selfie, required GpsFix fix, required Map<String, Object?> liveness}) async {
+  Future<Position?> _androidPosition(String provider) async {
+    const channel = MethodChannel('fleetops/attendance_location');
+    final data = await channel.invokeMapMethod<String, dynamic>('currentGpsPosition', {'provider': provider});
+    return data == null ? null : Position.fromMap(data);
+  }
+
+  Future<GpsFix?> _readFix(Future<Position?> Function() read) async {
+    final Position? position;
+    try {
+      position = await read();
+    } catch (_) {
+      return null;
+    }
+    if (position == null) return null;
+    if (position.isMocked) throw const ClockProblem('Fake location apps are not allowed. Turn them off to record attendance.');
+    final age = DateTime.now().difference(position.timestamp);
+    if (age > const Duration(seconds: 30) || !position.accuracy.isFinite || position.accuracy <= 0) return null;
+    return GpsFix(position.latitude, position.longitude, position.accuracy);
+  }
+
+  /// Sends the punch with the selfie and a GPS position when one is required.
+  Future<Json> send(Session s, {required String type, required XFile selfie, required GpsFix? fix, required Map<String, Object?> liveness}) async {
     final form = FormData.fromMap({
       'liveness': jsonEncode(liveness),
       'type': type,
       'source': 'MOBILE',
-      'gpsLat': fix.lat.toStringAsFixed(7),
-      'gpsLng': fix.lng.toStringAsFixed(7),
-      'gpsAccuracy': fix.accuracy.round().toString(),
+      if (fix != null) ...{
+        'gpsLat': fix.lat.toStringAsFixed(7),
+        'gpsLng': fix.lng.toStringAsFixed(7),
+        'gpsAccuracy': fix.accuracy.round().toString(),
+      },
       'selfie': MultipartFile.fromBytes(await selfie.readAsBytes(), filename: 'selfie.jpg', contentType: DioMediaType('image', 'jpeg')),
     });
     return asJson(await s.api.post('/attendance/punch', form));
