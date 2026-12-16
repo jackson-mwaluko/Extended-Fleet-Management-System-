@@ -154,7 +154,7 @@ export const forecast = asyncHandler(async (req, res) => {
 /** GET/PUT /finance/payment-posting : which accounts each payment category posts to. */
 export const getPosting = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req, req.query.companyId);
-  res.json({ success: true, data: { companyId, categories: PAYMENT_CATEGORIES.map((c) => ({ ...c, sides: SIDES(c) })), accounts: POSTING_KEYS.filter(([k]) => !k.startsWith('CASH')).map(([key, label]) => ({ key, label })), posting: await postingMap(companyId) } });
+  res.json({ success: true, data: { companyId, categories: PAYMENT_CATEGORIES.filter((c) => !c.transfer).map((c) => ({ ...c, sides: SIDES(c) })), accounts: POSTING_KEYS.filter(([k]) => !k.startsWith('CASH')).map(([key, label]) => ({ key, label })), posting: await postingMap(companyId) } });
 });
 
 export const putPosting = asyncHandler(async (req, res) => {

@@ -246,6 +246,7 @@ function flowSource(key) {
   if (k === 'TAX_OUTPUT' || k === 'INCOME_TAX_PAYABLE' || k === 'INCOME_TAX_EXPENSE') return 'Tax paid';
   if (k === 'FIXED_ASSETS') return 'Fixed assets bought or sold';
   if (k === 'LOANS_PAYABLE' || k === 'FINANCE_COSTS') return 'Loans and interest';
+  if (k === 'INTERCOMPANY') return 'Intercompany funding';
   if (k === 'SHARE_CAPITAL' || k === 'RETAINED_EARNINGS') return 'Capital from or to owners';
   return 'Other receipts and payments';
 }

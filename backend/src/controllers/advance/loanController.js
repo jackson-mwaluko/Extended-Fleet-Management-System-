@@ -5,6 +5,7 @@ import { logActivity } from '../../utils/activity.js';
 import { notify } from '../../services/notification.service.js';
 import { buildListWorkbook, firstCompanyName, sendWorkbook } from '../../utils/exporter.js';
 import * as svc from '../../services/advance/loan.service.js';
+import { treasuryOn } from '../../services/treasury/access.js';
 
 const ok = (res, data, meta) => res.json({ success: true, data, ...(meta ? { meta } : {}) });
 const num = (v) => (v == null ? 0 : Number(v));
@@ -61,6 +62,8 @@ export const decide = asyncHandler(async (req, res) => {
 });
 
 export const disburse = asyncHandler(async (req, res) => {
+  const loan = await prisma.employeeLoan.findUnique({ where: { id: req.params.id }, select: { companyId: true } });
+  if (await treasuryOn(loan?.companyId)) throw Object.assign(new Error('Treasury pays out this company\'s loans. The approved loan is waiting in the Treasury queue.'), { status: 409, statusCode: 409 });
   const result = await svc.disburseLoan(req.params.id, req.user.id, req.body);
   await logActivity({ userId: req.user.id, action: 'LOAN_DISBURSE', entity: 'EmployeeLoan', entityId: req.params.id });
   const l = await prisma.employeeLoan.findUnique({ where: { id: req.params.id }, include: { employee: { select: { userId: true } } } });

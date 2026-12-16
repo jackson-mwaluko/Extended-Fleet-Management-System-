@@ -1,5 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Box, Card, Checkbox, FormControlLabel, Tabs, Tab, Button, Stack, TextField, MenuItem, DialogContent, Grid, Chip, Table, TableHead, TableRow, TableCell, TableBody, Typography } from '@mui/material';
+import { isModuleEnabled } from '../../utils/moduleAccess.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import { api } from '../../api/client.js';
@@ -12,6 +14,8 @@ import { pageSx, PageHero } from './_ui.jsx';
 import { ApprovalButtons, stamp } from '../../components/approvals/ApprovalChain.jsx';
 
 export default function Finance() {
+  // With the Treasury module on, Treasury pays approved trip expenses and allowances from its queue.
+  const treasuryPays = isModuleEnabled(useAuth().moduleVisibility, 'treasury');
   const { toast } = useToast();
   const ask = usePrompt();
   const { can } = useFleetPermissions();
@@ -84,7 +88,8 @@ export default function Finance() {
       {/* Trip expenses follow their approval chain: only the level it waits for (or an emergency approver) sees the buttons. */}
       {kind === 'expenses' && row.chain && <ApprovalButtons item={{ ...row.chain, id: row.id }} onDone={load} />}
       {kind === 'earnings' && (can('fleet.mileage.review') || can('fleet.mileage.approve')) && nextApproval(row.status).map((s) => <Button key={s} size="small" color={s === 'REJECTED' ? 'error' : 'inherit'} onClick={() => transition(kind, row.id, s)}>{pretty(s)}</Button>)}
-      {can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.approve`) && row.status === 'APPROVED' && !row.paymentRequestId && <Button size="small" variant="contained" onClick={() => pay(kind, row.id)}>Pay</Button>}
+      {can(`fleet.${kind === 'earnings' ? 'mileage' : 'expense'}.approve`) && row.status === 'APPROVED' && !row.paymentRequestId && !treasuryPays && <Button size="small" variant="contained" onClick={() => pay(kind, row.id)}>Pay</Button>}
+      {row.status === 'APPROVED' && treasuryPays && (kind !== 'earnings' || row.payVia !== 'PAYROLL') && <Chip size="small" variant="outlined" label="Treasury pays" />}
       {row.paymentRequestId && <Chip size="small" color="success" label="In Treasury" />}
       {kind === 'expenses' && EDITABLE.includes(row.status) && can('fleet.expense.submit') && <Button size="small" onClick={() => editExpense(row)}>Edit</Button>}
     </Stack>

@@ -11,7 +11,8 @@ import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, FormControlLabel, Grid, IconButton, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DocPageIcon from '@mui/icons-material/HistoryEduOutlined';
+import { DocumentHeader, DocumentWorkspace, documentDialogSx } from '../../components/docCentre/documentLayout.jsx';
 import ArrowUpIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownIcon from '@mui/icons-material/ArrowDownward';
 import CloseIcon from '@mui/icons-material/Close';
@@ -22,7 +23,6 @@ import VerifiedIcon from '@mui/icons-material/VerifiedOutlined';
 import WarningIcon from '@mui/icons-material/ReportProblemOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { TYPE } from '../../theme/typeScale.js';
 import {
   ACTION_LABEL, AuthImage, EVENT_LABEL, IdentityFields, PdfPages, PersonPicker, SIGNER_COLOURS, STEP_STATUS, StatusChip, downloadPdf, errorText, identityReady, pretty,
 } from '../../components/docCentre/docUi.jsx';
@@ -59,34 +59,38 @@ export default function DocumentPage() {
   const fileBase = `/doc-centre/documents/${doc.id}/file`;
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'flex-start' }} spacing={1.5}>
-        <Box sx={{ minWidth: 0 }}>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre')} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>Document Centre</Button>
-          <Typography variant="overline" color="text.secondary" fontWeight={800} sx={{ display: 'block' }}>{doc.number} · {doc.company?.name}</Typography>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>{doc.title}</Typography>
-          <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-            <StatusChip status={doc.status} />
-            <Chip size="small" variant="outlined" label={pretty(doc.category)} />
-            {doc.priority !== 'NORMAL' && <Chip size="small" color={doc.priority === 'URGENT' ? 'error' : 'default'} variant="outlined" label={`${pretty(doc.priority)} priority`} />}
-            {doc.deadline && <Chip size="small" color={doc.overdue ? 'error' : 'default'} variant={doc.overdue ? 'filled' : 'outlined'} label={`${doc.overdue ? 'Overdue: was due' : 'Due'} ${when(doc.deadline)}`} />}
-            {doc.confidential && <Chip size="small" variant="outlined" label="Confidential" />}
-            <Chip size="small" variant="outlined" label={`From ${doc.requester}`} />
-          </Stack>
-        </Box>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          {completed && !doc.disposedAt && <Button variant="contained" disableElevation startIcon={<DownloadIcon />} sx={{ textTransform: 'none', fontWeight: 800 }}
-            onClick={() => downloadPdf(`${fileBase}?version=final&download=1`, `${doc.number}-signed.pdf`).catch(() => toast.error('Download failed'))}>Signed PDF</Button>}
-          {doc.me.canRemind && <Button variant="outlined" sx={{ textTransform: 'none' }} onClick={async () => {
-            try { const r = await api.post(`/doc-centre/documents/${doc.id}/remind`, {}, { _silent: true }); toast.success(`Reminder sent to ${r.data.data.reminded} ${r.data.data.reminded === 1 ? 'person' : 'people'}.`); load(); } catch (e) { toast.error(errorText(e, 'Could not send a reminder.')); }
-          }}>Send reminder</Button>}
-          {doc.me.canCancel && !doc.me.canEdit && <Button color="error" sx={{ textTransform: 'none' }} onClick={() => setDialog('cancel')}>Cancel request</Button>}
+    <DocumentWorkspace>
+      <DocumentHeader icon={DocPageIcon} title={doc.title}
+        onBack={() => navigate('/doc-centre')}
+        reference={<>{doc.number} · {doc.company?.name}</>}
+        actions={(
+          <>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              {completed && !doc.disposedAt && <Button variant="contained" disableElevation startIcon={<DownloadIcon />} sx={{ textTransform: 'none', fontWeight: 800 }}
+                onClick={() => downloadPdf(`${fileBase}?version=final&download=1`, `${doc.number}-signed.pdf`).catch(() => toast.error('Download failed'))}>Signed PDF</Button>}
+              {doc.me.canRemind && <Button variant="outlined" sx={{ textTransform: 'none' }} onClick={async () => {
+                try { const r = await api.post(`/doc-centre/documents/${doc.id}/remind`, {}, { _silent: true }); toast.success(`Reminder sent to ${r.data.data.reminded} ${r.data.data.reminded === 1 ? 'person' : 'people'}.`); load(); } catch (e) { toast.error(errorText(e, 'Could not send a reminder.')); }
+              }}>Send reminder</Button>}
+              {doc.me.canCancel && !doc.me.canEdit && <Button color="error" sx={{ textTransform: 'none' }} onClick={() => setDialog('cancel')}>Cancel request</Button>}
+            </Stack>
+          </>
+        )}>
+        <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+          <StatusChip status={doc.status} />
+          <Chip size="small" variant="outlined" label={pretty(doc.category)} />
+          {doc.priority !== 'NORMAL' && <Chip size="small" color={doc.priority === 'URGENT' ? 'error' : 'default'} variant="outlined" label={`${pretty(doc.priority)} priority`} />}
+          {doc.deadline && <Chip size="small" color={doc.overdue ? 'error' : 'default'} variant={doc.overdue ? 'filled' : 'outlined'} label={`${doc.overdue ? 'Overdue: was due' : 'Due'} ${when(doc.deadline)}`} />}
+          {doc.confidential && <Chip size="small" variant="outlined" label="Confidential" />}
+          <Chip size="small" variant="outlined" label={`From ${doc.requester}`} />
         </Stack>
-      </Stack>
+      </DocumentHeader>
 
       {doc.me.step && (
-        <Alert severity="warning" icon={false} sx={{ alignItems: 'center' }} action={(
-          <Stack direction="row" spacing={1}>
+        <Alert severity="warning" icon={false} sx={{
+          alignItems: { xs: 'flex-start', sm: 'center' }, flexDirection: { xs: 'column', sm: 'row' },
+          '& .MuiAlert-action': { ml: { xs: 0, sm: 'auto' }, pl: { xs: 0, sm: 1 }, py: { xs: 0.5, sm: 0 } },
+        }} action={(
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button variant="contained" disableElevation color="primary" onClick={() => setDialog('sign')} sx={{ textTransform: 'none', fontWeight: 800 }}>{ACTION_LABEL[doc.me.step.action]}</Button>
             <Button color="inherit" onClick={() => setDialog('return')} sx={{ textTransform: 'none' }}>Return</Button>
             <Button color="error" onClick={() => setDialog('reject')} sx={{ textTransform: 'none' }}>Reject</Button>
@@ -128,7 +132,7 @@ export default function DocumentPage() {
       {(dialog === 'return' || dialog === 'reject' || dialog === 'cancel') && (
         <DecisionDialog kind={dialog} doc={doc} hasPin={!!options?.hasPin} onClose={() => setDialog(null)} onDone={(d) => { setDialog(null); refresh(d); }} />
       )}
-    </Stack>
+    </DocumentWorkspace>
   );
 }
 
@@ -248,7 +252,7 @@ function SignDialog({ doc, hasPin, onClose, onDone }) {
   };
 
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>{ACTION_LABEL[step.action]}: {doc.title}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 0.5 }}>
@@ -310,7 +314,7 @@ function DecisionDialog({ kind, doc, hasPin, onClose, onDone }) {
     } catch (e) { setError(errorText(e, 'That did not work.')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>{d.title}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 0.5 }}>

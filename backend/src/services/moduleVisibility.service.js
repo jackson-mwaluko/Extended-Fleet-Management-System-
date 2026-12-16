@@ -2,9 +2,9 @@ import prisma from '../config/prisma.js';
 import { cached, invalidate } from '../utils/ttlCache.js';
 
 // Retired product modules — kept for route/API guards but never enabled in UI.
-export const RETIRED_MODULE_KEYS = ['treasury'];
+export const RETIRED_MODULE_KEYS = [];
 
-export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'stores', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr', 'documents'];
+export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'stores', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr', 'documents', 'treasury'];
 
 // Stores & Procurement used to be part of Workshop: until a company (or the product
 // default) sets it, it follows Workshop, so nobody loses Stores when it became a module.
@@ -12,7 +12,8 @@ export const FOLLOWS_MODULE = { stores: 'workshop' };
 
 // Modules a company must opt into: missing settings mean OFF, not on.
 // 'hr' is the in-app HR & Payroll module, still being rolled out.
-export const OPT_IN_MODULE_KEYS = new Set(['hr']);
+// 'treasury' moves payment execution from Finance to Treasury: on company by company.
+export const OPT_IN_MODULE_KEYS = new Set(['hr', 'treasury']);
 
 export const moduleSettingKey = (moduleKey, companyId = null) => companyId
   ? `company.${companyId}.module.${moduleKey}.enabled`

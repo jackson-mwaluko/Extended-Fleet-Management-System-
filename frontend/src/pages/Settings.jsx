@@ -44,6 +44,7 @@ import MyPreferences from '../components/settings/MyPreferences.jsx';
 import { useI18n } from '../context/I18nContext.jsx';
 import { fleetDriverText } from '../i18n/fleetDriverCopy.js';
 import HistoryEduIcon from '@mui/icons-material/HistoryEduOutlined';
+import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
 import {
   SettingsSection, SettingsTabShell, SettingsIconBadge, settingsPageSx, settingsPanelGrey,
 } from './settings/_ui.jsx';
@@ -58,6 +59,7 @@ const MODULE_ICONS = {
   finance: QueryStatsIcon,
   fx: CurrencyExchangeIcon,
   documents: HistoryEduIcon,
+  treasury: AccountBalanceWalletIcon,
 };
 
 const PRESETS = [

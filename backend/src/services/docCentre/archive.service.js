@@ -45,7 +45,7 @@ export function keepUntil(from, years) {
 }
 
 export async function listRules(user) {
-  const scope = await companyScopeWhere(user, 'companyId');
+  const scope = await companyScopeWhere(user, 'companyId', null, { includeShared: false });
   const rules = await prisma.retentionRule.findMany({ where: { OR: [scope, { companyId: null }] }, orderBy: [{ kind: 'asc' }, { category: 'asc' }] });
   return { rules, defaults: DEFAULT_YEARS, canManage: isSuper(user) };
 }
@@ -72,7 +72,7 @@ export async function removeRule(req, id) {
 
 async function signedWhere(user) {
   if (OVERSEERS.includes(ownRole(user))) {
-    const scope = await companyScopeWhere(user, 'companyId');
+    const scope = await companyScopeWhere(user, 'companyId', null, { includeShared: false });
     return { OR: [involves(user.id), { AND: [scope, isSuper(user) ? {} : { confidential: false }] }] };
   }
   return involves(user.id);
@@ -80,7 +80,7 @@ async function signedWhere(user) {
 
 async function correspondenceWhere(user) {
   if (!isRegistry(user)) return involvedWhere(user.id);
-  const scope = await companyScopeWhere(user, 'companyId');
+  const scope = await companyScopeWhere(user, 'companyId', null, { includeShared: false });
   return { OR: [involvedWhere(user.id), { AND: [scope, isSuper(user) ? {} : { confidential: false }] }] };
 }
 

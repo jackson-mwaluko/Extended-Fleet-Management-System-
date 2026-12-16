@@ -75,6 +75,10 @@ describe.skipIf(!enabled)('local Finance integration', () => {
     app.use(modules[3].errorHandler);
     http = request(app);
     await prisma.company.createMany({ data: [{ id: companyId, name: `${prefix} Company` }, { id: otherCompanyId, name: `${prefix} Other Company` }] });
+    // This suite exercises Finance's direct payment path, independently of the product default.
+    await prisma.setting.createMany({ data: [companyId, otherCompanyId].map((id) => ({
+      key: `company.${id}.module.treasury.enabled`, value: 'false',
+    })) });
     await prisma.user.createMany({ data: [
       { id: actors.manager, role: 'FINANCE_MANAGER', companyId },
       { id: actors.officer, role: 'FINANCE_OFFICER', companyId },

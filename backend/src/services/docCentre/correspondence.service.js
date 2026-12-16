@@ -361,7 +361,7 @@ async function visibleWhere(user, { box }) {
   if (box === 'routed') return { routes: { some: { userId: user.id, completedAt: null } } };
   if (box === 'mine') return involvedWhere(user.id);
   if (!isRegistry(user)) return involvedWhere(user.id);
-  const scope = await companyScopeWhere(user, 'companyId');
+  const scope = await companyScopeWhere(user, 'companyId', null, { includeShared: false });
   return { AND: [scope, ownRole(user) === 'SUPER_ADMIN' ? {} : { OR: [{ confidential: false }, involvedWhere(user.id)] }] };
 }
 

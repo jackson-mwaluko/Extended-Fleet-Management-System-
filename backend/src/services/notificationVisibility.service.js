@@ -52,7 +52,7 @@ export async function moduleVisibilityForUser(userOrId) {
     : userOrId;
   if (!user || !user.isActive) return Object.fromEntries(['fleet','compliance','workshop','sheq','ict','treasury','governance'].map((k) => [k, false]));
   if (user.role === 'SUPER_ADMIN') {
-    return Object.fromEntries(['fleet','compliance','workshop','sheq','ict','governance','treasury','hr'].map((k) => [k, k !== 'treasury' && k !== 'hr']));
+    return Object.fromEntries(['fleet','compliance','workshop','sheq','ict','governance','treasury','hr'].map((k) => [k, k !== 'hr']));
   }
 
   const [fleetPermissions, enabled] = await Promise.all([
@@ -72,7 +72,7 @@ export async function moduleVisibilityForUser(userOrId) {
     sheq: enabled.sheq !== false && focused('sheq') && sheqRoles.has(user.role),
     ict: enabled.ict !== false && focused('ict'),
     hr: false,
-    treasury: false,
+    treasury: enabled.treasury === true,
     governance: enabled.governance !== false && focused('governance'),
   };
 }

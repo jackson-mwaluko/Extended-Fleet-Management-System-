@@ -57,6 +57,7 @@ const TABS = [
   { key: 'COMPLIANCE', label: 'Compliance', what: 'Compliance payment requests (licence, permit and certificate renewals)', department: true },
   { key: 'INSURANCE', label: 'Insurance', what: 'Insurance payment requests (premiums and renewals)', department: true },
   { key: 'purchase', label: 'Purchases', what: 'Workshop & Stores purchase requisitions (before a purchase order is raised)' },
+  { key: 'release', label: 'Treasury', what: 'payments a Treasury officer prepared, before they are released (maker-checker: the officer who prepared a payment can never release it)' },
   { key: 'payroll', label: 'HR' },
   { key: 'workshop', label: 'Workshop' },
   { key: 'stores', label: 'Stores' },
@@ -321,6 +322,7 @@ export default function ApprovalChains() {
     setDrafts({
       expense: copy(d.expense), payment: copy(d.payment), COMPLIANCE: copy(d.paymentDepartments?.COMPLIANCE), INSURANCE: copy(d.paymentDepartments?.INSURANCE),
       purchase: copy(d.purchase),
+      release: copy(d.release),
       ictPurchaseDefault: copy(d.ictPurchaseDefault), ICT: copy(d.paymentDepartments?.ICT),
       payroll: { ...PAYROLL_DEFAULTS, ...d.payroll },
       hr: copy(d.hr) || {},

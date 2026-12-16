@@ -43,7 +43,7 @@ class Session extends ChangeNotifier {
     return optInModules.contains(key) ? v == true : v != false;
   }
 
-  static const optInModules = {'hr'};
+  static const optInModules = {'hr', 'treasury'};
 
   /// HR, leave, advance and attendance keys (`hr.*`, `leave.*` …) from
   /// /auth/me hrPermissions. The server enforces everything.

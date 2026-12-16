@@ -29,6 +29,8 @@ import '../leave/leave_screens.dart';
 import '../sheq/incident_report.dart';
 import '../finance/journals_screen.dart';
 import '../finance/invoices_screen.dart';
+import '../payments/payment_requests_screen.dart';
+import '../treasury/treasury_screen.dart';
 import '../ops/approvals_tab.dart';
 import '../procurement/procurement_data.dart';
 import '../procurement/procurement_screens.dart';
@@ -129,7 +131,18 @@ bool openNotificationLink(BuildContext context, String? link, {required String r
     push(const DriversScreen());
     return true;
   }
+  // Treasury: alerts, releases, payments and transfers open the Treasury screen (its roles only).
+  if ((path == '/treasury' || path.startsWith('/treasury/')) && treasuryViewers.contains(role)) {
+    push(const TreasuryScreen());
+    return true;
+  }
   // Approval chain (trip expenses and payment requests): "your turn" and decisions (link /approvals?case=…).
+  // Payment requests: an approval step, an amendment, a payment or a failed line opens the request.
+  if (path == '/payment-requests') {
+    final id = uri.queryParameters['id'];
+    push(PaymentRequestsScreen(openId: id, initialTab: uri.queryParameters['tab'] ?? 'mine'));
+    return true;
+  }
   if (path == '/approvals') {
     push(const ApprovalsTab());
     return true;

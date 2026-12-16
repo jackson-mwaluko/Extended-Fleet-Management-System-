@@ -10,12 +10,12 @@ import {
   InputAdornment, LinearProgress, MenuItem, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DocPageIcon from '@mui/icons-material/MailOutlineRounded';
+import { DocumentEmpty, DocumentHeader, DocumentWorkspace, documentDialogSx } from '../../components/docCentre/documentLayout.jsx';
 import SearchIcon from '@mui/icons-material/Search';
 import UploadIcon from '@mui/icons-material/UploadFileOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { TYPE } from '../../theme/typeScale.js';
 import { PersonPicker, errorText, pretty } from '../../components/docCentre/docUi.jsx';
 
 export const DIRECTION_LABEL = { INCOMING: 'Received', OUTGOING: 'Sent', INTERNAL: 'Memo' };
@@ -56,22 +56,23 @@ export default function Correspondence() {
   const setParam = (k, v) => { const next = new URLSearchParams(params); if (v) next.set(k, v); else next.delete(k); setParams(next); };
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-end' }} spacing={1}>
-        <Box>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre')} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>Document Centre</Button>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>Correspondence</Typography>
-          <Typography color="text.secondary">Letters received and sent, and internal memos, each with its register number, scans and who has it.</Typography>
-        </Box>
-        <Stack direction="row" spacing={1}>
-          <Button variant="outlined" onClick={() => navigate('/doc-centre/archive')} sx={{ textTransform: 'none', fontWeight: 700 }}>Archive</Button>
-          <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setRegistering(true)} sx={{ textTransform: 'none', fontWeight: 800 }}>Register</Button>
-        </Stack>
-      </Stack>
+    <DocumentWorkspace>
+      <DocumentHeader icon={DocPageIcon} title="Correspondence"
+        onBack={() => navigate('/doc-centre')}
+        actions={(
+          <>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button variant="outlined" onClick={() => navigate('/doc-centre/archive')} sx={{ textTransform: 'none', fontWeight: 700 }}>Archive</Button>
+              <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setRegistering(true)} sx={{ textTransform: 'none', fontWeight: 800 }}>Register</Button>
+            </Stack>
+          </>
+        )}>
+        <Typography color="text.secondary">Letters received and sent, and internal memos, each with its register number, scans and who has it.</Typography>
+      </DocumentHeader>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       <Card variant="outlined" sx={{ borderRadius: 3 }}>
         <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ px: 2, pt: 1 }} spacing={1}>
-          <Tabs value={box} onChange={(_e, v) => setParam('box', v)} sx={{ minHeight: 42 }}>
+          <Tabs aria-label="Correspondence views" value={box} onChange={(_e, v) => setParam('box', v)} variant="scrollable" sx={{ minHeight: 42 }}>
             <Tab value="routed" sx={{ textTransform: 'none', fontWeight: 800, minHeight: 42 }}
               label={<Badge color="warning" badgeContent={options?.counts?.routed || 0} sx={{ pr: 1.5 }}>Waiting for me</Badge>} />
             <Tab value="mine" label="Mine" sx={{ textTransform: 'none', fontWeight: 800, minHeight: 42 }} />
@@ -91,7 +92,7 @@ export default function Correspondence() {
           </Stack>
         </Stack>
         {!list ? <LinearProgress sx={{ m: 2 }} /> : !list.rows.length ? (
-          <Typography color="text.secondary" sx={{ p: 4, textAlign: 'center' }}>{box === 'routed' ? 'Nothing is waiting for you.' : 'Nothing here.'}</Typography>
+          <DocumentEmpty icon={DocPageIcon} title={box === 'routed' ? 'Nothing is waiting for you.' : 'No correspondence matches'} />
         ) : list.rows.map((c) => (
           <CardActionArea key={c.id} onClick={() => navigate(`/doc-centre/correspondence/${c.id}`)} sx={{ px: 2, py: 1.5, borderTop: 1, borderColor: 'divider' }}>
             <Stack direction="row" spacing={1.5} alignItems="center">
@@ -113,7 +114,7 @@ export default function Correspondence() {
         ))}
       </Card>
       {registering && <RegisterDialog onClose={() => setRegistering(false)} onDone={(c) => { setRegistering(false); navigate(`/doc-centre/correspondence/${c.id}`); }} />}
-    </Stack>
+    </DocumentWorkspace>
   );
 }
 
@@ -149,7 +150,7 @@ export function RegisterDialog({ onClose, onDone, initial = {} }) {
   };
   const d = form.direction;
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>{initial.inReplyToId ? 'Register the reply' : 'Register correspondence'}</DialogTitle>
       <DialogContent>
         <Stack spacing={1.75} sx={{ pt: 0.5 }}>

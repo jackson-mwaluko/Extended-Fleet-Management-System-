@@ -21,6 +21,7 @@ export default function DashboardLayout() {
   const location = useLocation();
   const { user, moduleVisibility, modulesReady } = useAuth();
   const { moduleCount } = useNavigationExperience();
+  const signingDashboard = /^\/doc-centre\/?$/.test(location.pathname);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('fleetops.sidebarCollapsed') === '1'; } catch { return false; }
@@ -62,7 +63,7 @@ export default function DashboardLayout() {
   if (blockedByMaintenance) return <MaintenanceScreen />;
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default' }}>
+    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default', ...(signingDashboard && { backgroundImage: 'linear-gradient(140deg, transparent 20%, rgba(112, 79, 255, 0.055))' }) }}>
       <Sidebar
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
@@ -89,7 +90,7 @@ export default function DashboardLayout() {
         <Toolbar />
         <Box sx={{ p: { xs: 2, md: 3 }, pb: { xs: 'calc(16px + var(--ai-fab-space, 0px))', md: 'calc(24px + var(--ai-fab-space, 0px))' }, width: '100%', maxWidth: (t) => t.fleetops?.layout?.contentMaxWidth || 1760, mx: 'auto' }}>
           <MaintenanceBanner />
-          {!blockedByModules && <RelatedPages />}
+          {!blockedByModules && !signingDashboard && <RelatedPages />}
           {waitingForModules ? (
             <RouteFallback />
           ) : hiddenByModuleVisibility ? (

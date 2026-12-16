@@ -25,6 +25,7 @@ import LockIcon from '@mui/icons-material/LockOutlined';
 import OpenIcon from '@mui/icons-material/LockOpenOutlined';
 import CheckIcon from '@mui/icons-material/CheckCircleRounded';
 import AddIcon from '@mui/icons-material/AddRounded';
+import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded';
 import SearchIcon from '@mui/icons-material/SearchRounded';
 import WorkshopIcon from '@mui/icons-material/BuildOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryRounded';
@@ -62,6 +63,7 @@ const REPORTS = [
 const SETTINGS_ROLES = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO'];
 const CLOSE_ROLES = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO'];
 const REOPEN_ROLES = ['SUPER_ADMIN', 'GCFO'];
+const CHARGE_BASES = [['ONCE', 'Once per payment line'], ['PER_TRUCK', 'Per attached truck'], ['PER_TRAILER', 'Per attached trailer']];
 const monthName = (p) => new Date(`${p}-01T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 
 /** Choice tiles: a clearer radio group for settings with a few options. */
@@ -336,8 +338,12 @@ export default function FinanceSettings() {
   const shownCats = cats.filter((r) => !needle || `${r.label} ${r.code}`.toLowerCase().includes(needle));
   const f = form || {};
   const fieldProps = { form: f, setForm, disabled: !canEdit };
+  const paymentCharges = f.paymentRequestCharges || [];
+  const setCharges = (paymentRequestCharges) => setForm((current) => ({ ...current, paymentRequestCharges }));
+  const editCharge = (index, field, value) => setCharges(paymentCharges.map((charge, i) => i === index ? { ...charge, [field]: value } : charge));
   const TABS = [
     ['money', 'Money & approvals', MoneyIcon],
+    ['payment-charges', 'Payment charges', MoneyIcon],
     ['costing', 'Trip costing', RouteIcon],
     ['categories', `Expense categories (${cats.length})`, CategoryIcon],
     ['periods', 'Periods', CalendarIcon],
@@ -372,6 +378,37 @@ export default function FinanceSettings() {
       </Grid>
 
       <SegmentTabs tabs={TABS} value={tab} onChange={setTab} />
+
+      {tab === 'payment-charges' && form && (
+        <Panel icon={MoneyIcon} title="Payment charges" hint="Set the rates applicants can use on payment requests, including any additional charges."
+          action={canEdit && <Button startIcon={<AddIcon />} disabled={paymentCharges.length >= 200}
+            onClick={() => setCharges([...paymentCharges, { code: '', label: '', amount: '', currency: f.reportingCurrency || 'TZS', basis: 'ONCE' }])}>Add charge</Button>}>
+          <Stack spacing={1.5}>
+            {!paymentCharges.length && <Typography color="text.secondary">No payment charges have been set up for this company.</Typography>}
+            {paymentCharges.map((charge, index) => (
+              <Box key={index} sx={{ border: 1, borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
+                <Grid container spacing={1.5} alignItems="center">
+                  {[
+                    ['code', 'Charge code', 2], ['label', 'Charge name', 3], ['amount', 'Rate', 2],
+                    ['currency', 'Currency', 2, CURRENCY_OPTIONS.map((o) => [o.value, o.label])], ['basis', 'Charge basis', 2, CHARGE_BASES],
+                  ].map(([field, label, width, options]) => (
+                    <Grid item xs={6} md={width} key={field}>
+                      <TextField fullWidth size="small" required disabled={!canEdit} label={label} select={!!options}
+                        sx={pageFieldSx} type={field === 'amount' ? 'number' : undefined} value={charge[field]}
+                        onChange={(e) => editCharge(index, field, e.target.value)}>
+                        {options?.map(([value, name]) => <MenuItem key={value} value={value}>{name}</MenuItem>)}
+                      </TextField>
+                    </Grid>
+                  ))}
+                  {canEdit && <Grid item xs={6} md={1}>
+                    <IconButton aria-label={`Remove ${charge.label || 'charge'}`} onClick={() => setCharges(paymentCharges.filter((_, i) => i !== index))}><DeleteIcon /></IconButton>
+                  </Grid>}
+                </Grid>
+              </Box>
+            ))}
+          </Stack>
+        </Panel>
+      )}
 
       {tab === 'money' && form && (
         <Grid container spacing={2}>
@@ -638,7 +675,7 @@ export default function FinanceSettings() {
       )}
 
       {/* Unsaved changes */}
-      {dirty && canEdit && ['money', 'costing'].includes(tab) && (
+      {dirty && canEdit && ['money', 'costing', 'payment-charges'].includes(tab) && (
         <Card sx={{ ...cardSx, position: 'sticky', bottom: 16, mt: 2.5, p: 1.5, px: 2.25, zIndex: 5, boxShadow: '0 8px 28px rgba(16,24,40,.18)' }}>
           <Stack direction="row" spacing={1.5} alignItems="center">
             <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'warning.main' }} />

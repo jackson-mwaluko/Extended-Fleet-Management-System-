@@ -4429,6 +4429,7 @@ enum PaymentMethodType {
   DIRECT_DEBIT
   STANDING_ORDER
   OTHER
+  CORPORATE_CARD
 }
 
 enum PaymentPriority {
@@ -4770,8 +4771,11 @@ model PaymentRequest {
   departmentId String?
   costCentreId String?
   projectId    String?
+  fleetAssets  Json?
 
   sourceModule     PaymentSourceModule @default(TREASURY)
+  // PAYMENT | BULK_PAYMENT | ACCOUNT_FUNDING | BULK_FUNDING | SUPPLIER_PAYMENT | REIMBURSEMENT | ADVANCE
+  requestType      String              @default("PAYMENT")
   sourceRecordType String?
   sourceRecordId   String?
   idempotencyKey   String?             @unique // dedupe source-driven creation
@@ -4835,12 +4839,79 @@ model PaymentRequest {
   documents     PaymentSupportingDocument[]
   executions    PaymentExecution[]
   reversals     PaymentReversal[]
+  lines         PaymentRequestLine[]
+  amendments    PaymentRequestAmendment[]
 
   @@index([companyId, status])
   @@index([companyId, sourceModule])
   @@index([companyId, purchaseOrderNumber])
   @@index([beneficiaryId])
   @@index([dueDate])
+}
+
+// Who a request pays: one line for a single payment, many for a bulk payment
+// (approved once on the total; Treasury pays each line). For an account
+// funding request the line is one of the company's own accounts.
+model PaymentRequestLine {
+  id                       String         @id @default(cuid())
+  companyId                String
+  requestId                String
+  request                  PaymentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  sequence                 Int            @default(1)
+  beneficiaryId            String?
+  beneficiaryBankAccountId String?
+  beneficiaryName          String
+  beneficiaryType          String? // SUPPLIER | EMPLOYEE | GOVERNMENT_AUTHORITY | OWN_ACCOUNT | OTHER...
+  fundAccountId            String? // account funding: the company account to fund (FinAccount)
+  paymentMethod            String         @default("BANK_TRANSFER")
+  bankName                 String?
+  branchName               String?
+  accountName              String?
+  accountNumber            String?
+  swiftCode                String?
+  iban                     String?
+  country                  String?
+  mobileNetwork            String?
+  mobileNumber             String?
+  chequePayee              String?
+  cardReference            String?
+  amount                   Decimal        @db.Decimal(18, 2)
+  charges                  Json?
+  purpose                  String?
+  reference                String?
+  status                   String         @default("PENDING") // PENDING | PAID | PARTIALLY_PAID | FAILED | CANCELLED
+  paidAmount               Decimal        @default(0) @db.Decimal(18, 2)
+  paidAt                   DateTime?
+  paymentReference         String?
+  duplicateOf              Json?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  @@index([requestId, sequence])
+  @@index([companyId, accountNumber])
+  @@index([companyId, mobileNumber])
+}
+
+// A change to a request after it was submitted: by Finance (verification) or
+// by the requester correcting a returned request. Every field's old and new
+// value; a material change sends an approved request back for approval.
+model PaymentRequestAmendment {
+  id           String         @id @default(cuid())
+  companyId    String
+  requestId    String
+  request      PaymentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  userId       String?
+  userRole     String?
+  byFinance    Boolean        @default(false)
+  reason       String
+  changes      Json // [{ field, label, line?, from, to }]
+  material     Boolean        @default(false)
+  reapproval   Boolean        @default(false)
+  statusBefore String?
+  statusAfter  String?
+  createdAt    DateTime       @default(now())
+
+  @@index([requestId, createdAt])
 }
 
 model PaymentRequestItem {
@@ -4918,6 +4989,7 @@ model PaymentSupportingDocument {
   requestId    String
   request      PaymentRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade)
   docType      String
+  lineId       String? // a document for one beneficiary line of a bulk request
   fileName     String
   fileUrl      String?
   fileKey      String?
@@ -5217,12 +5289,18 @@ model PettyCashTransaction {
   @@index([companyId, status])
 }
 
+// Treasury payment instruction (maker-checker): one payment, or a batch of
+// several, prepared by a Treasury officer, authorised on the "Payment release"
+// approval chain (never by the preparer), then executed and confirmed.
+// Status: DRAFT (prepared / returned) → PENDING_APPROVAL (awaiting release) →
+// APPROVED (released) → SUBMITTED (sent to the bank, processing) →
+// COMPLETED (every line paid or failed) | CANCELLED.
 model PaymentBatch {
   id            String             @id @default(cuid())
   number        String             @unique
   companyId     String
   name          String
-  bankAccountId String?
+  bankAccountId String? // the FinAccount (bank / cash / mobile money) it is paid from
   method        PaymentMethodType  @default(BANK_TRANSFER)
   currency      String             @default("TZS")
   status        PaymentBatchStatus @default(DRAFT)
@@ -5238,6 +5316,18 @@ model PaymentBatch {
   createdById   String?
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
+  // Treasury (phase 1)
+  priority           String    @default("NORMAL") // NORMAL | URGENT | EMERGENCY
+  notes              String?
+  releaseLevels      Json? // the release chain's levels when it was submitted
+  releaseApprovals   Json? // [{ step, level, by: { id, name, role }, at, note, emergency }]
+  releaseSubmittedAt DateTime?
+  returnedReason     String?
+  processingAt       DateTime?
+  completedAt        DateTime?
+  cancelledAt        DateTime?
+  cancelledById      String?
+  cancelReason       String?
 
   items PaymentBatchItem[]
 
@@ -5249,17 +5339,40 @@ model PaymentBatchItem {
   companyId        String
   batchId          String
   batch            PaymentBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
-  paymentRequestId String
+  paymentRequestId String? // set for a payment request line
   sequence         Int          @default(0)
   beneficiaryName  String?
   bankName         String?
   accountNumber    String?
+  cashRecipientName String?
+  paymentControlNumber String?
   amount           Decimal      @db.Decimal(18, 2)
   reference        String?
   createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @default(now()) @updatedAt
+  // Treasury (phase 1): what the line pays, and what happened to it.
+  sourceType    String    @default("PAYMENT_REQUEST") // PAYMENT_REQUEST | SUPPLIER_BILL
+  sourceId      String?
+  sourceNumber  String?
+  description   String?
+  department    String?
+  currency      String    @default("TZS")
+  dueDate       DateTime?
+  status        String    @default("PENDING") // PENDING | PROCESSING | PAID | FAILED | REMOVED | REVERSED
+  failureReason String?
+  paidAt        DateTime?
+  reversedAt    DateTime?
+  reversalReason String?
+  executionId   String? // the PaymentExecution or FinSupplierPayment it became
+  duplicateOf   Json? // warnings found when it was prepared
+  // Phase 2: the ledger entry of a line Treasury posts itself (advances, loans,
+  // trip claims, expenses): [{ key, side: D|C, amount }]. Lines whose source
+  // posts its own payment (requests, bills, payroll) leave it empty.
+  posting       Json?
 
   @@unique([batchId, paymentRequestId])
   @@index([batchId])
+  @@index([sourceType, sourceId, status])
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -11037,6 +11150,10 @@ model FinExpense {
   payee           String?
   documentKey     String?
   accountId       String?
+  // Paid later by Treasury (the Treasury module on): a payable until then.
+  paidAt           DateTime?
+  paidById         String?
+  paymentReference String?
   status          String    @default("SUBMITTED") // SUBMITTED | VERIFIED | APPROVED | REJECTED | REVERSED
   rejectionReason String?
   reversalReason  String?
@@ -11067,6 +11184,8 @@ model FinAccount {
   currency       String   @default("TZS")
   openingBalance Decimal  @default(0) @db.Decimal(16, 2)
   openingDate    DateTime @default(now())
+  // Treasury: the balance always kept in the account (not available to pay from).
+  minimumBalance Decimal  @default(0) @db.Decimal(16, 2)
   isActive       Boolean  @default(true)
   createdById    String?
   createdAt      DateTime @default(now())
@@ -12991,4 +13110,199 @@ model SignDelegation {
 
   @@index([delegateId, startsAt, endsAt])
   @@index([userId, startsAt, endsAt])
+}
+
+// Treasury phase 2: a payment that comes round again (rent, utilities,
+// subscriptions…). Each time it falls due it raises a normal payment request
+// (its approval chain, Finance's check, then the Treasury queue): a template
+// never pays anything by itself.
+model TreasuryRecurringPayment {
+  id              String    @id @default(cuid())
+  companyId       String
+  name            String
+  category        String // payment category code (payments/categories.js)
+  department      String?
+  payee           String?
+  description     String?
+  amount          Decimal   @db.Decimal(18, 2)
+  currency        String    @default("TZS")
+  amountSourceType   String?
+  amountSourceId     String?
+  amountSourceNumber String?
+  frequency       String // WEEKLY | MONTHLY | QUARTERLY | YEARLY
+  nextDueDate     DateTime
+  leadDays        Int       @default(7) // raise the request this many days before it is due
+  endDate         DateTime?
+  isActive        Boolean   @default(true)
+  lastRaisedFor   DateTime? // the due date of the last request raised
+  lastRequestId   String?
+  createdById     String
+  updatedById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([companyId, isActive, nextDueDate])
+}
+
+// Treasury phase 3: cash held back in an account (a lien, escrow, court order,
+// deposit...). Not available to pay from until released or past its end date.
+model TreasuryRestriction {
+  id           String    @id @default(cuid())
+  companyId    String
+  accountId    String
+  amount       Decimal   @db.Decimal(18, 2)
+  currency     String    @default("TZS")
+  kind         String // LIEN | ESCROW | COURT_ORDER | DEPOSIT | OTHER
+  reason       String
+  startDate    DateTime  @default(now())
+  endDate      DateTime?
+  releasedAt   DateTime?
+  releasedById String?
+  releaseNote  String?
+  createdById  String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([accountId, releasedAt])
+  @@index([companyId])
+}
+
+// Treasury phase 3: money moved between the group's own accounts, in one
+// company (INTERNAL) or between two (INTERCOMPANY), released on the
+// "Payment release" chain like a payment.
+model TreasuryTransfer {
+  id                 String    @id @default(cuid())
+  number             String    @unique
+  kind               String // INTERNAL | INTERCOMPANY
+  fromCompanyId      String
+  fromAccountId      String
+  toCompanyId        String
+  toAccountId        String
+  amount             Decimal   @db.Decimal(18, 2)
+  currency           String
+  toAmount           Decimal   @db.Decimal(18, 2)
+  toCurrency         String
+  valueDate          DateTime
+  purpose            String    @default("FUNDING") // FUNDING | SETTLEMENT | SWEEP | OTHER
+  reason             String?
+  status             String    @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | COMPLETED | CANCELLED
+  releaseLevels      Json?
+  releaseApprovals   Json?
+  releaseSubmittedAt DateTime?
+  returnedReason     String?
+  approvedAt         DateTime?
+  reference          String?
+  transferGroup      String?
+  completedAt        DateTime?
+  completedById      String?
+  cancelledAt        DateTime?
+  cancelledById      String?
+  cancelReason       String?
+  createdById        String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([fromCompanyId, status])
+  @@index([toCompanyId, status])
+}
+
+// Treasury phase 3: borrowing facilities (loans, overdrafts, asset finance).
+model TreasuryFacility {
+  id           String    @id @default(cuid())
+  companyId    String
+  name         String
+  lender       String
+  kind         String // TERM_LOAN | OVERDRAFT | REVOLVING | ASSET_FINANCE | OTHER
+  reference    String?
+  currency     String    @default("TZS")
+  limitAmount  Decimal   @db.Decimal(18, 2)
+  interestRate Decimal   @default(0) @db.Decimal(9, 4) // % a year
+  startDate    DateTime
+  maturityDate DateTime?
+  accountId    String? // drawn into and repaid from; for an overdraft, the overdrawn account
+  status       String    @default("ACTIVE") // ACTIVE | CLOSED
+  covenants    String?
+  notes        String?
+  createdById  String
+  updatedById  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([companyId, status])
+}
+
+// Cash in or out on a facility: drawdowns, repayments (paid through a
+// Treasury payment) and charges the bank took (interest, fees).
+model TreasuryFacilityMovement {
+  id           String   @id @default(cuid())
+  companyId    String
+  facilityId   String
+  kind         String // DRAWDOWN | REPAYMENT | CHARGE
+  date         DateTime
+  principal    Decimal  @default(0) @db.Decimal(18, 2)
+  interest     Decimal  @default(0) @db.Decimal(18, 2)
+  fees         Decimal  @default(0) @db.Decimal(18, 2)
+  amount       Decimal  @db.Decimal(18, 2) // the cash in or out
+  currency     String
+  accountId    String
+  reference    String?
+  note         String?
+  instalmentId String?
+  batchItemId  String?
+  createdById  String
+  createdAt    DateTime @default(now())
+
+  @@index([facilityId, date])
+  @@index([companyId, date])
+}
+
+// A facility's repayment schedule; a due instalment waits in the Treasury queue.
+model TreasuryFacilityInstalment {
+  id         String    @id @default(cuid())
+  companyId  String
+  facilityId String
+  sequence   Int
+  dueDate    DateTime
+  principal  Decimal   @default(0) @db.Decimal(18, 2)
+  interest   Decimal   @default(0) @db.Decimal(18, 2)
+  fees       Decimal   @default(0) @db.Decimal(18, 2)
+  currency   String
+  status     String    @default("DUE") // DUE | PAID | CANCELLED
+  paidAt     DateTime?
+  movementId String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([facilityId, status, dueDate])
+  @@index([companyId, status, dueDate])
+}
+
+// Bank guarantees and bonds issued for the company (bid, performance,
+// customs...): tracked to expiry, with any cash margin held back.
+model TreasuryGuarantee {
+  id              String    @id @default(cuid())
+  companyId       String
+  reference       String
+  kind            String // BID_BOND | PERFORMANCE | ADVANCE_PAYMENT | CUSTOMS | PAYMENT | OTHER
+  issuingBank     String
+  beneficiary     String
+  purpose         String?
+  amount          Decimal   @db.Decimal(18, 2)
+  currency        String    @default("TZS")
+  issueDate       DateTime
+  expiryDate      DateTime
+  facilityId      String? // counts against this facility's limit
+  marginAccountId String?
+  marginAmount    Decimal   @default(0) @db.Decimal(18, 2)
+  status          String    @default("ACTIVE") // ACTIVE | RELEASED | EXPIRED | CALLED
+  closedAt        DateTime?
+  closedById      String?
+  closeNote       String?
+  notes           String?
+  createdById     String
+  updatedById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([companyId, status, expiryDate])
 }

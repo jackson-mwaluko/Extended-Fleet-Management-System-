@@ -13,6 +13,7 @@ import { payTripMileage, tripMileageStatus } from '../../services/finance/tripMi
 import { lockTrips } from '../../services/finance/billing.service.js';
 import { MILEAGE_RELEASE_ROLES, onMileageReleased } from '../../services/fleet/tripStart.service.js';
 import { activeTemporaryAssignmentsForCoordinator, activeOutgoingAssignmentsForCoordinator, canCoordinatorOperateVehicle } from '../../services/fleet/responsibility.service.js';
+import { treasuryOn } from '../../services/treasury/access.js';
 
 
 
@@ -152,6 +153,7 @@ export const payEarning = asyncHandler(async (req, res) => {
   if (!row) throw ApiError.notFound('Earning not found');
   await guard(req, row.companyId);
   if (row.status !== 'APPROVED' && row.status !== 'SENT_TO_TREASURY') throw ApiError.badRequest('Only an approved earning can be marked paid');
+  if (row.payVia === 'TREASURY' && await treasuryOn(row.companyId)) throw ApiError.conflict('Treasury pays this company\'s driver allowances. It is waiting in the Treasury queue.');
   const result = await markPayablePaid({ model: 'fleetEarning', record: row }, req.user);
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetEarning', entityId: row.id, metadata: { paid: true }, ipAddress: req.ip });
   res.json({ success: true, data: result });
@@ -418,6 +420,7 @@ export const payExpense = asyncHandler(async (req, res) => {
   if (!row) throw ApiError.notFound('Expense not found');
   await guard(req, row.companyId);
   if (row.status !== 'APPROVED' && row.status !== 'SENT_TO_TREASURY') throw ApiError.badRequest('Only an approved expense can be marked paid');
+  if (!row.workshopJobId && !row.routeChargeId && await treasuryOn(row.companyId)) throw ApiError.conflict('Treasury pays this company\'s trip expenses. It is waiting in the Treasury queue.');
   const result = await markPayablePaid({ model: 'tripExpense', record: row }, req.user);
   await prisma.tripExpenseHistory.create({ data: { expenseId: row.id, byUserId: req.user.id, action: 'PAY', fromStatus: row.status, toStatus: 'PAID' } }).catch(() => null);
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'TripExpense', entityId: row.id, metadata: { paid: true }, ipAddress: req.ip });

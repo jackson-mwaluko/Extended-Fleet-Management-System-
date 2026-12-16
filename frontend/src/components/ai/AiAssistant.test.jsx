@@ -39,6 +39,7 @@ describe('AI assistant', () => {
     expect(citations('Revenue 10 [1], AR 5 [2] [9].', sources)).toEqual([{ text: 'Revenue 10 ' }, { n: 1 }, { text: ', AR 5 ' }, { n: 2 }, { text: ' ' }, { text: '[9]' }, { text: '.' }]);
     expect(answerBlocks('First line\nsame paragraph\n\n- one\n- two\nAfter')).toEqual([{ type: 'p', text: 'First line same paragraph', closed: true }, { type: 'list', items: ['one', 'two'] }, { type: 'p', text: 'After' }]);
     expect([assistantModule('/finance/budgets'), assistantModule('/fuel'), assistantModule('/compliance/documents'), assistantModule('/')]).toEqual(['finance', 'fuel', 'compliance', 'overview']);
+    expect([assistantModule('/treasury'), assistantModule('/treasury/queue'), assistantModule('/treasury/liquidity')]).toEqual(['treasury', 'treasury', 'treasury']);
   });
 
   it('does not show in a module it does not cover', async () => {

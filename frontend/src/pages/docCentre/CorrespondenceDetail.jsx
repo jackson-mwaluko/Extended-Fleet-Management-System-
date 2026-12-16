@@ -9,13 +9,13 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Grid, MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DocPageIcon from '@mui/icons-material/MailOutlineRounded';
+import { DocumentEmpty, DocumentHeader, DocumentWorkspace, documentDialogSx } from '../../components/docCentre/documentLayout.jsx';
 import VerifiedIcon from '@mui/icons-material/VerifiedOutlined';
 import WarningIcon from '@mui/icons-material/ReportProblemOutlined';
 import UploadIcon from '@mui/icons-material/UploadFileOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { TYPE } from '../../theme/typeScale.js';
 import { ROLE_LABELS, roleLabel } from '../../utils/roleLadder.js';
 import { AuthImage, PdfPages, PersonPicker, downloadPdf, errorText, pretty } from '../../components/docCentre/docUi.jsx';
 import { CorrStatusChip, DIRECTION_LABEL, PURPOSE_LABEL, RegisterDialog } from './Correspondence.jsx';
@@ -62,33 +62,34 @@ export default function CorrespondenceDetail() {
   const filePath = file && `/doc-centre/correspondence/${id}/files/${file.index}`;
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'flex-start' }} spacing={1.5}>
-        <Box sx={{ minWidth: 0 }}>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre/correspondence')} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>Correspondence</Button>
-          <Typography variant="overline" color="text.secondary" fontWeight={800} sx={{ display: 'block' }}>{c.number} · {c.company?.name}</Typography>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>{c.subject}</Typography>
-          <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-            <Chip size="small" variant="outlined" label={DIRECTION_LABEL[c.direction]} />
-            <CorrStatusChip status={c.status} />
-            <Chip size="small" variant="outlined" label={pretty(c.category)} />
-            {c.confidential && <Chip size="small" variant="outlined" label="Confidential" />}
-            {c.legalHold && <Chip size="small" color="secondary" label="Legal hold" />}
-            {c.disposedAt && <Chip size="small" color="error" label={`Disposed ${day(c.disposedAt)}`} />}
-          </Stack>
-        </Box>
-        {c.me.canManage && (
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            {c.status !== 'CLOSED' && <Button variant="contained" disableElevation onClick={() => setDialog('route')} sx={{ textTransform: 'none', fontWeight: 800 }}>Circulate</Button>}
-            {c.direction === 'INCOMING' && c.status !== 'CLOSED' && <Button variant="outlined" onClick={startReply} sx={{ textTransform: 'none' }}>Write a reply</Button>}
-            {c.direction === 'INCOMING' && <Button variant="outlined" onClick={() => setDialog('reply')} sx={{ textTransform: 'none' }}>Register the reply</Button>}
-            <Button onClick={() => setDialog('edit')} sx={{ textTransform: 'none' }}>Edit</Button>
-            {c.status === 'CLOSED'
-              ? <Button onClick={() => post('reopen', {}, 'Reopened.')} sx={{ textTransform: 'none' }}>Reopen</Button>
-              : <Button color="inherit" onClick={() => setDialog('close')} sx={{ textTransform: 'none' }}>Close</Button>}
-          </Stack>
-        )}
-      </Stack>
+    <DocumentWorkspace>
+      <DocumentHeader icon={DocPageIcon} title={c.subject} backLabel="Correspondence"
+        onBack={() => navigate('/doc-centre/correspondence')}
+        reference={<>{c.number} · {c.company?.name}</>}
+        actions={(
+          <>
+            {c.me.canManage && (
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                {c.status !== 'CLOSED' && <Button variant="contained" disableElevation onClick={() => setDialog('route')} sx={{ textTransform: 'none', fontWeight: 800 }}>Circulate</Button>}
+                {c.direction === 'INCOMING' && c.status !== 'CLOSED' && <Button variant="outlined" onClick={startReply} sx={{ textTransform: 'none' }}>Write a reply</Button>}
+                {c.direction === 'INCOMING' && <Button variant="outlined" onClick={() => setDialog('reply')} sx={{ textTransform: 'none' }}>Register the reply</Button>}
+                <Button onClick={() => setDialog('edit')} sx={{ textTransform: 'none' }}>Edit</Button>
+                {c.status === 'CLOSED'
+                  ? <Button onClick={() => post('reopen', {}, 'Reopened.')} sx={{ textTransform: 'none' }}>Reopen</Button>
+                  : <Button color="inherit" onClick={() => setDialog('close')} sx={{ textTransform: 'none' }}>Close</Button>}
+              </Stack>
+            )}
+          </>
+        )}>
+        <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+          <Chip size="small" variant="outlined" label={DIRECTION_LABEL[c.direction]} />
+          <CorrStatusChip status={c.status} />
+          <Chip size="small" variant="outlined" label={pretty(c.category)} />
+          {c.confidential && <Chip size="small" variant="outlined" label="Confidential" />}
+          {c.legalHold && <Chip size="small" color="secondary" label="Legal hold" />}
+          {c.disposedAt && <Chip size="small" color="error" label={`Disposed ${day(c.disposedAt)}`} />}
+        </Stack>
+      </DocumentHeader>
 
       {c.me.waitingFor.length > 0 && (
         <Alert severity="warning" icon={false} action={(
@@ -166,15 +167,15 @@ export default function CorrespondenceDetail() {
         </Grid>
         <Grid item xs={12} md={7}>
           <Card variant="outlined" sx={{ borderRadius: 3 }}>
-            <Stack direction="row" alignItems="center" sx={{ px: 1, borderBottom: 1, borderColor: 'divider' }}>
-              <Tabs value={Math.min(fileTab, Math.max(0, c.files.length - 1))} onChange={(_e, v) => setFileTab(v)} variant="scrollable" sx={{ flex: 1, minHeight: 44 }}>
+            <Stack direction="row" flexWrap="wrap" alignItems="center" sx={{ px: 1, borderBottom: 1, borderColor: 'divider' }}>
+              <Tabs aria-label="Attached files" value={c.files.length ? Math.min(fileTab, c.files.length - 1) : false} onChange={(_e, v) => setFileTab(v)} variant="scrollable" sx={{ flex: { xs: '1 1 100%', sm: 1 }, minHeight: 44 }}>
                 {c.files.map((f) => <Tab key={f.index} label={f.name} sx={{ textTransform: 'none', minHeight: 44, maxWidth: 220 }} />)}
               </Tabs>
               {file && !file.disposed && <Button size="small" onClick={() => downloadPdf(`${filePath}?download=1`, file.name).catch(() => toast.error('Download failed'))} sx={{ textTransform: 'none' }}>Download</Button>}
               {c.me.canManage && <Button size="small" component="label" startIcon={<UploadIcon />} sx={{ textTransform: 'none' }}>Add scans<input hidden multiple type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(e) => addFiles(e.target.files)} /></Button>}
             </Stack>
             <Box sx={{ bgcolor: 'action.hover', p: { xs: 1, sm: 2 }, minHeight: 200 }}>
-              {!file ? <Typography color="text.secondary" sx={{ p: 4, textAlign: 'center' }}>No scans attached.</Typography>
+              {!file ? <DocumentEmpty icon={DocPageIcon} title="No scans attached." />
                 : file.disposed ? <Typography color="text.secondary" sx={{ p: 4, textAlign: 'center' }}>Destroyed under the retention rules.</Typography>
                   : file.type === 'application/pdf' ? <PdfPages path={filePath} />
                     : <AuthImage path={filePath} alt={file.name} sx={{ mx: 'auto', maxHeight: 900 }} />}
@@ -189,7 +190,7 @@ export default function CorrespondenceDetail() {
       {dialog === 'edit' && <EditDialog c={c} onClose={() => setDialog(null)} onDone={(d) => { setC(d); setDialog(null); }} />}
       {dialog === 'reply' && <RegisterDialog initial={{ direction: 'OUTGOING', inReplyToId: c.id, subject: `RE: ${c.subject}`, partyName: c.partyName || '', partyAddress: c.partyAddress || '', category: c.category, confidential: c.confidential }}
         onClose={() => setDialog(null)} onDone={(r) => { setDialog(null); navigate(`/doc-centre/correspondence/${r.id}`); }} />}
-    </Stack>
+    </DocumentWorkspace>
   );
 }
 
@@ -197,7 +198,7 @@ function NoteDialog({ title, label, required, onClose, onSave }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>{title}</DialogTitle>
       <DialogContent><TextField autoFocus fullWidth label={label} multiline minRows={3} value={note} onChange={(e) => setNote(e.target.value)} sx={{ mt: 1 }} inputProps={{ maxLength: 1000 }} /></DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
@@ -228,7 +229,7 @@ function RouteDialog({ c, onClose, onDone }) {
     catch (e) { setError(errorText(e, 'Could not circulate it.')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>Circulate {c.number}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 0.5 }}>
@@ -283,7 +284,7 @@ function EditDialog({ c, onClose, onDone }) {
     catch (e) { setError(errorText(e, 'Could not save.')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>Edit {c.number}</DialogTitle>
       <DialogContent>
         <Stack spacing={1.75} sx={{ pt: 0.5 }}>

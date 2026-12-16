@@ -25,6 +25,7 @@ const aiModules = <String, String>{
   'workshop': 'Workshop',
   'ict': 'ICT',
   'hr': 'HR & Payroll',
+  'treasury': 'Treasury',
 };
 
 /// Which module a person's home belongs to (pure).
@@ -41,7 +42,12 @@ String aiModuleForPersona(Persona? p) => switch (p) {
     };
 
 /// The module the assistant opens in for this user (drivers have no persona).
-String aiModuleFor(Session s) => s.role == 'DRIVER' ? 'overview' : aiModuleForPersona(personaFor(s));
+/// Treasury officers (any Treasury ladder role) open in Treasury where the module is on.
+String aiModuleFor(Session s) {
+  if (s.role == 'DRIVER') return 'overview';
+  if (s.role == 'TREASURY' && s.moduleOn('treasury')) return 'treasury';
+  return aiModuleForPersona(personaFor(s));
+}
 
 /// GET /ai/assistant?module= — whether it is on here, today's use, and example questions.
 final aiStatusProvider = FutureProvider.autoDispose.family<Json, String>((ref, module) async {

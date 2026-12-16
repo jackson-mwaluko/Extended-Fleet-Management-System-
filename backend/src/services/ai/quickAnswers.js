@@ -361,6 +361,44 @@ export const QUICK_QUESTIONS = [
     input: () => ({}),
     answer: (d) => lines('Salary advances:', numberLines(d.advances, { limit: 6 }), 'Staff loans:', numberLines(d.loans, { limit: 6 })),
   },
+
+  /* Treasury */
+  {
+    id: 'tr-cash', modules: ['treasury'], tool: 'treasury_overview', question: 'How much cash do we have, and how much is available?',
+    input: () => ({}),
+    answer: (d) => (d.enabled === false ? null : lines(
+      'Cash now:',
+      Object.keys(d.cash || {}).map((c) => `- ${c}: ${money(d.cash[c], c)} in the accounts, ${money(d.available?.[c], c)} available, ${money(d.committed?.[c], c)} committed`),
+      Object.entries(d.flows || {}).map(([c, f]) => `- This month (${c}): in ${money(f.inflows, c)}, out ${money(f.outflows, c)}, net ${money(f.net, c)}`),
+    )),
+  },
+  {
+    id: 'tr-queue', modules: ['treasury'], tool: 'treasury_queue', question: 'What is waiting to be paid, and what is overdue?',
+    input: () => ({}),
+    answer: (d) => (!d.count ? 'Nothing is waiting in the Treasury queue.' : lines(
+      `${n0(d.waitingCount)} payment${d.waitingCount === 1 ? '' : 's'} waiting for Treasury, ${n0(d.inPaymentCount)} already in a prepared payment; ${n0(d.overdueCount)} overdue, ${n0(d.urgentCount)} urgent.`,
+      'By kind:', bullets(d.byKind, (k) => `${k.group}: ${n0(k.count)} · ${money(k.amount, k.currency)}`, 6),
+      (d.mostOverdue || []).length ? ['Most overdue:', ...bullets(d.mostOverdue, (r) => `${r.number} (${r.kind}${r.payee ? `, ${r.payee}` : ''}): ${money(r.outstanding, r.currency)} due ${r.dueDate}`, 5)] : [],
+    )),
+  },
+  {
+    id: 'tr-release', modules: ['treasury'], tool: 'treasury_payments', question: 'Which payments are waiting for release?',
+    input: () => ({}),
+    answer: (d) => {
+      const waiting = (d.payments || []).filter((p) => p.status === 'awaiting release');
+      return waiting.length ? lines(`${n0(waiting.length)} payment${waiting.length === 1 ? ' is' : 's are'} waiting for release:`, bullets(waiting, (p) => `${p.number}: ${money(p.total, p.currency)}, ${p.lines} line${p.lines === 1 ? '' : 's'}, ${p.releaseSteps} steps done${p.payOn ? `, pay on ${p.payOn}` : ''}`, 8)) : 'No payment is waiting for release.';
+    },
+  },
+  {
+    id: 'tr-alerts', modules: ['treasury'], tool: 'treasury_liquidity', question: 'Are there any liquidity alerts?',
+    input: () => ({}),
+    answer: (d) => ((d.alerts || []).length ? lines(`${n0(d.alerts.length)} alert${d.alerts.length === 1 ? '' : 's'}:`, bullets(d.alerts, (a) => `${human(a.severity)}: ${a.title}${a.company ? ` (${a.company})` : ''}. ${a.message}`, 8)) : 'No liquidity alerts: every account is above its minimum and nothing is overdue.'),
+  },
+  {
+    id: 'tr-loans', modules: ['treasury'], tool: 'treasury_financing', question: 'What do we owe on loans, and what is due next?',
+    input: () => ({}),
+    answer: (d) => ((d.facilities || []).length ? lines('Loans and facilities:', bullets(d.facilities.filter((f) => f.status === 'ACTIVE'), (f) => `${f.name} (${f.lender}): ${money(f.drawn, f.currency)} drawn of ${money(f.limit, f.currency)}, ${n1(f.utilisation)}% used${f.next ? `; next ${money(f.next.amount, f.currency)} on ${f.next.dueDate}` : ''}${f.overdue?.count ? `; ${money(f.overdue.amount, f.currency)} OVERDUE` : ''}`, 8)) : 'No loans or facilities are recorded in Treasury.'),
+  },
 ];
 
 const BY_ID = Object.fromEntries(QUICK_QUESTIONS.map((q) => [q.id, q]));

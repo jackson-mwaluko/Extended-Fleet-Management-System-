@@ -48,6 +48,8 @@ export const MANUAL_ACCOUNTS = [
   { key: 'ACCRUED_EXPENSES', label: 'Accrued expenses', type: 'LIABILITY', group: 'Other payables' },
   { key: 'OTHER_PAYABLE', label: 'Other payables', type: 'LIABILITY', group: 'Other payables' },
   { key: 'LOANS_PAYABLE', label: 'Loans & borrowings', type: 'LIABILITY', group: 'Borrowings' },
+  // Treasury intercompany transfers: what group companies owe each other (net; nets to zero on consolidation).
+  { key: 'INTERCOMPANY', label: 'Intercompany balances (group companies)', type: 'ASSET', group: 'Other receivables' },
   { key: 'INCOME_TAX_PAYABLE', label: 'Corporate income tax payable', type: 'LIABILITY', group: 'Tax payable' },
   { key: 'SHARE_CAPITAL', label: 'Share capital', type: 'EQUITY', group: 'Equity' },
   { key: 'RETAINED_EARNINGS', label: 'Retained earnings (prior years)', type: 'EQUITY', group: 'Equity' },
@@ -242,6 +244,10 @@ export function buildJournal(docs, { from = null, to = null } = {}) {
     if (x.paidAt) out.push(...entry(`PAYEXEC:${x.id}`, x.paidAt, `Paid ${x.number}${x.reference ? ` · ${x.reference}` : ''}`, x.currency, legs));
     if (x.reversedAt) out.push(...entry(`PAYEXEC_REVERSAL:${x.id}`, x.reversedAt, `Reversal of payment · ${x.number}`, x.currency, legs.map((l) => ({ ...l, side: l.side === 'D' ? 'C' : 'D' }))));
   }
+  // Treasury: payments it posts itself, with the entry kept on the paid line.
+  for (const t of docs.treasuryPostings || []) {
+    out.push(...entry(`TREASURY:${t.id}`, t.paidAt, t.memo, t.currency, t.legs.map((l) => ({ key: l.key, side: l.side, amount: l.amount }))));
+  }
   // Insurance policies: prepaid premium when live, spread monthly, the rest on cancellation.
   const flip = (legs, amount) => (Number(amount) < 0 ? legs.map((l) => ({ ...l, side: l.side === 'D' ? 'C' : 'D' })) : legs);
   for (const a of docs.insuranceAccruals || []) {
@@ -318,6 +324,10 @@ export async function loadJournalDocs(companyWhere, from, to, db = prisma) {
   const manualJournals = await (async () => db.finJournalEntry.findMany({ where: { ...companyWhere, status: { in: ['POSTED', 'REVERSED'] }, OR: [{ entryDate: range }, { reversedAt: range }] } }))().catch(() => []);
   const payroll = await loadPayrollDocs(companyWhere, range, db).catch(() => ({ payrollJournals: [], payrollLiabilities: [], payrollBatches: [] }));
   const paymentDocs = await loadPaymentRequestDocs(companyWhere, range, db).catch(() => ({ paymentRequests: [], paymentExecutions: [] }));
+  const treasuryPostings = [
+    ...await loadTreasuryPostings(companyWhere, range, db).catch(() => []),
+    ...await loadTreasuryLedger(companyWhere, range, db).catch(() => []),
+  ];
   const insuranceDocs = await loadInsuranceDocs(companyWhere, range, new Date(), db).catch(() => ({ insuranceAccruals: [], insuranceRecognitions: [], insuranceCancellations: [] }));
   const claimDocs = await loadClaimDocs(companyWhere, range, db).catch(() => ({ claimApprovals: [], claimSettlements: [], claimWriteOffs: [] }));
   const insuredBills = await applyClaimAccounts(bills, db).catch(() => bills);
@@ -357,10 +367,86 @@ export async function loadJournalDocs(companyWhere, from, to, db = prisma) {
     lossRecoveries: recoveries.map((x) => ({ ...x, caseNumber: x.lossCase?.number, currency: x.lossCase?.currency || 'TZS' })),
     ...payroll,
     ...paymentDocs,
+    treasuryPostings,
     ...insuranceDocs,
     ...claimDocs,
     ...stockDocs,
   };
+}
+
+/**
+ * Payments Treasury posts itself (salary advances, staff loans, trip claims,
+ * driver allowances, expenses): each paid line keeps its entry, so it is read
+ * here as it was made, once per line.
+ */
+export async function loadTreasuryPostings(companyWhere, range, db = prisma) {
+  const rows = await db.paymentBatchItem.findMany({
+    where: { AND: [companyWhere, { status: { in: ['PAID', 'REVERSED'] }, OR: [{ paidAt: range }, { reversedAt: range }] }] },
+    include: { batch: { select: { number: true } } },
+  });
+  const postings = [];
+  const inRange = (date) => date && date >= range.gte && date <= range.lte;
+  for (const r of rows) {
+    if (!Array.isArray(r.posting) || !r.posting.length) continue;
+    const memo = [`Treasury ${r.batch?.number || ''}`.trim(), r.sourceNumber, r.beneficiaryName].filter(Boolean).join(' · ');
+    if (inRange(r.paidAt)) postings.push({ id: r.id, paidAt: r.paidAt, currency: r.currency, legs: r.posting, memo });
+    if (inRange(r.reversedAt)) postings.push({
+      id: `REVERSAL:${r.id}`, paidAt: r.reversedAt, currency: r.currency, memo: `Reversal · ${memo}`,
+      legs: r.posting.map((leg) => ({ ...leg, side: leg.side === 'D' ? 'C' : 'D' })),
+    });
+  }
+  return postings;
+}
+
+/** Whether a company is inside a companyWhere ({}, { companyId }, { companyId: { in } }). */
+function inCompanyWhere(companyWhere, companyId) {
+  const c = companyWhere?.companyId;
+  if (c == null) return true;
+  if (typeof c === 'string') return c === companyId;
+  if (Array.isArray(c.in)) return c.in.includes(companyId);
+  if (c.equals) return c.equals === companyId;
+  return true;
+}
+
+/**
+ * Treasury phase 3 entries, shaped like loadTreasuryPostings':
+ *   facility movements   DRAWDOWN  Dr bank, Dr finance costs (fees), Cr loans & borrowings
+ *                        REPAYMENT Dr loans & borrowings, Dr finance costs, Cr bank
+ *                        CHARGE    Dr finance costs, Cr bank
+ *   intercompany transfers, each company its own side:
+ *                        payer     Dr intercompany, Cr bank
+ *                        receiver  Dr bank, Cr intercompany
+ */
+export async function loadTreasuryLedger(companyWhere, range, db = prisma) {
+  const out = [];
+  const moves = await db.treasuryFacilityMovement.findMany({ where: { ...companyWhere, date: range } });
+  const facilities = moves.length ? await db.treasuryFacility.findMany({ where: { id: { in: [...new Set(moves.map((m) => m.facilityId))] } }, select: { id: true, name: true, lender: true } }) : [];
+  const fac = new Map(facilities.map((f) => [f.id, f]));
+  for (const m of moves) {
+    const f = fac.get(m.facilityId);
+    const bank = `CASH:${m.accountId}`;
+    const costs = Number(m.interest) + Number(m.fees);
+    const legs = m.kind === 'DRAWDOWN'
+      ? [{ key: bank, side: 'D', amount: Number(m.amount) }, { key: 'FINANCE_COSTS', side: 'D', amount: Number(m.fees) }, { key: 'LOANS_PAYABLE', side: 'C', amount: Number(m.principal) }]
+      : m.kind === 'REPAYMENT'
+        ? [{ key: 'LOANS_PAYABLE', side: 'D', amount: Number(m.principal) }, { key: 'FINANCE_COSTS', side: 'D', amount: costs }, { key: bank, side: 'C', amount: Number(m.amount) }]
+        : [{ key: 'FINANCE_COSTS', side: 'D', amount: costs }, { key: bank, side: 'C', amount: Number(m.amount) }];
+    const what = { DRAWDOWN: 'Loan drawdown', REPAYMENT: 'Loan repayment', CHARGE: 'Interest & bank charges' }[m.kind] || 'Facility';
+    out.push({ id: `FAC:${m.id}`, paidAt: m.date, currency: m.currency, legs, memo: [what, f ? `${f.name} (${f.lender})` : null, m.reference].filter(Boolean).join(' · ') });
+  }
+  const c = companyWhere?.companyId;
+  const scope = c == null ? {} : { OR: [{ fromCompanyId: c }, { toCompanyId: c }] };
+  const transfers = await db.treasuryTransfer.findMany({ where: { ...scope, kind: 'INTERCOMPANY', status: 'COMPLETED', valueDate: range } });
+  for (const t of transfers) {
+    const memo = `Intercompany transfer ${t.number}${t.reference ? ` · ${t.reference}` : ''}`;
+    if (inCompanyWhere(companyWhere, t.fromCompanyId)) {
+      out.push({ id: `ICO:${t.id}:OUT`, paidAt: t.valueDate, currency: t.currency, memo, legs: [{ key: 'INTERCOMPANY', side: 'D', amount: Number(t.amount) }, { key: `CASH:${t.fromAccountId}`, side: 'C', amount: Number(t.amount) }] });
+    }
+    if (inCompanyWhere(companyWhere, t.toCompanyId)) {
+      out.push({ id: `ICO:${t.id}:IN`, paidAt: t.valueDate, currency: t.toCurrency, memo, legs: [{ key: `CASH:${t.toAccountId}`, side: 'D', amount: Number(t.toAmount) }, { key: 'INTERCOMPANY', side: 'C', amount: Number(t.toAmount) }] });
+    }
+  }
+  return out;
 }
 
 /**
@@ -381,15 +467,18 @@ export async function loadPaymentRequestDocs(companyWhere, range, db = prisma) {
     return maps.get(req.companyId)?.[code] || maps.get(req.companyId)?.GENERAL || { debit: 'COST:OTHER', credit: 'AP' };
   };
   const byRequest = new Map();
+  // Account funding is a transfer between own accounts: nothing posts on approval, and Treasury posts the transfer.
+  const isTransfer = (r) => r?.riskFlags?.category === 'ACCOUNT_FUNDING';
   for (const s of steps) {
     const r = s.request;
+    if (isTransfer(r)) continue;
     // A cancellation only reverses a request that had been approved (posted).
     if (s.action === 'CANCEL' && !['APPROVED', 'READY_FOR_PAYMENT', 'PARTIALLY_PAID', 'PAID'].includes(s.previousStatus)) continue;
     const row = byRequest.get(r.id) || { id: r.id, number: r.number, description: r.description, amount: Number(r.totalAmount), currency: r.currency, ...accountsOf(r) };
     if (s.action === 'APPROVED') row.approvedAt = s.createdAt; else row.cancelledAt = s.createdAt;
     byRequest.set(r.id, row);
   }
-  const allExec = [...new Map([...executions, ...reversedExec].map((e) => [e.id, e])).values()];
+  const allExec = [...new Map([...executions, ...reversedExec].map((e) => [e.id, e])).values()].filter((e) => !isTransfer(e.request));
   const cash = allExec.length ? await db.finCashTransaction.findMany({ where: { sourceType: 'PAYMENT_REQUEST', sourceId: { in: allExec.map((e) => e.id) } }, select: { sourceId: true, accountId: true } }) : [];
   const accountOf = new Map(cash.map((c) => [c.sourceId, c.accountId]));
   const reversedAt = new Map(reversals.map((r) => [r.executionId, r.reversalDate]));

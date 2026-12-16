@@ -381,6 +381,22 @@ describe('Finance module', () => {
     expect(screen.getByRole('button', { name: 'Close anyway' })).toBeInTheDocument();
   });
 
+  it('saves a company payment charge with its rate and vehicle basis', async () => {
+    const { api } = await import('../../api/client.js');
+    show(<FinanceSettings />);
+    fireEvent.click(await screen.findByText('Payment charges'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add charge' }));
+    fireEvent.change(screen.getByLabelText(/Charge code/), { target: { value: 'PERMIT' } });
+    fireEvent.change(screen.getByLabelText(/Charge name/), { target: { value: 'Truck permit' } });
+    fireEvent.change(screen.getByLabelText(/Rate/), { target: { value: '50' } });
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Charge basis/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Per attached truck' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save changes' })[0]);
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/finance/settings', expect.objectContaining({
+      paymentRequestCharges: [{ code: 'PERMIT', label: 'Truck permit', amount: '50', currency: 'TZS', basis: 'PER_TRUCK' }],
+    }), expect.anything()));
+  });
+
   it('picks the invoice design, saves it and previews a sample', async () => {
     const { api } = await import('../../api/client.js');
     const open = vi.spyOn(window, 'open').mockReturnValue(null);

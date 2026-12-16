@@ -7,6 +7,8 @@
  *   PURCHASE_ORDER   a purchase order (created only from an approved requisition), not cancelled
  *   INVOICE          a customer invoice, approved (not a draft, not cancelled)
  *   INCIDENT_REPORT  an issued SHEQ incident report
+ *   TREASURY_BANK_INSTRUCTION  a Treasury payment's letter to the bank, released on its chain
+ *   TREASURY_TRANSFER  a Treasury transfer's bank instruction, released on its chain
  *
  * The signing request starts as a draft for the sender to choose signers and
  * place boxes. A record has one live request at a time.
@@ -20,6 +22,7 @@ import { invoicePdf } from '../finance/invoicePdf.service.js';
 import { loadOwned } from '../finance/guards.js';
 import { FINANCE_VIEW_ROLES } from '../finance/constants.js';
 import { canView, createDraft } from './signing.service.js';
+import * as treasuryDocs from '../treasury/documents.service.js';
 
 const bad = (m) => ApiError.badRequest(m);
 const LIVE = ['DRAFT', 'AWAITING_SIGNATURE', 'PARTIALLY_SIGNED', 'AWAITING_STAMP', 'RETURNED'];
@@ -55,6 +58,20 @@ export const SOURCES = {
       const ir = await openable(id, req.user);
       const { buf } = await incidentReportFile(ir, 'pdf');
       return { companyId: ir.companyId, title: `Incident report ${ir.number} · ${ir.title}`, pdf: buf, name: `${ir.number}.pdf` };
+    },
+  },
+  TREASURY_BANK_INSTRUCTION: {
+    label: 'Bank instruction', category: 'FINANCE',
+    async load(req, id) {
+      const out = await treasuryDocs.bankInstructionPdf(req, id);
+      return { companyId: out.companyId, title: out.title, pdf: out.buffer, name: out.name };
+    },
+  },
+  TREASURY_TRANSFER: {
+    label: 'Transfer instruction', category: 'FINANCE',
+    async load(req, id) {
+      const out = await treasuryDocs.transferInstructionPdf(req, id);
+      return { companyId: out.companyId, title: out.title, pdf: out.buffer, name: out.name };
     },
   },
 };

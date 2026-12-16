@@ -83,6 +83,7 @@ import fleetRoutes, { fleetPublicRouter } from './fleet.js';
 import financeRoutes from './finance.js';
 import aiRoutes from './ai.js';
 import docCentreRoutes from './docCentre.js';
+import treasuryRoutes from './treasury.js';
 import * as docCentre from '../controllers/docCentreController.js';
 import rateLimit from 'express-rate-limit';
 import approvalsRoutes from './approvals.js';
@@ -927,6 +928,7 @@ router.use('/fleet', fleetRoutes);
 router.use('/finance', financeRoutes);
 router.use('/ai', aiRoutes);
 router.use('/doc-centre', docCentreRoutes);
+router.use('/treasury', treasuryRoutes);
 // Configurable approval chains (trip expenses) and each user's approvals inbox.
 router.use('/approvals', approvalsRoutes);
 router.use('/payment-requests', paymentRequestRoutes);

@@ -7,8 +7,9 @@
  * follows the person's Text size setting.
  */
 import { useEffect, useState, useCallback } from 'react';
+import { isModuleEnabled } from '../../utils/moduleAccess.js';
 import {
-  Box, Card, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Button, Stack, DialogContent, TextField, Typography, Divider, Skeleton,
+  Box, Card, Chip, Tabs, Tab, Table, TableHead, TableRow, TableCell, TableBody, Button, Stack, DialogContent, TextField, Typography, Divider, Skeleton,
 } from '@mui/material';
 import { Dialog, DialogTitle, DialogActions } from '../../components/common/ModernDialog.jsx';
 import ApprovalIcon from '@mui/icons-material/FactCheckOutlined';
@@ -45,7 +46,9 @@ const detail = { fontSize: TYPE.body };
 
 export default function AdvanceApprovals() {
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { user, moduleVisibility } = useAuth();
+  // With the Treasury module on, Treasury pays approved advances (they wait in its queue).
+  const treasuryPays = isModuleEnabled(moduleVisibility, 'treasury');
   const stages = STAGES.filter((s) => can(user, s.perm));
   const canDisburse = can(user, 'advance.disburse');
   const [tab, setTab] = useState(0);
@@ -132,7 +135,7 @@ export default function AdvanceApprovals() {
                         <TableCell>{r.status && <Pill tone={toneOf(r.status)}>{words(r.status)}</Pill>}</TableCell>
                         <TableCell align="right">
                           {disburseTab
-                            ? <Button size="small" variant="contained" sx={{ ...hrButtonSx, height: 34 }} onClick={() => disburse(r)}>Disburse</Button>
+                            ? (treasuryPays ? <Chip size="small" variant="outlined" label="Treasury pays" /> : <Button size="small" variant="contained" sx={{ ...hrButtonSx, height: 34 }} onClick={() => disburse(r)}>Disburse</Button>)
                             : <Button size="small" variant="outlined" sx={{ ...hrButtonSx, height: 34 }} onClick={() => { setDlg({ request: r, stage: stages[tab].key }); setComment(''); }}>Review</Button>}
                         </TableCell>
                       </TableRow>

@@ -9,7 +9,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import LedgerIcon from '@mui/icons-material/MenuBookOutlined';
 import { ledgerFor } from './_books.jsx';
 import {
-  Alert, Box, Button, Card, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
+  Alert, Box, Button, Card, Chip, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/AddRounded';
@@ -38,6 +38,7 @@ import {
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { isModuleEnabled } from '../../utils/moduleAccess.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { Deck } from '../../components/dashboard/commandUi.jsx';
 import {
@@ -85,7 +86,9 @@ function Check({ ok, label, title }) {
 
 export default function Payables() {
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { user, moduleVisibility } = useAuth();
+  // With the Treasury module on, approved bills wait in the Treasury queue: Treasury pays them.
+  const treasuryPays = isModuleEnabled(moduleVisibility, 'treasury');
   const theme = useTheme();
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
@@ -283,7 +286,8 @@ export default function Payables() {
                     {r.status === 'SUBMITTED' && VERIFY.includes(role) && <Button size="small" variant="outlined" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => setVerifying(r)}>Verify</Button>}
                     {r.status === 'VERIFIED' && APPROVE.includes(role) && <Button size="small" variant="contained" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, boxShadow: 'none' }} onClick={() => act(`/finance/bills/${r.id}/approve`, {}, 'Bill approved')}>Approve</Button>}
                     {PENDING_STATUSES.includes(r.status) && APPROVE.includes(role) && <Button size="small" color="error" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => setRejecting(r)}>Reject</Button>}
-                    {OPEN_STATUSES.includes(r.status) && RECORD.includes(role) && <Button size="small" variant="contained" color="success" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, boxShadow: 'none' }} onClick={() => setPaying(r)}>Pay</Button>}
+                    {OPEN_STATUSES.includes(r.status) && RECORD.includes(role) && !treasuryPays && <Button size="small" variant="contained" color="success" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, boxShadow: 'none' }} onClick={() => setPaying(r)}>Pay</Button>}
+                    {OPEN_STATUSES.includes(r.status) && treasuryPays && <Chip size="small" variant="outlined" label="Treasury pays" sx={{ fontWeight: 700 }} />}
                     {APPROVE.includes(role) && r.payments?.filter((p) => !p.reversedAt).length > 0 && <Button size="small" color="error" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => setReversing(r.payments.filter((p) => !p.reversedAt).slice(-1)[0])}>Reverse last payment</Button>}
                   </Stack>
                 ),
@@ -395,7 +399,7 @@ export default function Payables() {
         </Card>
       )}
 
-      {tab === 'payroll' && <PayrollPayables canPay={RECORD.includes(role)} accounts={accounts.data || []} />}
+      {tab === 'payroll' && <PayrollPayables canPay={RECORD.includes(role) && !treasuryPays} treasuryPays={treasuryPays} accounts={accounts.data || []} />}
 
       <FormDialog
         open={!!newBill}

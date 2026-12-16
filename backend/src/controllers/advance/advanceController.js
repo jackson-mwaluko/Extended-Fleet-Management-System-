@@ -8,6 +8,7 @@ import * as svc from '../../services/advance/advance.service.js';
 import * as privacy from '../../services/advance/salaryPrivacy.service.js';
 import { ADVANCE_STAGE_PERMISSION, canDecideAdvanceStage, teamWhere } from '../../services/leaveApprover.service.js';
 import { roleHasPermission } from '../../config/permissions.js';
+import { treasuryOn } from '../../services/treasury/access.js';
 
 const ok = (res, data, meta) => res.json({ success: true, data, ...(meta ? { meta } : {}) });
 const num = (v) => (v == null ? 0 : Number(v));
@@ -181,6 +182,8 @@ export const decide = asyncHandler(async (req, res) => {
 });
 
 export const disburse = asyncHandler(async (req, res) => {
+  const advance = await prisma.salaryAdvanceRequest.findUnique({ where: { id: req.params.id }, select: { companyId: true } });
+  if (await treasuryOn(advance?.companyId)) throw Object.assign(new Error('Treasury pays this company\'s salary advances. The approved advance is waiting in the Treasury queue.'), { status: 409, statusCode: 409 });
   const result = await svc.disburseAdvance(req.params.id, req.user.id, req.body);
   await logActivity({ userId: req.user.id, action: 'ADVANCE_DISBURSE', entity: 'SalaryAdvanceRequest', entityId: req.params.id });
   const r = await prisma.salaryAdvanceRequest.findUnique({ where: { id: req.params.id }, include: { employee: { select: { userId: true } } } });

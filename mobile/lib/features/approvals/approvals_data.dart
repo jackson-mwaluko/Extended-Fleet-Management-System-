@@ -29,6 +29,9 @@ final chainInboxProvider = FutureProvider.autoDispose<Json>((ref) async {
 bool isPaymentItem(Json item) => item.str('kind') == 'PAYMENT_REQUEST';
 bool isPurchaseItem(Json item) => item.str('kind') == 'PURCHASE_REQUISITION' || isAwardItem(item);
 
+/// Treasury maker-checker: a prepared payment or a transfer waiting for release (decided at its actionPath).
+bool isTreasuryItem(Json item) => item.str('kind') == 'PAYMENT_RELEASE' || item.str('kind') == 'TREASURY_TRANSFER';
+
 /// The second approval: the supplier Procurement recommends after comparing quotes.
 bool isAwardItem(Json item) => item.str('kind') == 'PURCHASE_AWARD';
 String _base(String id, bool payment, String? actionPath) => actionPath ?? '/approvals/${payment ? 'payment' : 'expense'}/$id';

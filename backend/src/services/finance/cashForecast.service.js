@@ -207,11 +207,16 @@ async function accountBalances(companyWhere, convert, now) {
  * The live 13-week forecast for the companies in companyWhere, in the
  * reporting currency of reportingCompanyId (or the requested currency).
  */
-export async function cashForecast(companyWhere, { reportingCompanyId = null, currency = null, now = new Date() } = {}) {
+/**
+ * extraLines: more raw lines from the caller (Treasury adds what only it
+ * knows: queue items of other departments, loan instalments, recurring
+ * payments not yet raised), shaped like collectLines' lines.
+ */
+export async function cashForecast(companyWhere, { reportingCompanyId = null, currency = null, now = new Date(), extraLines = [] } = {}) {
   const { convert, currency: ccy } = await converterFor(reportingCompanyId, currency);
   const [accounts, raw, unreconciled] = await Promise.all([
     accountBalances(companyWhere, convert, now),
-    collectLines(companyWhere, now),
+    collectLines(companyWhere, now).then((rows) => [...rows, ...extraLines]),
     prisma.finCashTransaction.count({ where: { ...companyWhere, reconciled: false, txnDate: { lte: now } } }).catch(() => null),
   ]);
   const grid = weekGrid(now);

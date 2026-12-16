@@ -334,6 +334,7 @@ export async function getFinanceSettings(companyId) {
   const parse = (key) => { try { return JSON.parse(rows.find((r) => r.key === key)?.value || '{}'); } catch { return {}; } };
   const companySettings = companyId ? parse(settingsKey(companyId)) : {};
   const settings = { ...DEFAULT_SETTINGS, ...parse(settingsKey(null)), ...companySettings };
+  settings.paymentRequestCharges = (companyId ? companySettings.paymentRequestCharges : settings.paymentRequestCharges) || [];
   if (companyId && !companySettings.reportingCurrency) {
     const company = await cached(`companies:finance-currency:${companyId}`, TTL.COMPANY_LIST,
       () => prisma.company.findUnique({ where: { id: companyId }, select: { currency: true } }));

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /*
  * Payment requests end to end on an in-memory store: submit under the payment
@@ -71,6 +71,7 @@ vi.mock('../src/config/prisma.js', () => {
       }),
     },
     paymentReversal: { create: vi.fn(async ({ data }) => { db.reversals.push(data); return data; }) },
+    paymentBatchItem: { updateMany: vi.fn(async () => ({ count: 0 })), findMany: vi.fn(async () => []) },
     finCashTransaction: { findMany: vi.fn(async ({ where }) => db.cash.filter((c) => c.sourceId === where.sourceId && where.sourceType.in.includes(c.sourceType))) },
   };
   client.$transaction = vi.fn(async (fn) => fn(client));
@@ -89,6 +90,13 @@ vi.mock('../src/controllers/finance/cashController.js', () => ({
 }));
 vi.mock('../src/services/finance/ledger.service.js', () => ({
   converterFor: vi.fn(async (_c, target) => ({ currency: target || 'TZS', convert: (amount) => amount })),
+}));
+
+// Treasury on or off for the company (Settings → Modules).
+const treasury = vi.hoisted(() => ({ on: false }));
+vi.mock('../src/services/treasury/access.js', async (importOriginal) => ({
+  ...await importOriginal(),
+  treasuryOn: vi.fn(async () => treasury.on),
 }));
 
 const svc = await import('../src/services/payments/paymentRequest.service.js');
@@ -208,6 +216,25 @@ describe('approval under the payment chain', () => {
     expect((await svc.approvePaymentRequest(r.id, people.fm)).status).toBe('SUBMITTED');
     await expect(svc.returnPaymentRequest(r.id, people.gcfo, { reject: true })).rejects.toThrow(/reason/);
     expect((await svc.returnPaymentRequest(r.id, people.gcfo, { reject: true, reason: 'Not needed' })).status).toBe('REJECTED');
+  });
+});
+
+describe('with Treasury on for the company', () => {
+  afterEach(() => { treasury.on = false; });
+
+  it('Finance verifies and schedules; only Treasury pays, through the same payment', async () => {
+    treasury.on = true;
+    db.users.push(u('tres', 'TREASURY'));
+    const r = await raise();
+    await svc.approvePaymentRequest(r.id, people.fm);
+    await svc.approvePaymentRequest(r.id, people.gcfo);
+    await svc.schedulePaymentRequest(r.id, people.fo, { payOn: '2026-12-20', paymentMethod: 'BANK_TRANSFER' });
+    expect(notesTo('clerk').some((n) => /Verified by Finance; Treasury will pay/.test(n.message))).toBe(true);
+    expect(notesTo('tres').some((n) => n.title.startsWith('To pay:') && n.link === '/treasury/queue')).toBe(true);
+    await expect(svc.recordPayment(r.id, people.fo, { amount: 1000, accountId: 'bank1' })).rejects.toThrow(/Treasury pays this company/);
+    await expect(svc.recordPayment(r.id, people.fo, { amount: 1000, accountId: 'bank1', viaTreasury: true })).rejects.toThrow(/Only Treasury executes/);
+    const out = await svc.recordPayment(r.id, { id: 'tres', role: 'TREASURY' }, { amount: 1000, accountId: 'bank1', viaTreasury: true });
+    expect(out.request.status).toBe('PARTIALLY_PAID');
   });
 });
 

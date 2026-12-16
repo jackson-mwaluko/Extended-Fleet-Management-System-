@@ -42,20 +42,25 @@ export function since(d) {
 
 const initials = (name) => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 const isPayment = (x) => x?.kind === 'PAYMENT_REQUEST';
+// Treasury: a prepared payment waiting to be released (maker-checker).
+// Treasury maker-checker: a prepared payment, or a transfer between the group's accounts.
+const isRelease = (x) => x?.kind === 'PAYMENT_RELEASE' || x?.kind === 'TREASURY_TRANSFER';
+const isTransfer = (x) => x?.kind === 'TREASURY_TRANSFER';
 // A purchase requisition, or the second approval of the supplier chosen for one.
 const isAward = (x) => x?.kind === 'PURCHASE_AWARD';
 const isPurchase = (x) => x?.kind === 'PURCHASE_REQUISITION' || isAward(x);
 /** A numbered document (payment request, purchase requisition) rather than a trip expense. */
-const isDoc = (x) => isPayment(x) || isPurchase(x);
+const isDoc = (x) => isPayment(x) || isPurchase(x) || isRelease(x);
 const DEPT = { COMPLIANCE: 'Compliance', INSURANCE: 'Insurance', GENERAL: 'General', WORKSHOP_STORES: 'Workshop & Stores' };
-const kindNoun = (x) => (isPayment(x) ? 'payment request' : isAward(x) ? 'supplier choice' : isPurchase(x) ? 'purchase requisition' : 'expense');
-const KindIcon = ({ item }) => (isPayment(item) ? <PaymentsIcon /> : isPurchase(item) ? <StoresIcon /> : <ReceiptIcon />);
+const kindNoun = (x) => (isTransfer(x) ? 'transfer' : isRelease(x) ? 'payment release' : isPayment(x) ? 'payment request' : isAward(x) ? 'supplier choice' : isPurchase(x) ? 'purchase requisition' : 'expense');
+const KindIcon = ({ item }) => (isPayment(item) || isRelease(item) ? <PaymentsIcon /> : isPurchase(item) ? <StoresIcon /> : <ReceiptIcon />);
 const whatOf = (x) => (isDoc(x)
   ? [x.number, x.description].filter(Boolean).join(' · ')
   : x.description || String(x.category || '').replace(/_/g, ' ').toLowerCase());
 /** Where a case comes from: the trip of an expense, the department and record of a payment request. */
 function SourceChip({ item: x }) {
   if (isPurchase(x)) return <Chip size="small" icon={<StoresIcon />} label={[isAward(x) ? 'Supplier choice' : 'Workshop & Stores', x.categoryLabel].filter(Boolean).join(' · ')} variant="outlined" color="secondary" sx={{ borderRadius: '8px', fontWeight: 700, maxWidth: 260 }} />;
+  if (isRelease(x)) return <Chip size="small" icon={<PaymentsIcon />} label={`Treasury · ${isTransfer(x) ? 'transfer to ' : ''}${x.payee || 'payment'}`} variant="outlined" color="secondary" sx={{ borderRadius: '8px', fontWeight: 700, maxWidth: 260 }} />;
   if (isPayment(x)) return <Chip size="small" icon={<PaymentsIcon />} label={[DEPT[x.department] || x.department, x.source?.label].filter(Boolean).join(' · ') || 'Payment request'} variant="outlined" color="secondary" sx={{ borderRadius: '8px', fontWeight: 700, maxWidth: 260 }} />;
   return x.tripNumber ? <Chip size="small" icon={<TripIcon />} label={x.tripNumber} variant="outlined" sx={{ borderRadius: '8px', fontWeight: 700 }} /> : '—';
 }
@@ -330,6 +335,13 @@ function CaseDialog({ item, onClose, onDone }) {
               <Grid item xs={6}><InfoTile icon={StoresIcon} label="Workshop & Stores" value={item.categoryLabel || '—'} hint={item.urgency && item.urgency !== 'NORMAL' ? item.urgency.toLowerCase() : null} /></Grid>
               <Grid item xs={6}><InfoTile icon={PersonIcon} label="Requested by" value={item.createdBy?.name || '—'} hint={stamp(item.createdAt)} /></Grid>
               <Grid item xs={12}><InfoTile icon={ReceiptIcon} label="Why" value={item.justification || '—'} /></Grid>
+            </>
+          ) : isRelease(item) ? (
+            <>
+              <Grid item xs={6}><InfoTile icon={PaymentsIcon} label={isTransfer(item) ? 'Treasury transfer to' : 'Treasury payment'} value={item.payee || '—'} hint={item.isEmergency ? 'Emergency' : null} /></Grid>
+              <Grid item xs={6}><InfoTile icon={PersonIcon} label="Prepared by" value={item.createdBy?.name || '—'} hint={stamp(item.createdAt)} /></Grid>
+              <Grid item xs={12}><InfoTile icon={CalendarIcon} label={isTransfer(item) ? 'Send on' : 'Pay on'} value={item.dueDate ? new Date(item.dueDate).toLocaleDateString() : 'No date'} hint={isTransfer(item) ? 'Open the transfer to see both accounts and the funds available.' : "Open the payment to see every line, the beneficiaries' accounts and the funds available."} /></Grid>
+              {item.link && <Grid item xs={12}><Button size="small" href={item.link} sx={{ textTransform: 'none' }}>{isTransfer(item) ? 'Open the transfer' : 'Open the payment'}</Button></Grid>}
             </>
           ) : isPayment(item) ? (
             <>

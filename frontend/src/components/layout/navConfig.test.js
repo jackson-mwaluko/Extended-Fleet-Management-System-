@@ -77,9 +77,11 @@ describe('consolidated navigation', () => {
     expect(elsewhere.some((item) => (item.path || '').startsWith('/fuel'))).toBe(false);
   });
 
-  it('keeps Treasury retired and puts HR pages only in the opt-in HR & Payroll group', () => {
-    expect(NAV.some((entry) => entry.group === 'Treasury')).toBe(false);
-    expect(allItems.some((item) => item.path?.startsWith('/treasury'))).toBe(false);
+  it('gives Treasury its own opt-in module group, and puts HR pages only in the opt-in HR & Payroll group', () => {
+    const treasury = NAV.find((entry) => entry.group === 'Treasury');
+    expect(moduleForNavEntry(treasury)).toBe('treasury');
+    expect(flattenNavItems(treasury.children.flatMap((section) => section.items)).map((item) => item.path)).toEqual(['/treasury', '/treasury/queue', '/treasury/payments', '/treasury/accounts', '/treasury/petty-cash', '/treasury/recurring', '/treasury/liquidity', '/treasury/transfers', '/treasury/financing', '/treasury/reports']);
+    expect(allItems.filter((item) => item.path?.startsWith('/treasury')).every((item) => item.roles?.includes('TREASURY'))).toBe(true);
     const hr = NAV.find((entry) => entry.group === 'HR & Payroll');
     expect(moduleForNavEntry(hr)).toBe('hr');
     const hrItems = flattenNavItems(hr.children.flatMap((section) => section.items));

@@ -18,7 +18,8 @@ const http = vi.hoisted(() => ({ post: vi.fn(async () => ({ data: { data: {} } }
 vi.mock('../../api/client.js', () => ({ api: http, getActingCompany: () => null }));
 const toast = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../../context/ToastContext.jsx', () => ({ useToast: () => toast }));
-vi.mock('../../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { id: 'f1', role: 'FINANCE_MANAGER' } }) }));
+const auth = vi.hoisted(() => ({ moduleVisibility: {} }));
+vi.mock('../../context/AuthContext.jsx', () => ({ useAuth: () => ({ user: { id: 'f1', role: 'FINANCE_MANAGER' }, moduleVisibility: auth.moduleVisibility }) }));
 vi.mock('./modernUi.jsx', async (orig) => ({ ...(await orig()), PageHeader: ({ title, actions }) => <div><h1>{title}</h1>{actions}</div> }));
 
 Object.assign(data.byUrl, {
@@ -69,5 +70,19 @@ describe('Finance payment requests', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Record payment' }));
     await waitFor(() => expect(http.post).toHaveBeenCalledWith('/finance/payment-requests/p1/pay', expect.objectContaining({ amount: 200000, accountId: 'bank1', method: 'BANK_TRANSFER' }), { _silent: true }));
     expect(toast.toast.success).toHaveBeenCalledWith('Part payment recorded: the requester has been told');
+  });
+
+  it('with Treasury on, shows where Treasury is instead of a Record payment button', async () => {
+    auth.moduleVisibility = { treasury: true };
+    const original = data.byUrl['/finance/payment-requests/p1'];
+    data.byUrl['/finance/payment-requests/p1'] = { ...original, treasury: { status: 'SCHEDULED', instruction: { id: 'tp1', number: 'TP-2026-00004' } } };
+    try {
+      show('/finance/payment-requests?id=p1');
+      expect(await screen.findByText('Scheduled by Treasury · TP-2026-00004')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Record payment' })).toBeNull();
+    } finally {
+      auth.moduleVisibility = {};
+      data.byUrl['/finance/payment-requests/p1'] = original;
+    }
   });
 });

@@ -36,6 +36,7 @@ import { notify } from '../notification.service.js';
 import { logActivity } from '../../utils/activity.js';
 import { accessibleCompanyIds } from '../../utils/companyScope.js';
 import { recordCashMovement } from '../../controllers/finance/cashController.js';
+import { reverseTreasuryLine } from '../treasury/paymentLines.js';
 import { assertPeriodOpen, withNumberRetry } from '../finance/guards.js';
 import { FINANCE_APPROVE_ROLES, FINANCE_RECORD_ROLES, FINANCE_VERIFY_ROLES } from '../finance/constants.js';
 import { assertAdvanceCanReverse, lockSupplierOrder } from '../procurement/paymentTerms.service.js';
@@ -43,12 +44,13 @@ import {
   companyUsers, emergencyPeople, escalate, getChain, isEmergency, levelLabel, levelPeople, levelsFor, nameOf,
 } from '../approvals/chain.service.js';
 import { categoryOf, categoryRow } from './categories.js';
+import { TREASURY_OPERATORS, ownRole, treasuryOn } from '../treasury/access.js';
 
 export const IN_APPROVAL = ['SUBMITTED'];
 export const AWAITING_PAYMENT = ['APPROVED', 'READY_FOR_PAYMENT', 'PARTIALLY_PAID'];
 export const POSTED = ['APPROVED', 'READY_FOR_PAYMENT', 'PARTIALLY_PAID', 'PAID'];
 const OPEN = [...IN_APPROVAL, 'RETURNED', ...AWAITING_PAYMENT];
-const METHODS = ['BANK_TRANSFER', 'MOBILE_MONEY', 'CHEQUE', 'CASH', 'INTERNAL_TRANSFER', 'OTHER'];
+const METHODS = ['BANK_TRANSFER', 'MOBILE_MONEY', 'CHEQUE', 'CASH', 'INTERNAL_TRANSFER', 'INTERNATIONAL_TRANSFER', 'CORPORATE_CARD', 'OTHER'];
 const STEP_ACTIONS = ['APPROVE_STEP', 'APPROVE_EMERGENCY'];
 const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 const money = (amount, currency) => `${currency || 'TZS'} ${Number(amount || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
@@ -200,15 +202,15 @@ const linkOf = (r) => `/finance/payment-requests?id=${r.id}`;
 const titleOf = (r) => `${r.number} · ${money(r.totalAmount, r.currency)}`;
 const whatOf = (r) => [r.description, metaOf(r).sourceLabel].filter(Boolean).join(' · ');
 
-async function tell(userIds, r, { title, message, severity = 'INFO', link = linkOf(r) }) {
+export async function tell(userIds, r, { title, message, severity = 'INFO', link = linkOf(r) }) {
   for (const userId of [...new Set(userIds.filter(Boolean))]) {
     await notify({ userId, type: 'SYSTEM', severity, title, message, link, groupKey: `payment-request:${r.id}` }).catch(() => null);
   }
 }
 
-const requesterIds = (r) => [r.requesterId, r.createdById];
+export const requesterIds = (r) => [r.requesterId, r.createdById];
 
-async function notifyLevel(r, level, step, total) {
+export async function notifyLevel(r, level, step, total) {
   const people = await levelPeople(level, r.companyId);
   await tell(people.map((u) => u.id).filter((id) => !requesterIds(r).includes(id)), r, {
     severity: 'ACTION_REQUIRED',
@@ -229,14 +231,14 @@ async function nextRequestNumber(client, date = new Date()) {
 
 const actorRole = (u) => u?.role || null;
 
-async function addHistory(client, r, action, { from = null, to = null, user = null, comment = null } = {}) {
+export async function addHistory(client, r, action, { from = null, to = null, user = null, comment = null } = {}) {
   return client.paymentStatusHistory.create({ data: {
     companyId: r.companyId, requestId: r.id, previousStatus: from, newStatus: to || r.status, action, userId: user?.id || null, userRole: actorRole(user), comment,
   } });
 }
 
 /** Snapshot the levels that apply, store them on the request and alert the first level. */
-async function submitToChain(client, r, user) {
+export async function submitToChain(client, r, user) {
   const meta = metaOf(r);
   const chain = await getChain(r.companyId, { kind: 'payment', department: meta.department || null });
   const base = await levelsFor(chain, r.companyId, r.totalAmount, r.currency, new Date());
@@ -255,6 +257,9 @@ async function submitToChain(client, r, user) {
 export async function createPaymentRequest({
   companyId, category, source = {}, description, justification = null, amount, currency = 'TZS', dueDate = null,
   payee = null, isEmergency: emergency = false, additional = false, documents = [], actor, idempotencyKey = null, purchaseOrderNumber = null,
+  // From the Payment Requests page (services/payments/requestHub.service.js): validated beneficiary lines,
+  // the request type, the preferred method, the allocation, a chosen priority, and whether to submit now or keep a draft.
+  requestType = 'PAYMENT', lines = null, paymentMethod = null, departmentId = null, costCentreId = null, priority: chosenPriority = null, submit = true, fleetAssets,
 }) {
   if (!companyId) throw ApiError.badRequest('Choose a company');
   const cat = categoryOf(category);
@@ -266,7 +271,7 @@ export async function createPaymentRequest({
   if (due && Number.isNaN(due.getTime())) throw ApiError.badRequest('Enter a valid date it must be paid by');
   const ccy = String(currency || 'TZS').toUpperCase().slice(0, 3);
   const department = source.department || cat.department || 'GENERAL';
-  const priority = emergency ? 'CRITICAL' : due && due.getTime() - Date.now() < 7 * 864e5 ? 'HIGH' : 'NORMAL';
+  const priority = emergency ? 'CRITICAL' : chosenPriority || (due && due.getTime() - Date.now() < 7 * 864e5 ? 'HIGH' : 'NORMAL');
   const categoryRec = await categoryRow(cat.code);
   const created = await withNumberRetry(() => prisma.$transaction(async (tx) => {
     let additionalFunds = additional;
@@ -282,7 +287,9 @@ export async function createPaymentRequest({
       additionalFunds = Boolean(open);
     }
     const row = await tx.paymentRequest.create({ data: {
-      number: await nextRequestNumber(tx), companyId, sourceModule: department === 'COMPLIANCE' ? 'FLEET' : department === 'ICT' ? 'ICT' : 'OTHER',
+      number: await nextRequestNumber(tx), companyId, sourceModule: department === 'COMPLIANCE' ? 'FLEET' : department === 'ICT' ? 'ICT' : 'OTHER', requestType,
+      ...(paymentMethod ? { paymentMethod } : {}), departmentId: departmentId || null, costCentreId: costCentreId || null,
+      fleetAssets,
       sourceRecordType: source.type || null, sourceRecordId: source.id || null, idempotencyKey,
       requesterId: actor.id, categoryId: categoryRec?.id || null,
       beneficiaryType: department === 'COMPLIANCE' ? 'GOVERNMENT_AUTHORITY' : department === 'INSURANCE' ? 'INSURANCE_COMPANY' : department === 'ICT' || cat.code === 'SUPPLIER_ADVANCE' ? 'SUPPLIER' : 'OTHER',
@@ -298,13 +305,19 @@ export async function createPaymentRequest({
       createdById: actor.id,
     } });
     await addHistory(tx, row, 'CREATE', { to: 'DRAFT', user: actor });
+    const lineIds = await saveLines(tx, row, lines);
     for (const d of documents) {
       if (!d?.fileKey && !d?.fileUrl) continue;
-      await tx.paymentSupportingDocument.create({ data: { companyId, requestId: row.id, docType: String(d.docType || 'QUOTATION').slice(0, 60), fileName: String(d.fileName || 'document').slice(0, 200), fileKey: d.fileKey || null, fileUrl: d.fileUrl || null, uploadedById: actor.id } });
+      await tx.paymentSupportingDocument.create({ data: { companyId, requestId: row.id, lineId: d.line ? lineIds[Number(d.line) - 1] || null : null, docType: String(d.docType || 'QUOTATION').slice(0, 60), fileName: String(d.fileName || 'document').slice(0, 200), fileKey: d.fileKey || null, fileUrl: d.fileUrl || null, uploadedById: actor.id } });
     }
+    if (!submit) return { fresh: row, chain: null, levels: [] };
     return submitToChain(tx, row, actor);
   }));
   const { fresh, chain, levels } = created;
+  if (!submit) {
+    await logActivity({ userId: actor.id, action: 'CREATE_DRAFT', entity: 'PaymentRequest', entityId: fresh.id, metadata: { number: fresh.number, amount: value, currency: ccy, type: requestType } }).catch(() => null);
+    return fresh;
+  }
   await logActivity({ userId: actor.id, action: 'CREATE', entity: 'PaymentRequest', entityId: fresh.id, metadata: { number: fresh.number, amount: value, currency: ccy, category: cat.code, source: source.type, sourceId: source.id, emergency: !!emergency } }).catch(() => null);
   await notifyLevel(fresh, levels[0], 1, levels.length).catch(() => null);
   if (emergency) {
@@ -318,6 +331,34 @@ export async function createPaymentRequest({
   return fresh;
 }
 
+/** Store a request's beneficiary lines (validated by requestLines.validateLines); their ids in order. */
+export async function saveLines(tx, r, lines) {
+  if (!Array.isArray(lines) || !lines.length) return [];
+  const ids = [];
+  for (const l of lines) {
+    const row = await tx.paymentRequestLine.create({ data: {
+      companyId: r.companyId, requestId: r.id, sequence: l.sequence, beneficiaryId: l.beneficiaryId || null, beneficiaryBankAccountId: l.beneficiaryBankAccountId || null,
+      beneficiaryName: l.beneficiaryName, beneficiaryType: l.beneficiaryType || null, fundAccountId: l.fundAccountId || null, paymentMethod: l.paymentMethod,
+      bankName: l.bankName, branchName: l.branchName, accountName: l.accountName, accountNumber: l.accountNumber, swiftCode: l.swiftCode, iban: l.iban, country: l.country,
+      mobileNetwork: l.mobileNetwork, mobileNumber: l.mobileNumber, chequePayee: l.chequePayee, cardReference: l.cardReference,
+      amount: l.amount, charges: l.charges, purpose: l.purpose, reference: l.reference, duplicateOf: l.duplicateOf?.length ? l.duplicateOf : undefined,
+    } });
+    ids.push(row.id);
+  }
+  return ids;
+}
+
+/** Send a draft into its approval chain (the requester), and tell the first level. */
+export async function submitDraftRequest(id, user) {
+  const r = await loadRequest(id);
+  if (r.status !== 'DRAFT') throw ApiError.conflict('Only a draft can be submitted');
+  if (!requesterIds(r).includes(user.id) && user.role !== 'SUPER_ADMIN') throw ApiError.forbidden('Only the requester can submit it');
+  const { fresh, levels } = await prisma.$transaction((tx) => submitToChain(tx, r, user));
+  await logActivity({ userId: user.id, action: 'SUBMIT', entity: 'PaymentRequest', entityId: r.id, metadata: { number: r.number } }).catch(() => null);
+  await notifyLevel(fresh, levels[0], 1, levels.length).catch(() => null);
+  return fresh;
+}
+
 /** The requester fixes a returned request and sends it again (a fresh approval round). */
 export async function resubmitPaymentRequest(id, user, changes = {}) {
   const r = await loadRequest(id);
@@ -325,6 +366,7 @@ export async function resubmitPaymentRequest(id, user, changes = {}) {
   if (!requesterIds(r).includes(user.id) && user.role !== 'SUPER_ADMIN') throw ApiError.forbidden('Only the requester can resubmit it');
   const data = {};
   if (changes.amount != null) {
+    if (r.sourceRecordType === 'PAYMENT_REQUEST_FORM') throw ApiError.badRequest('Payment request amounts come from the saved charges.');
     const v = round2(changes.amount);
     if (!(v > 0)) throw ApiError.badRequest('Enter the amount to pay');
     Object.assign(data, { totalAmount: v, amountBeforeTax: v, baseAmount: v, outstandingAmount: v });
@@ -337,7 +379,7 @@ export async function resubmitPaymentRequest(id, user, changes = {}) {
   return fresh;
 }
 
-async function loadRequest(id, client = prisma) {
+export async function loadRequest(id, client = prisma) {
   const r = await client.paymentRequest.findUnique({ where: { id: String(id) } });
   if (!r || r.deletedAt) throw ApiError.notFound('Payment request not found');
   return r;
@@ -394,6 +436,11 @@ export async function approvePaymentRequest(id, user, { note = null, ip = null }
   } else {
     const lvl = st.levels[st.done + 1];
     if (lvl) await notifyLevel(fresh, { roles: lvl.roles, userIds: lvl.userIds }, st.done + 2, st.total);
+    // The requester follows each step: who approved, and where it goes next.
+    await tell(requesterIds(fresh).filter((x) => x !== user.id), fresh, {
+      title: `Approved at step ${st.done + 1} of ${st.total}: ${fresh.number}`,
+      message: `${titleOf(fresh)} · approved by ${user.firstName || 'an approver'}${st.actsAsEmergency ? ' (emergency)' : ''}${lvl ? `; now with ${lvl.label}` : ''}.`,
+    }).catch(() => null);
   }
   return fresh;
 }
@@ -450,7 +497,13 @@ export async function schedulePaymentRequest(id, user, { payOn = null, paymentMe
   if (!changed.count) throw ApiError.conflict('The request changed while it was being scheduled. Refresh and try again.');
   await addHistory(prisma, r, 'SCHEDULE', { from: r.status, to: 'READY_FOR_PAYMENT', user, comment: [`Payment on ${when.toISOString().slice(0, 10)}`, note].filter(Boolean).join(' · ') });
   const fresh = await loadRequest(r.id);
-  await tell(requesterIds(fresh), fresh, { title: `Payment scheduled: ${fresh.number}`, message: `${titleOf(fresh)} · Finance will pay on ${when.toISOString().slice(0, 10)}.` });
+  const viaTreasury = await treasuryOn(r.companyId);
+  await tell(requesterIds(fresh), fresh, { title: `Payment scheduled: ${fresh.number}`, message: `${titleOf(fresh)} · ${viaTreasury ? 'Verified by Finance; Treasury will pay' : 'Finance will pay'} on ${when.toISOString().slice(0, 10)}.` });
+  // Treasury: a verified payment is now in its queue.
+  if (viaTreasury) {
+    const officers = await companyUsers(r.companyId, TREASURY_OPERATORS.filter((x) => x !== 'SUPER_ADMIN')).catch(() => []);
+    await tell(officers.map((u) => u.id), fresh, { title: `To pay: ${fresh.number}`, message: `${titleOf(fresh)} · ${whatOf(fresh)} is verified and waiting in the Treasury queue (pay by ${when.toISOString().slice(0, 10)}).`, link: '/treasury/queue' });
+  }
   return fresh;
 }
 
@@ -458,10 +511,14 @@ export async function schedulePaymentRequest(id, user, { payOn = null, paymentMe
  * Record a payment, whole or part. Writes the cash movement on the account it
  * was paid from; the request is Partially paid until nothing is outstanding.
  */
-export async function recordPayment(id, user, { amount, accountId, paymentDate = null, method = null, reference = null, bankCharges = 0, receiptKey = null, receiptUrl = null, receiptName = null, note = null }) {
-  if (!FINANCE_RECORD_ROLES.includes(user.role)) throw ApiError.forbidden('Only Finance records payments');
+export async function recordPayment(id, user, { amount, accountId, paymentDate = null, method = null, reference = null, bankCharges = 0, receiptKey = null, receiptUrl = null, receiptName = null, note = null, viaTreasury = false }, finalizeTreasuryLine) {
+  if (viaTreasury ? !TREASURY_OPERATORS.includes(ownRole(user)) : !FINANCE_RECORD_ROLES.includes(user.role)) throw ApiError.forbidden(viaTreasury ? 'Only Treasury executes payments' : 'Only Finance records payments');
   const r = await loadRequest(id);
+  // With the Treasury module on, Finance verifies and Treasury pays (from its queue).
+  if (!viaTreasury && await treasuryOn(r.companyId)) throw ApiError.conflict('Treasury pays this company\'s payments. Once verified and scheduled, the request waits in the Treasury queue.');
   if (!AWAITING_PAYMENT.includes(r.status)) throw ApiError.conflict(r.status === 'SUBMITTED' ? 'This request is still waiting for approval' : 'This request is not awaiting payment');
+  // Funding an own account is a transfer between own accounts, not a payment to a payee.
+  if (metaOf(r).category === 'ACCOUNT_FUNDING') throw ApiError.conflict('An account funding request is paid by Treasury as a transfer between the company\'s own accounts, not as a payment.');
   const value = round2(amount);
   const outstanding = round2(r.outstandingAmount);
   if (!(value > 0)) throw ApiError.badRequest('Enter the amount paid');
@@ -490,6 +547,7 @@ export async function recordPayment(id, user, { amount, accountId, paymentDate =
     if (charges > 0) await recordCashMovement(tx, { companyId: r.companyId, accountId, direction: 'OUT', amount: charges, currency: r.currency, txnDate: when, description: `Bank charges · ${r.number}`, reference, sourceType: 'PAYMENT_REQUEST_CHARGES', sourceId: ex.id, userId: user.id });
     if (receiptKey || receiptUrl) await tx.paymentSupportingDocument.create({ data: { companyId: r.companyId, requestId: r.id, docType: 'PROOF_OF_PAYMENT', fileName: receiptName || 'Proof of payment', fileKey: receiptKey, fileUrl: receiptUrl, status: 'VERIFIED', uploadedById: user.id } });
     await addHistory(tx, { ...r, status: to }, 'PAYMENT', { from: r.status, to, user, comment: `${money(value, r.currency)} paid${reference ? ` · ref ${reference}` : ''}${note ? ` · ${note}` : ''}` });
+    await finalizeTreasuryLine?.(tx, ex.id);
     return ex;
   });
   await logActivity({ userId: user.id, action: 'PAY', entity: 'PaymentRequest', entityId: r.id, metadata: { amount: value, accountId, executionId: execution.id, status: to } }).catch(() => null);
@@ -512,6 +570,7 @@ export async function reversePayment(executionId, user, { reason }) {
   if (!ex) throw ApiError.notFound('Payment not found');
   if (ex.status !== 'SUCCESS') throw ApiError.conflict('This payment is already reversed');
   const original = await loadRequest(ex.requestId);
+  if (metaOf(original).category === 'ACCOUNT_FUNDING') throw ApiError.conflict('A funding payment was a transfer between the company\'s own accounts: move the money back with a transfer instead of reversing it.');
   const now = new Date();
   const previousStatus = await prisma.$transaction(async (tx) => {
     const orderNumber = metaOf(original).category === 'SUPPLIER_ADVANCE' ? original.purchaseOrderNumber : null;
@@ -530,6 +589,9 @@ export async function reversePayment(executionId, user, { reason }) {
     for (const m of movements) {
       await recordCashMovement(tx, { companyId: r.companyId, accountId: m.accountId, direction: 'IN', amount: m.amount, currency: m.currency, txnDate: now, description: `Reversal · ${m.description}`.slice(0, 250), reference: m.reference, sourceType: 'REVERSAL', sourceId: m.id, userId: user.id });
     }
+    await reverseTreasuryLine(tx, { companyId: r.companyId, sourceType: 'PAYMENT_REQUEST', sourceId: r.id, executionId: ex.id, reversedAt: now, reason: why });
+    // Paid line by line: the line this payment paid is open again.
+    await (await import('./requestLinePayment.js')).reverseLinePayment(tx, { companyId: r.companyId, executionId: ex.id, reversedAt: now, reason: why });
     await addHistory(tx, { ...r, status: to }, 'PAYMENT_REVERSED', { from: r.status, to, user, comment: `${money(ex.paidAmount, r.currency)} reversed: ${why}` });
     return r.status;
   });
@@ -628,6 +690,8 @@ export async function describeRequests(rows, user = null) {
 export async function requestDetail(id, user) {
   const r = await loadRequest(id);
   const [described] = await describeRequests([r], user);
+  // Where Treasury pays: its status (scheduled, processing, failed…) for the department to see.
+  described.treasury = await import('../treasury/treasury.service.js').then((m) => m.statusFor('PAYMENT_REQUEST', r.id)).catch(() => null);
   const [history, comments, executions, documents, reversals] = await Promise.all([
     historyFor([r.id]).then((m) => m.get(r.id) || []),
     prisma.paymentComment.findMany({ where: { requestId: r.id }, orderBy: { createdAt: 'asc' } }),

@@ -48,6 +48,7 @@ export const LEVEL_ROLES = {
   DEPARTMENT_MANAGER: 'Department Manager',
   ICT_ADMIN: 'ICT Admin',
   PROCUREMENT_MANAGER: 'Procurement Manager',
+  TREASURY_MANAGER: 'Treasury Manager',
   DIRECTOR: 'Director', // not a login role: a Director level names its people
 };
 const GROUP_ROLES = ['GCEO', 'GCFO', 'GENERAL_MANAGER'];
@@ -96,7 +97,19 @@ export const DEFAULT_ICT_PURCHASE_CHAIN = {
   escalateAfterHours: 24,
 };
 
-export const CHAIN_KINDS = ['expense', 'payment', 'purchase'];
+/**
+ * Treasury payment release (maker-checker) until the Super Admin sets it: the
+ * Treasury Manager, then the Group CFO. The officer who prepared a payment can
+ * never release it.
+ */
+export const DEFAULT_RELEASE_CHAIN = {
+  currency: null,
+  bands: [{ upTo: null, levels: [{ roles: ['TREASURY_MANAGER'], userIds: [] }, { roles: ['GCFO'], userIds: [] }] }],
+  emergency: { roles: [], userIds: [] },
+  escalateAfterHours: 24,
+};
+
+export const CHAIN_KINDS = ['expense', 'payment', 'purchase', 'release'];
 /** Purchase categories that may have their own chain. */
 export const PURCHASE_CATEGORIES = {
   PARTS: 'Spare parts', TYRES: 'Tyres', LUBRICANTS: 'Lubricants', PPE: 'PPE & safety', TOOLS: 'Tools & equipment',
@@ -106,7 +119,7 @@ export const PURCHASE_CATEGORIES = {
 export const PAYMENT_DEPARTMENTS = { COMPLIANCE: 'Compliance', INSURANCE: 'Insurance', ICT: 'ICT' };
 
 const keyFor = (companyId, kind = 'expense', department = null) => `company.${companyId}.approvalChain.${kind}${department ? `.${department}` : ''}`;
-const defaultFor = (kind) => (kind === 'payment' ? DEFAULT_PAYMENT_CHAIN : kind === 'purchase' ? DEFAULT_PURCHASE_CHAIN : DEFAULT_CHAIN);
+const defaultFor = (kind) => (kind === 'payment' ? DEFAULT_PAYMENT_CHAIN : kind === 'purchase' ? DEFAULT_PURCHASE_CHAIN : kind === 'release' ? DEFAULT_RELEASE_CHAIN : DEFAULT_CHAIN);
 const overridesOf = (kind) => (kind === 'payment' ? PAYMENT_DEPARTMENTS : kind === 'purchase' ? PURCHASE_CATEGORIES : null);
 const uniq = (a) => [...new Set((a || []).filter(Boolean).map(String))];
 

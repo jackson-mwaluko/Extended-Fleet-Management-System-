@@ -7,7 +7,7 @@
  */
 import { useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, DialogContent, Drawer, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Typography,
+  Alert, Box, Button, Chip, DialogContent, Drawer, Grid, IconButton, InputAdornment, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
 import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { useSearchParams } from 'react-router-dom';
@@ -23,6 +23,7 @@ import SettingsIcon from '@mui/icons-material/TuneRounded';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { isModuleEnabled } from '../../utils/moduleAccess.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import {
   DEPARTMENTS, PendingOwner, RequestBody, RequestStatus, UploadButton, day, money,
@@ -149,8 +150,12 @@ function ReasonPrompt({ title, label, confirm, onClose, onConfirm }) {
   );
 }
 
+const TREASURY_LABEL = { AWAITING_TREASURY: 'Awaiting Treasury', SCHEDULED: 'Scheduled by Treasury', PROCESSING: 'Treasury: processing', PARTIALLY_PAID: 'Partially paid', PAID: 'Paid', FAILED: 'Treasury: payment failed' };
+
 function RequestDrawer({ id, onClose, onChanged }) {
-  const { user } = useAuth();
+  const { user, moduleVisibility } = useAuth();
+  // With the Treasury module on, Finance verifies and schedules; Treasury pays.
+  const treasuryPays = isModuleEnabled(moduleVisibility, 'treasury');
   const { toast } = useToast();
   const res = useApiData(id ? `/finance/payment-requests/${id}` : null, { enabled: !!id });
   const [dialog, setDialog] = useState(null);
@@ -186,9 +191,14 @@ function RequestDrawer({ id, onClose, onChanged }) {
             {['APPROVED', 'READY_FOR_PAYMENT'].includes(d.status) && VERIFY_ROLES.includes(role) && (
               <Button variant="outlined" onClick={() => setDialog({ kind: 'schedule' })} sx={actionButtonSx}>{d.status === 'READY_FOR_PAYMENT' ? 'Reschedule' : 'Check & schedule'}</Button>
             )}
-            {awaiting && RECORD_ROLES.includes(role) && (
+            {awaiting && RECORD_ROLES.includes(role) && !treasuryPays && (
               <Button variant="contained" disableElevation onClick={() => setDialog({ kind: 'pay' })} sx={actionButtonSx}>Record payment</Button>
             )}
+            {treasuryPays && d.treasury && (
+              <Chip color={d.treasury.status === 'FAILED' ? 'error' : d.treasury.status === 'PAID' ? 'success' : 'info'} sx={{ fontWeight: 700 }}
+                label={`${TREASURY_LABEL[d.treasury.status] || d.treasury.status}${d.treasury.instruction ? ` · ${d.treasury.instruction.number}` : ''}${d.treasury.failure ? ` · ${d.treasury.failure}` : ''}`} />
+            )}
+            {treasuryPays && !d.treasury && awaiting && <Chip variant="outlined" label="Treasury pays this once verified and scheduled" />}
             {['SUBMITTED', 'RETURNED', 'APPROVED', 'READY_FOR_PAYMENT'].includes(d.status) && !(d.paidAmount > 0) && APPROVE_ROLES.includes(role) && (
               <Button color="error" onClick={() => setDialog({ kind: 'cancel' })} sx={actionButtonSx}>Cancel request</Button>
             )}

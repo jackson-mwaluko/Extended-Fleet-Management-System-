@@ -5,7 +5,7 @@
  * generated. Paying one takes the money out of a Cash & bank account.
  */
 import { useState } from 'react';
-import { Alert, Box, Button, Card, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, Chip, Stack, Typography } from '@mui/material';
 import PayrollIcon from '@mui/icons-material/BadgeOutlined';
 import { api } from '../../api/client.js';
 import { useApiData } from '../../api/useApiData.js';
@@ -16,16 +16,17 @@ import PayrollInsights from './PayrollInsights.jsx';
 
 const LABEL = { PAYE: 'PAYE', SDL: 'SDL', NSSF: 'NSSF', WCF: 'WCF', HESLB: 'HESLB', NHIF: 'Health insurance' };
 
-export default function PayrollPayables({ canPay, accounts = [] }) {
+export default function PayrollPayables({ canPay, treasuryPays = false, accounts = [] }) {
   const { toast } = useToast();
   const data = useApiData('/finance/payroll/payables');
   const [paying, setPaying] = useState(null); // { kind: 'liability' | 'batch', row }
   const liabilities = data.data?.liabilities || [];
   const batches = data.data?.batches || [];
   const today = isoDay();
-  const payBtn = (kind, row) => canPay && (
+  // With the Treasury module on, Treasury pays payroll from its queue.
+  const payBtn = (kind, row) => (treasuryPays ? <Chip size="small" variant="outlined" label="Treasury pays" sx={{ fontWeight: 700 }} /> : canPay && (
     <Button size="small" variant="outlined" sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700 }} onClick={() => setPaying({ kind, row })}>Pay</Button>
-  );
+  ));
   const row = paying?.row;
   const amount = paying ? Number(paying.kind === 'batch' ? row.totalAmount : row.amount) : 0;
 

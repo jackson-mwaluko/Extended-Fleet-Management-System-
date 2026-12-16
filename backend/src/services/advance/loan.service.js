@@ -71,17 +71,27 @@ export async function decideLoan(loanId, stage, userId, decision, comment) {
   return { status: 'APPROVED' };
 }
 
+/**
+ * Disburse inside a transaction: the amortization schedule, and the loan
+ * active. Only an APPROVED loan, and only once (the status is claimed).
+ * Returns the quote (totalPayable, netDisbursed, installment). Also used by
+ * Treasury, which records the cash leaving the bank in the same transaction.
+ */
+export async function disburseLoanTx(tx, loan, userId) {
+  const quote = quoteLoan({ principal: num(loan.principal), interestMethod: loan.type, interestRate: num(loan.interestRate), numberOfInstallments: loan.numberOfInstallments, processingFee: num(loan.processingFee), startPeriod: loan.startPeriod });
+  const claimed = await tx.employeeLoan.updateMany({ where: { id: loan.id, status: 'APPROVED' }, data: { status: 'ACTIVE', disbursedAt: new Date(), disbursedById: userId, outstanding: quote.totalPayable.toFixed(2), installment: quote.installment.toFixed(2) } });
+  if (claimed.count !== 1) throw Object.assign(new Error('Only approved loans can be disbursed'), { status: 400 });
+  await tx.employeeLoanSchedule.deleteMany({ where: { loanId: loan.id } });
+  await tx.employeeLoanSchedule.createMany({ data: quote.rows.map((r) => ({ loanId: loan.id, sequence: r.sequence, period: r.period, openingBalance: r.openingBalance, principalDue: r.principalDue, interestDue: r.interestDue, feeDue: r.feeDue, totalDue: r.totalDue, closingBalance: r.closingBalance })) });
+  return quote;
+}
+
 /** Disburse: persist the amortization schedule and activate the loan. */
 export async function disburseLoan(loanId, userId, body) {
   const loan = await prisma.employeeLoan.findUnique({ where: { id: loanId } });
   if (!loan) throw Object.assign(new Error('Loan not found'), { status: 404 });
   if (loan.status !== 'APPROVED') throw Object.assign(new Error('Only approved loans can be disbursed'), { status: 400 });
-  const quote = quoteLoan({ principal: num(loan.principal), interestMethod: loan.type, interestRate: num(loan.interestRate), numberOfInstallments: loan.numberOfInstallments, processingFee: num(loan.processingFee), startPeriod: loan.startPeriod });
-  await prisma.$transaction(async (tx) => {
-    await tx.employeeLoanSchedule.deleteMany({ where: { loanId } });
-    await tx.employeeLoanSchedule.createMany({ data: quote.rows.map((r) => ({ loanId, sequence: r.sequence, period: r.period, openingBalance: r.openingBalance, principalDue: r.principalDue, interestDue: r.interestDue, feeDue: r.feeDue, totalDue: r.totalDue, closingBalance: r.closingBalance })) });
-    await tx.employeeLoan.update({ where: { id: loanId }, data: { status: 'ACTIVE', disbursedAt: new Date(), disbursedById: userId, outstanding: quote.totalPayable.toFixed(2), installment: quote.installment.toFixed(2) } });
-  });
+  const quote = await prisma.$transaction((tx) => disburseLoanTx(tx, loan, userId));
   return { status: 'ACTIVE', installment: quote.installment.toNumber() };
 }
 

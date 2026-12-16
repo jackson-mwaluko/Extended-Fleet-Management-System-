@@ -22,6 +22,7 @@ vi.mock('../../components/docCentre/docUi.jsx', async (orig) => {
 
 const { default: DocCentreHome } = await import('./DocCentreHome.jsx');
 const { default: DocumentPage } = await import('./DocumentPage.jsx');
+const { default: MySignature } = await import('./MySignature.jsx');
 
 const OPTIONS = { categories: ['LETTER', 'CONTRACT'], priorities: ['NORMAL', 'URGENT'], stampTypes: ['OFFICIAL'], canManageStamps: false, hasSignature: true, hasPin: true };
 const ROW = { id: 'd1', number: 'DOC-TC-2026-000001', title: 'Supply agreement', category: 'CONTRACT', priority: 'NORMAL', status: 'AWAITING_SIGNATURE', requester: 'Rita Requester', signed: 0, signers: 2, waitingOn: ['Gabe Manager'], myTurn: true, myAction: 'SIGN' };
@@ -77,6 +78,25 @@ describe('Document Centre home', () => {
     expect(state.post.mock.calls[0][0]).toBe('/doc-centre/documents');
     expect(state.post.mock.calls[0][1]).toBeInstanceOf(FormData);
   });
+
+  it('shows the empty signing list and expands recent activity without leaving the dashboard', async () => {
+    const recent = Array.from({ length: 5 }, (_, i) => ({
+      id: `event-${i}`, at: '2026-12-15T08:00:00Z', by: 'Rita Requester', action: 'UPLOADED',
+      document: { id: `d${i}`, title: `Recent document ${i + 1}` },
+    }));
+    const get = state.get.getMockImplementation();
+    state.get.mockImplementation((url, ...args) => {
+      if (url === '/doc-centre/dashboard') return Promise.resolve({ data: { data: { recent, counts: { awaiting: 0 } } } });
+      if (url === '/doc-centre/documents') return Promise.resolve({ data: { data: { rows: [], total: 0 } } });
+      return get(url, ...args);
+    });
+    wrap(<DocCentreHome />);
+    expect(await screen.findByRole('heading', { name: 'No documents here' })).toBeInTheDocument();
+    expect(screen.queryByText(/Recent document 5/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View all' }));
+    fireEvent.click(screen.getByText(/Recent document 5/));
+    expect(state.nav).toHaveBeenCalledWith('/doc-centre/documents/d4');
+  });
 });
 
 describe('a document waiting for me', () => {
@@ -105,6 +125,48 @@ describe('a document waiting for me', () => {
     fireEvent.change(within(dialog).getByLabelText('What needs to change?'), { target: { value: 'Wrong date' } });
     fireEvent.click(go);
     await waitFor(() => expect(state.post).toHaveBeenCalledWith('/doc-centre/documents/d1/act', expect.objectContaining({ decision: 'RETURN', comment: 'Wrong date' }), expect.anything()));
+  });
+});
+
+describe('My signature', () => {
+  it('keeps the drawing when switching tabs and clears it after saving', async () => {
+    const get = state.get.getMockImplementation();
+    state.get.mockImplementation((url, ...args) => {
+      if (url === '/doc-centre/signature') return Promise.resolve({ data: { data: { hasPin: false } } });
+      if (url === '/doc-centre/delegations') return Promise.resolve({ data: { data: { given: [], received: [] } } });
+      return get(url, ...args);
+    });
+    state.post.mockResolvedValue({ data: { data: {} } });
+    const drawing = { beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn() };
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(drawing);
+    const png = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,example');
+    try {
+      wrap(<MySignature />, '/doc-centre/signature', '/doc-centre/signature');
+      const pad = await screen.findByLabelText('Signature drawing area');
+      vi.spyOn(pad, 'getBoundingClientRect').mockReturnValue({ left: 6, top: 12, width: 600, height: 232 });
+      const pointer = (type, x, y) => {
+        const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        fireEvent(pad, event);
+      };
+      pointer('pointerdown', 20, 30);
+      pointer('pointermove', 110, 140);
+      pointer('pointerup', 110, 140);
+      expect(drawing.stroke).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole('tab', { name: 'Upload a photo or scan' }));
+      expect(pad).not.toBeVisible();
+      fireEvent.click(screen.getByRole('tab', { name: 'Draw' }));
+      expect(pad).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Save signature' })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Your app password'), { target: { value: 'fixture-password' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save signature' }));
+      await waitFor(() => expect(state.post).toHaveBeenCalledWith('/doc-centre/signature', { dataUrl: 'data:image/png;base64,example', password: 'fixture-password' }, expect.anything()));
+      await waitFor(() => expect(screen.getByLabelText('Signature drawing area')).not.toBe(pad));
+      expect(screen.getByRole('button', { name: 'Save signature' })).toBeDisabled();
+    } finally {
+      context.mockRestore();
+      png.mockRestore();
+    }
   });
 });
 

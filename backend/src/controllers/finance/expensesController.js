@@ -16,6 +16,8 @@ import {
 } from '../../services/finance/guards.js';
 import { recordCashMovement } from './cashController.js';
 import { costLinesFor } from '../../services/finance/payrollPrivacy.service.js';
+import { treasuryOn } from '../../services/treasury/access.js';
+import { reverseTreasuryLine } from '../../services/treasury/paymentLines.js';
 
 export const listExpenses = asyncHandler(async (req, res) => {
   const companyWhere = await financeScope(req);
@@ -88,11 +90,16 @@ export const approveExpense = asyncHandler(async (req, res) => {
   if (exp.status !== 'VERIFIED') throw ApiError.conflict('Finance must verify the expense before it is approved');
   assertNotSelf(exp, req.user);
   await assertApprovalAuthority(req.user, exp.companyId, exp.amount, exp.currency);
+  // With Treasury on, an expense to be paid from a bank or mobile money account is
+  // approved as a payable and waits in the Treasury queue (cash already spent
+  // from a petty cash account is recorded as before).
+  const account = exp.accountId ? await prisma.finAccount.findUnique({ where: { id: exp.accountId }, select: { kind: true } }) : null;
+  const viaTreasury = !!account && account.kind !== 'CASH' && await treasuryOn(exp.companyId);
   const updated = await prisma.$transaction(async (tx) => {
     await assertPostingPeriodOpen(tx, exp.companyId, exp.expenseDate);
-    const approved = await tx.finExpense.updateMany({ where: { id: exp.id, status: 'VERIFIED' }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date() } });
+    const approved = await tx.finExpense.updateMany({ where: { id: exp.id, status: 'VERIFIED' }, data: { status: 'APPROVED', approvedById: req.user.id, approvedAt: new Date(), ...(viaTreasury ? { accountId: null } : {}) } });
     if (!approved.count) throw ApiError.conflict('The expense changed while it was being approved');
-    if (exp.accountId) {
+    if (exp.accountId && !viaTreasury) {
       await recordCashMovement(tx, { companyId: exp.companyId, accountId: exp.accountId, direction: 'OUT', amount: Number(exp.amount), currency: exp.currency, txnDate: exp.expenseDate, description: `Expense ${exp.number} · ${exp.description}`, sourceType: 'EXPENSE', sourceId: exp.id, userId: req.user.id });
     }
     return tx.finExpense.findUniqueOrThrow({ where: { id: exp.id } });
@@ -125,7 +132,16 @@ export const reverseExpense = asyncHandler(async (req, res) => {
     await assertPostingPeriodOpen(tx, exp.companyId, now);
     const reversed = await tx.finExpense.updateMany({ where: { id: exp.id, status: 'APPROVED' }, data: { status: 'REVERSED', reversalReason: reason, reversedById: req.user.id, reversedAt: now } });
     if (!reversed.count) throw ApiError.conflict('The expense was already reversed');
-    if (exp.accountId) {
+    const expense = await tx.finExpense.findUniqueOrThrow({ where: { id: exp.id } });
+    if (expense.paidAt && !expense.accountId) {
+      const line = await tx.paymentBatchItem.findFirst({ where: { companyId: exp.companyId, sourceType: 'FINANCE_EXPENSE', sourceId: exp.id, executionId: exp.id, status: 'PAID' } });
+      const movement = line && await tx.finCashTransaction.findFirst({ where: { companyId: exp.companyId, sourceType: 'TREASURY_PAYMENT', sourceId: line.id, direction: 'OUT' } });
+      if (!movement || !Array.isArray(line.posting) || !line.posting.length) {
+        throw ApiError.conflict('The original Treasury payment is incomplete. Reconcile it before reversing the expense.');
+      }
+      await recordCashMovement(tx, { companyId: exp.companyId, accountId: movement.accountId, direction: 'IN', amount: movement.amount, currency: movement.currency, txnDate: now, description: `Reversal of ${exp.number}: ${reason}`, reference: movement.reference, sourceType: 'REVERSAL', sourceId: movement.id, userId: req.user.id });
+      await reverseTreasuryLine(tx, { companyId: exp.companyId, sourceType: 'FINANCE_EXPENSE', sourceId: exp.id, executionId: exp.id, reversedAt: now, reason });
+    } else if (exp.accountId) {
       await recordCashMovement(tx, { companyId: exp.companyId, accountId: exp.accountId, direction: 'IN', amount: Number(exp.amount), currency: exp.currency, txnDate: now, description: `Reversal of ${exp.number}: ${reason}`, sourceType: 'REVERSAL', sourceId: exp.id, userId: req.user.id });
     }
   });

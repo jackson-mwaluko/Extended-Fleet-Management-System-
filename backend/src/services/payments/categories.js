@@ -39,6 +39,12 @@ export const PAYMENT_CATEGORIES = [
   // Procurement payment terms: a supplier paid before its bill (services/procurement/paymentTerms.service.js).
   { code: 'SUPPLIER_ADVANCE', label: 'Advance to a supplier (purchase order)', department: null, debit: 'SUPPLIER_ADVANCES', credit: 'AP' },
   { code: 'GENERAL', label: 'Other payment', department: null, debit: 'COST:OTHER', credit: 'AP' },
+  // Payment Requests page (services/payments/requestHub.service.js).
+  { code: 'EMPLOYEE_REIMBURSEMENT', label: 'Employee reimbursement', department: null, debit: 'COST:OTHER', credit: 'AP' },
+  { code: 'EMPLOYEE_ADVANCE', label: 'Advance to an employee (to account for)', department: null, debit: 'STAFF_RECEIVABLE', credit: 'AP' },
+  // Topping up the company's own accounts: a transfer between own accounts, never an expense or a payable.
+  // Nothing posts on approval; Treasury pays it as a transfer.
+  { code: 'ACCOUNT_FUNDING', label: 'Funding an own account (transfer)', department: null, transfer: true },
   {
     code: 'INSURANCE_CLAIM', label: 'Insurance claims (accounts only, not a payment request)', department: 'INSURANCE', postingOnly: true,
     sides: ['repair', 'excess', 'receivable', 'recovery'],
@@ -47,7 +53,7 @@ export const PAYMENT_CATEGORIES = [
 ];
 const BY_CODE = new Map(PAYMENT_CATEGORIES.map((c) => [c.code, c]));
 /** The accounts a category posts to: debit and credit, and for a prepaid category its prepaid and expense accounts. */
-export const SIDES = (c) => c.sides || (c.prepaid ? ['debit', 'credit', 'prepaid', 'expense'] : ['debit', 'credit']);
+export const SIDES = (c) => (c.transfer ? [] : c.sides || (c.prepaid ? ['debit', 'credit', 'prepaid', 'expense'] : ['debit', 'credit']));
 const pick = (c, v = {}) => Object.fromEntries(SIDES(c).map((side) => [side, v[side] || c[side]]));
 
 const settingKey = (companyId) => `finance.paymentPosting.${companyId}`;

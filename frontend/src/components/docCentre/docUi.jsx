@@ -3,8 +3,9 @@
  * (pdf.js), a drawing pad for signatures, PIN / app password fields, and
  * images that need the sign-in token (specimens of signatures and stamps).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Autocomplete, Box, Button, Chip, CircularProgress, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import DeleteIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../../api/client.js';
 
 export const STATUS = {
@@ -147,35 +148,84 @@ export function PdfPages({ path, version, overlay, onPageClick, maxWidth = 860 }
 }
 
 /** Draw with a mouse, pen or finger. `onChange(dataUrl | null)`. */
-export function SignaturePad({ onChange, height = 180 }) {
+export function SignaturePad({ onChange, height = 180, prominent = false }) {
   const ref = useRef(null);
-  const drawing = useRef(false);
-  const inked = useRef(false);
+  const pointer = useRef(null);
+  const [inked, setInked] = useState(false);
+  const hintId = useId();
 
-  useEffect(() => {
-    const c = ref.current;
-    const r = c.getBoundingClientRect();
-    const ratio = window.devicePixelRatio || 1;
-    c.width = Math.max(1, r.width * ratio); c.height = height * ratio;
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    ctx.scale(ratio, ratio); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0f1f4b';
-  }, [height]);
-
-  const at = (e) => { const r = ref.current.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const down = (e) => { const ctx = ref.current.getContext('2d'); drawing.current = true; ref.current.setPointerCapture?.(e.pointerId); const [x, y] = at(e); ctx.beginPath(); ctx.moveTo(x, y); };
-  const move = (e) => { if (!drawing.current) return; const ctx = ref.current.getContext('2d'); const [x, y] = at(e); ctx.lineTo(x, y); ctx.stroke(); inked.current = true; };
-  const up = () => { if (!drawing.current) return; drawing.current = false; if (inked.current) onChange?.(ref.current.toDataURL('image/png')); };
-  const clear = () => { const c = ref.current; c.getContext('2d')?.clearRect(0, 0, c.width, c.height); inked.current = false; onChange?.(null); };
+  const point = (event) => {
+    const canvas = ref.current;
+    const rect = canvas.getBoundingClientRect();
+    return [(event.clientX - rect.left) * canvas.width / rect.width, (event.clientY - rect.top) * canvas.height / rect.height];
+  };
+  const down = (event) => {
+    if (event.button !== 0 || pointer.current) return;
+    const canvas = ref.current;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    if (!inked) {
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.round(rect.width * ratio));
+      canvas.height = Math.max(1, Math.round(rect.height * ratio));
+    }
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.lineWidth = (prominent ? 3.1 : 2.4) * canvas.height / rect.height;
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.strokeStyle = '#0f1f4b';
+    pointer.current = { id: event.pointerId, moved: false, last: point(event) };
+    canvas.setPointerCapture?.(event.pointerId);
+  };
+  const move = (event) => {
+    const stroke = pointer.current;
+    if (!stroke || stroke.id !== event.pointerId) return;
+    const context = ref.current.getContext('2d');
+    const next = point(event);
+    context.beginPath();
+    context.moveTo(...stroke.last);
+    context.lineTo(...next);
+    context.stroke();
+    stroke.last = next;
+    if (!stroke.moved) {
+      stroke.moved = true;
+      setInked(true);
+    }
+  };
+  const up = (event) => {
+    const stroke = pointer.current;
+    if (!stroke || stroke.id !== event.pointerId) return;
+    pointer.current = null;
+    if (stroke.moved) onChange?.(ref.current.toDataURL('image/png'));
+  };
+  const clear = () => {
+    const canvas = ref.current;
+    pointer.current = null;
+    canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    setInked(false);
+    onChange?.(null);
+  };
 
   return (
     <Box>
-      <Box component="canvas" ref={ref} aria-label="Signature drawing area"
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up}
-        sx={{ width: '100%', height, border: '1px dashed', borderColor: 'divider', borderRadius: 2, bgcolor: '#fff', touchAction: 'none', cursor: 'crosshair', display: 'block' }} />
-      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.5 }}>
-        <Typography variant="caption" color="text.secondary">Sign inside the box.</Typography>
-        <Button size="small" onClick={clear} sx={{ textTransform: 'none' }}>Clear</Button>
+      <Box sx={{
+        position: 'relative', overflow: 'hidden', bgcolor: '#fff', borderRadius: prominent ? '16px' : 2,
+        border: prominent ? '2px solid' : '1px dashed', borderColor: prominent ? 'primary.main' : 'divider',
+      }}>
+        {prominent && !inked && (
+          <Box aria-hidden="true" sx={{ position: 'absolute', top: '68%', left: '8%', right: '8%', borderBottom: '1px dashed #8490ac', pointerEvents: 'none' }}>
+            <Typography sx={{ color: '#556482', fontSize: 14, fontWeight: 700, position: 'absolute', bottom: 6, left: 0 }}>× Sign here</Typography>
+          </Box>
+        )}
+        <Box component="canvas" ref={ref} aria-label="Signature drawing area" aria-describedby={hintId}
+          onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onPointerLeave={up}
+          sx={{ width: '100%', height, position: 'relative', touchAction: 'none', cursor: 'crosshair', display: 'block' }} />
+      </Box>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.6 }}>
+        <Typography id={hintId} variant={prominent ? 'body2' : 'caption'} color="text.secondary">Sign inside the box.</Typography>
+        <Button size="small" onClick={clear} startIcon={prominent ? <DeleteIcon /> : undefined}
+          sx={{ textTransform: 'none', fontWeight: prominent ? 750 : undefined }}>Clear</Button>
       </Stack>
     </Box>
   );

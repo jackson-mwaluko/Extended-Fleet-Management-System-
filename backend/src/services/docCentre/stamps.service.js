@@ -118,7 +118,7 @@ async function subjectNames(perms) {
 
 export async function listStamps(user, { companyId } = {}) {
   requireManager(user);
-  const scope = await companyScopeWhere(user, 'companyId', companyId || null);
+  const scope = await companyScopeWhere(user, 'companyId', companyId || null, { includeShared: false });
   const rows = await prisma.companyStamp.findMany({
     where: scope,
     include: { permissions: { where: { revokedAt: null }, orderBy: { createdAt: 'asc' } } },

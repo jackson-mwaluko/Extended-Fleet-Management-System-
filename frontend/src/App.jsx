@@ -175,6 +175,17 @@ const Letterheads = lazyWithRetry(() => import('./pages/docCentre/Letterheads.js
 const Correspondence = lazyWithRetry(() => import('./pages/docCentre/Correspondence.jsx'));
 const CorrespondenceDetail = lazyWithRetry(() => import('./pages/docCentre/CorrespondenceDetail.jsx'));
 const DocArchive = lazyWithRetry(() => import('./pages/docCentre/Archive.jsx'));
+const TreasuryDashboard = lazyWithRetry(() => import('./pages/treasury/TreasuryDashboard.jsx'));
+const TreasuryQueue = lazyWithRetry(() => import('./pages/treasury/TreasuryQueue.jsx'));
+const TreasuryPayments = lazyWithRetry(() => import('./pages/treasury/TreasuryPayments.jsx'));
+const TreasuryPayment = lazyWithRetry(() => import('./pages/treasury/TreasuryPayment.jsx'));
+const TreasuryAccounts = lazyWithRetry(() => import('./pages/treasury/TreasuryAccounts.jsx'));
+const TreasuryPettyCash = lazyWithRetry(() => import('./pages/treasury/TreasuryPettyCash.jsx'));
+const TreasuryRecurring = lazyWithRetry(() => import('./pages/treasury/TreasuryRecurring.jsx'));
+const TreasuryLiquidity = lazyWithRetry(() => import('./pages/treasury/TreasuryLiquidity.jsx'));
+const TreasuryTransfers = lazyWithRetry(() => import('./pages/treasury/TreasuryTransfers.jsx'));
+const TreasuryFinancing = lazyWithRetry(() => import('./pages/treasury/TreasuryFinancing.jsx'));
+const TreasuryReports = lazyWithRetry(() => import('./pages/treasury/TreasuryReports.jsx'));
 const FleetHandovers = lazyWithRetry(() => import('./pages/fleet/FleetHandovers.jsx'));
 const VehicleDetail = lazyWithRetry(() => import('./pages/fleet/VehicleDetail.jsx'));
 const FleetReports = lazyWithRetry(() => import('./pages/fleet/FleetReports.jsx'));
@@ -212,6 +223,7 @@ const FinanceCustomerLedger = lazyWithRetry(() => import('./pages/finance/Ledger
 const FinanceVendorLedger = lazyWithRetry(() => import('./pages/finance/Ledgers.jsx').then((m) => ({ default: m.VendorLedger })));
 const FinanceBankRec = lazyWithRetry(() => import('./pages/finance/BankReconciliation.jsx'));
 const FinancePaymentRequests = lazyWithRetry(() => import('./pages/finance/PaymentRequests.jsx'));
+const PaymentRequestsHub = lazyWithRetry(() => import('./pages/payments/PaymentRequestsHub.jsx'));
 const FinanceCashForecast = lazyWithRetry(() => import('./pages/finance/CashForecast.jsx'));
 const FinanceBudgets = lazyWithRetry(() => import('./pages/finance/Budgets.jsx'));
 const Driver360 = lazyWithRetry(() => import('./pages/fleet/Driver360.jsx'));
@@ -394,6 +406,8 @@ export default function App() {
         <Route path="finance/payables" element={<FinanceAccess><FinancePayables /></FinanceAccess>} />
         <Route path="finance/supplier-obligations" element={<FinanceAccess><FinanceSupplierObligations /></FinanceAccess>} />
         <Route path="finance/payment-requests" element={<FinanceAccess><FinancePaymentRequests /></FinanceAccess>} />
+        {/* Every department: raise, follow and approve payment requests (who sees what is checked by the API). */}
+        <Route path="payment-requests" element={<PaymentRequestsHub />} />
         <Route path="finance/cash-forecast" element={<FinanceAccess><FinanceCashForecast /></FinanceAccess>} />
         <Route path="finance/budgets" element={<FinanceAccess><FinanceBudgets /></FinanceAccess>} />
         <Route path="finance/expenses" element={<FinanceAccess><FinanceExpenses /></FinanceAccess>} />
@@ -534,6 +548,18 @@ export default function App() {
         <Route path="doc-centre/correspondence" element={<Correspondence />} />
         <Route path="doc-centre/correspondence/:id" element={<CorrespondenceDetail />} />
         <Route path="doc-centre/archive" element={<DocArchive />} />
+        {/* Treasury module: the server checks roles; a payment is also open to whoever is named on its release chain. */}
+        <Route path="treasury" element={<TreasuryDashboard />} />
+        <Route path="treasury/queue" element={<TreasuryQueue />} />
+        <Route path="treasury/payments" element={<TreasuryPayments />} />
+        <Route path="treasury/payments/:id" element={<TreasuryPayment />} />
+        <Route path="treasury/accounts" element={<TreasuryAccounts />} />
+        <Route path="treasury/petty-cash" element={<TreasuryPettyCash />} />
+        <Route path="treasury/recurring" element={<TreasuryRecurring />} />
+        <Route path="treasury/liquidity" element={<TreasuryLiquidity />} />
+        <Route path="treasury/transfers" element={<TreasuryTransfers />} />
+        <Route path="treasury/financing" element={<TreasuryFinancing />} />
+        <Route path="treasury/reports" element={<TreasuryReports />} />
         <Route path="sheq/fleet-safety" element={<SheqFleetSafety />} />
         <Route path="sheq/fleet-safety/shipments/:shipmentId" element={<ShipmentPreTripInspection />} />
         <Route path="sheq/checklists" element={<SheqChecklists />} />

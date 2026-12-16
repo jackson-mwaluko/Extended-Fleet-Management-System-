@@ -170,7 +170,7 @@ class _ChainCase extends ConsumerWidget {
     final left = item.list('levels').where((l) => l['done'] != true).map((l) => l.str('label')).whereType<String>().join(' → ');
     final category = (item.str('category') ?? '').replaceAll('_', ' ').toLowerCase();
     // A purchase requisition shows like a payment request (a numbered document, not a trip expense).
-    final payment = isPaymentItem(item) || isPurchaseItem(item);
+    final payment = isPaymentItem(item) || isPurchaseItem(item) || isTreasuryItem(item);
     final actionPath = item.str('actionPath');
     Future<void> decided(Future<void> Function() action) async {
       await action();
@@ -237,7 +237,7 @@ class _ChainCase extends ConsumerWidget {
         const SizedBox(height: 10),
       ],
       Row(children: [
-        Expanded(child: payment ? tile(Iconsax.wallet_money, tr('Department'), paymentDepartmentLabel(item) ?? '—', category.isEmpty ? null : category) : tile(Iconsax.routing, tr('Trip'), item.str('tripNumber') ?? '—')),
+        Expanded(child: payment ? tile(Iconsax.wallet_money, tr('Department'), paymentDepartmentLabel(item) ?? (isTreasuryItem(item) ? tr('Treasury') : '—'), category.isEmpty ? null : category) : tile(Iconsax.routing, tr('Trip'), item.str('tripNumber') ?? '—')),
         const SizedBox(width: 10),
         Expanded(child: tile(Iconsax.profile_circle, tr('Recorded by'), item.obj('createdBy')?.str('name') ?? '—', fmtDateTime(item.date('createdAt'), lang: tr.lang))),
       ]),

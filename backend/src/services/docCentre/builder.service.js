@@ -119,7 +119,7 @@ const safeLetterhead = ({ backgroundKey, ...lh }) => ({ ...lh, hasBackground: !!
 
 /** Letterheads of the companies the user can access (active ones for writers, all for managers). */
 export async function listLetterheads(user, { companyId } = {}) {
-  const scope = await companyScopeWhere(user, 'companyId', companyId || null);
+  const scope = await companyScopeWhere(user, 'companyId', companyId || null, { includeShared: false });
   const rows = await prisma.letterhead.findMany({
     where: { AND: [scope, canManageLetterheads(user) ? {} : { isActive: true }] },
     orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
@@ -263,7 +263,7 @@ async function templateFor(user, id, { manage = false } = {}) {
 
 /** Starters plus the templates of the user's companies. */
 export async function listTemplates(user, { companyId, includeArchived } = {}) {
-  const scope = await companyScopeWhere(user, 'companyId', companyId || null);
+  const scope = await companyScopeWhere(user, 'companyId', companyId || null, { includeShared: false });
   const rows = await prisma.docTemplate.findMany({
     where: { AND: [{ OR: [scope, { companyId: null }] }, includeArchived === 'true' && canManageTemplates(user) ? {} : { status: 'ACTIVE' }] },
     orderBy: [{ category: 'asc' }, { name: 'asc' }],

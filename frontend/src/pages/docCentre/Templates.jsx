@@ -4,12 +4,12 @@
  */
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControlLabel, Grid, Stack, Switch, Typography } from '@mui/material';
+import { Alert, Button, Card, CardContent, Chip, CircularProgress, FormControlLabel, Grid, Stack, Switch, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DocPageIcon from '@mui/icons-material/LibraryBooksOutlined';
+import { DocumentHeader, DocumentWorkspace } from '../../components/docCentre/documentLayout.jsx';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { TYPE } from '../../theme/typeScale.js';
 import { errorText, pretty } from '../../components/docCentre/docUi.jsx';
 import { ChooseTemplate } from './ComposeList.jsx';
 
@@ -36,7 +36,7 @@ export default function Templates() {
     <Grid item xs={12} sm={6} lg={4} key={t.id}>
       <Card variant="outlined" sx={{ borderRadius: 3, height: '100%', opacity: t.status === 'ARCHIVED' ? 0.6 : 1 }}>
         <CardContent>
-          <Stack direction="row" spacing={1} alignItems="center">
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography fontWeight={900} sx={{ flex: 1 }}>{t.name}</Typography>
             <Chip size="small" variant="outlined" label={pretty(t.category)} />
           </Stack>
@@ -56,19 +56,19 @@ export default function Templates() {
   );
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-end' }} spacing={1}>
-        <Box>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre/compose')} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>Write a document</Button>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>Templates</Typography>
-        </Box>
-        {data?.canManage && (
-          <Stack direction="row" spacing={1} alignItems="center">
-            <FormControlLabel control={<Switch size="small" checked={archived} onChange={(e) => setArchived(e.target.checked)} />} label={<Typography variant="body2">Show archived</Typography>} />
-            <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => create()} sx={{ textTransform: 'none', fontWeight: 800 }}>New template</Button>
-          </Stack>
-        )}
-      </Stack>
+    <DocumentWorkspace>
+      <DocumentHeader icon={DocPageIcon} title="Templates" backLabel="Write a document"
+        onBack={() => navigate('/doc-centre/compose')}
+        actions={(
+          <>
+            {data?.canManage && (
+              <Stack direction="row" spacing={1} alignItems="center">
+                <FormControlLabel control={<Switch size="small" checked={archived} onChange={(e) => setArchived(e.target.checked)} />} label={<Typography variant="body2">Show archived</Typography>} />
+                <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => create()} sx={{ textTransform: 'none', fontWeight: 800 }}>New template</Button>
+              </Stack>
+            )}
+          </>
+        )} />
       {error && <Alert severity="error">{error}</Alert>}
       {!data ? <CircularProgress /> : (
         <>
@@ -80,6 +80,6 @@ export default function Templates() {
         </>
       )}
       <ChooseTemplate open={!!using} preselect={using} onClose={() => setUsing(null)} onCreated={(d) => navigate(`/doc-centre/compose/${d.id}`)} />
-    </Stack>
+    </DocumentWorkspace>
   );
 }

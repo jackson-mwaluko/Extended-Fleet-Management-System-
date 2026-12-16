@@ -10,11 +10,11 @@ import {
   FormControlLabel, Grid, MenuItem, Stack, Switch, TextField, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DocPageIcon from '@mui/icons-material/ApprovalOutlined';
+import { DocumentEmpty, DocumentHeader, DocumentWorkspace, documentDialogSx } from '../../components/docCentre/documentLayout.jsx';
 import UploadIcon from '@mui/icons-material/UploadFileOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { TYPE } from '../../theme/typeScale.js';
 import { ROLE_LABELS, roleLabel } from '../../utils/roleLadder.js';
 import { AuthImage, errorText, pretty } from '../../components/docCentre/docUi.jsx';
 
@@ -55,24 +55,27 @@ export default function CompanyStamps() {
   if (options && !options.canManageStamps) return <Alert severity="info">Only a Super Admin or HR Manager can manage company stamps.</Alert>;
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-end' }} spacing={1}>
-        <Box>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre')} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>Document Centre</Button>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>Company stamps</Typography>
-          <Typography color="text.secondary">Stamps are stored encrypted. Only the people, roles or departments you allow can put a stamp on a document.</Typography>
-        </Box>
-        <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setCreating(true)} sx={{ textTransform: 'none', fontWeight: 800 }}>Add a stamp</Button>
-      </Stack>
+    <DocumentWorkspace>
+      <DocumentHeader icon={DocPageIcon} title="Company stamps"
+        onBack={() => navigate('/doc-centre')}
+        actions={(
+          <>
+            <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setCreating(true)} sx={{ textTransform: 'none', fontWeight: 800 }}>Add a stamp</Button>
+          </>
+        )}>
+        <Typography color="text.secondary">Stamps are stored encrypted. Only the people, roles or departments you allow can put a stamp on a document.</Typography>
+      </DocumentHeader>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
-      {!stamps ? <CircularProgress /> : !stamps.length ? <Alert severity="info">No stamps yet. Add one from a clean scan on white paper.</Alert> : (
+      {!stamps ? <CircularProgress /> : !stamps.length ? (
+        <Card variant="outlined"><DocumentEmpty icon={DocPageIcon} title="No stamps yet">Add a stamp from a clean scan on white paper.</DocumentEmpty></Card>
+      ) : (
         <Grid container spacing={2}>
           {stamps.map((s) => (
             <Grid item xs={12} md={6} key={s.id}>
               <Card variant="outlined" sx={{ borderRadius: 3, opacity: s.isActive ? 1 : 0.65 }}>
                 <CardContent>
-                  <Stack direction="row" spacing={2}>
-                    <Box sx={{ width: 140, flex: 'none', border: 1, borderColor: 'divider', borderRadius: 2, p: 1, bgcolor: '#fff', display: 'grid', placeItems: 'center' }}>
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                    <Box sx={{ width: { xs: '100%', sm: 140 }, flex: 'none', border: 1, borderColor: 'divider', borderRadius: 2, p: 1, bgcolor: '#fff', display: 'grid', placeItems: 'center' }}>
                       <AuthImage path={`/doc-centre/stamps/${s.id}/preview`} version={`${s.version}-${versions[s.id] || 0}`} alt={s.name} />
                     </Box>
                     <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -101,7 +104,7 @@ export default function CompanyStamps() {
         </Grid>
       )}
       <NewStampDialog open={creating} onClose={() => setCreating(false)} types={options?.stampTypes || []} companies={companies} departments={departments} onCreated={() => { setCreating(false); load(); }} />
-    </Stack>
+    </DocumentWorkspace>
   );
 }
 
@@ -151,7 +154,7 @@ function NewStampDialog({ open, onClose, onCreated, types, companies, department
     try { await api.post('/doc-centre/stamps', body, { _silent: true }); onCreated(); } catch (e) { setError(errorText(e, 'Could not add the stamp.')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>Add a company stamp</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 0.5 }}>

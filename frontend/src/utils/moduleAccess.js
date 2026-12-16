@@ -1,11 +1,11 @@
 import { useAuth } from '../context/AuthContext.jsx';
-export const RETIRED_MODULES = new Set(['treasury']);
+export const RETIRED_MODULES = new Set([]);
 
-export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'stores', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr', 'documents'];
+export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'stores', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr', 'documents', 'treasury'];
 
 // Opt-in modules are off until switched on (the backend defaults them off too),
 // so they never flash into view before module settings have loaded.
-export const OPT_IN_MODULES = new Set(['hr']);
+export const OPT_IN_MODULES = new Set(['hr', 'treasury']);
 
 /** Whether a module flag from /settings or moduleVisibility means "on". */
 export const moduleFlagOn = (flags, moduleKey) => (OPT_IN_MODULES.has(moduleKey)
@@ -24,6 +24,7 @@ export const MODULE_META = {
   finance: { label: 'Finance', description: 'Financial management: truck profitability, trip costing, receivables, payables, expenses, cash & bank, and the CFO dashboard.' },
   fx: { label: 'Exchange Rates', description: 'USD / TZS revenue currency switch and the company exchange rates Finance sets.' },
   documents: { label: 'Document Centre', description: 'Electronic signing and company stamps, letterheads and templates, the document builder, the correspondence register, circulation and the archive. Public links already sent (verification, outside signers) keep working when it is off.' },
+  treasury: { label: 'Treasury', description: 'Treasury executes every payment: approved and Finance-verified payments wait in its queue, are prepared, released on the Payment release approval chain and confirmed. While off, Finance pays as before. Off until you switch it on.' },
   hr: { label: 'HR & Payroll', description: 'Employees, documents, leave, attendance, payroll, loans and advances, and driver self-service pay. Off until you switch it on.' },
 };
 
@@ -35,6 +36,7 @@ export function moduleForPath(rawPath = '') {
   if (matchPrefix(path, '/financials') || matchPrefix(path, '/finance')) return 'finance';
   if (['/hr', '/leave', '/payroll', '/attendance', '/advances', '/loans'].some((p) => matchPrefix(path, p))) return 'hr';
   if (matchPrefix(path, '/doc-centre')) return 'documents';
+  if (matchPrefix(path, '/treasury')) return 'treasury';
   if (matchPrefix(path, '/compliance')) return 'compliance';
   if (matchPrefix(path, '/stores') || matchPrefix(path, '/procurement')) return 'stores';
   if (matchPrefix(path, '/workshop')) return 'workshop';
@@ -82,6 +84,7 @@ export function moduleForNavEntry(entry = {}) {
   if (entry.group === 'Finance') return 'finance';
   if (entry.group === 'HR & Payroll') return 'hr';
   if (entry.group === 'Document Centre') return 'documents';
+  if (entry.group === 'Treasury') return 'treasury';
   return null;
 }
 

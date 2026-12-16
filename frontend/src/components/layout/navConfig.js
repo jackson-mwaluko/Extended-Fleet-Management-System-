@@ -87,6 +87,14 @@ import ViewKanbanIcon from '@mui/icons-material/ViewKanbanOutlined';
 import SettingsSuggestIcon from '@mui/icons-material/SettingsSuggestOutlined';
 import GroupsIcon from '@mui/icons-material/GroupOutlined';
 import EventAvailableIcon from '@mui/icons-material/EventAvailableOutlined';
+import TreasuryIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
+import TreasuryQueueIcon from '@mui/icons-material/PlaylistAddCheckCircleOutlined';
+import TreasuryPaymentsIcon from '@mui/icons-material/PaymentsOutlined';
+import TreasuryBankIcon from '@mui/icons-material/AccountBalanceOutlined';
+import TreasuryLiquidityIcon from '@mui/icons-material/WaterDropOutlined';
+import TreasuryTransferIcon from '@mui/icons-material/SwapHorizOutlined';
+import TreasuryFinancingIcon from '@mui/icons-material/RequestQuoteOutlined';
+import TreasuryReportsIcon from '@mui/icons-material/AssessmentOutlined';
 
 // One navigation definition for the consolidated FleetOps app. General employees use
 // My Workspace and one Report an Issue flow. Departmental tools live inside
@@ -110,6 +118,8 @@ const FINANCE_COSTING_ROLES = [...FINANCE_VIEW_ROLES, 'OPERATIONS_MANAGER', 'TRA
 // Fuel module access (mirrors useFuelAccess in pages/fuel/_fuelUi.jsx).
 const FUEL_OPS = ['fleet.fuel.view', 'fleet.fuel.allocate', 'fleet.fuel.approve', 'fleet.fuel.issue', 'fleet.fuel.reconcile', 'fleet.fuel.prep', 'fleet.fuel.station.manage', 'fleet.fuel.price.manage', 'fleet.fuel.loss.open', 'fleet.fuel.loss.decide', 'fleet.fuel.loss.approve', 'fleet.fuel.settings'];
 const FUEL_FINANCE_READ = ['fleet.fuel.view', 'fleet.fuel.prep', 'fleet.fuel.reconcile', 'fleet.fuel.station.manage', 'fleet.fuel.loss.decide'];
+// Treasury: its officers (any Treasury ladder role has the Treasury base role), Finance management and executives.
+const TREASURY_NAV_ROLES = ['SUPER_ADMIN', 'TREASURY', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER'];
 export const NAV = [
   { group: 'My Workspace', icon: DashboardIcon, defaultOpen: true, children: [
     { section: 'Daily Work', items: [
@@ -131,6 +141,7 @@ export const NAV = [
       { label: 'My Assets', path: '/assets', icon: DevicesIcon, hideForStaff: true },
       { label: 'My Requests', path: '/requests', icon: InboxIcon, hideForStaff: true },
       { label: 'My Purchase Requests', path: '/procurement/requests', icon: ShoppingCartIcon, hideForRoles: ['DRIVER'] },
+      { label: 'Payment Requests', path: '/payment-requests', icon: PaymentsIcon, hideForRoles: ['DRIVER'] },
       // In-app HR self-service: shown only where the opt-in 'hr' module is on.
       // Here (not in HR & Payroll) so every role reaches its own leave, and line
       // managers reach approvals, whatever their sidebar focus.
@@ -168,6 +179,22 @@ export const NAV = [
     { section: 'Administration', items: [
       { label: 'Company Stamps', path: '/doc-centre/stamps', icon: StampDocIcon, roles: ['SUPER_ADMIN', 'HR_MANAGER'] },
       { label: 'Letterheads', path: '/doc-centre/letterheads', icon: WebDocIcon, roles: ['SUPER_ADMIN', 'HR_MANAGER'] },
+    ]},
+  ]},
+
+  // Treasury: its own module ('treasury', off until switched on per company). Executes every payment.
+  { group: 'Treasury', icon: TreasuryIcon, defaultOpen: false, children: [
+    { section: 'Treasury', items: [
+      { label: 'Treasury Dashboard', path: '/treasury', icon: TreasuryIcon, exact: true, roles: TREASURY_NAV_ROLES },
+      { label: 'Payment Queue', path: '/treasury/queue', icon: TreasuryQueueIcon, roles: TREASURY_NAV_ROLES },
+      { label: 'Payments', path: '/treasury/payments', icon: TreasuryPaymentsIcon, roles: TREASURY_NAV_ROLES },
+      { label: 'Bank & Cash Accounts', path: '/treasury/accounts', icon: TreasuryBankIcon, roles: TREASURY_NAV_ROLES },
+      { label: 'Petty Cash', path: '/treasury/petty-cash', icon: TreasuryBankIcon, roles: TREASURY_NAV_ROLES },
+      { label: 'Recurring Payments', path: '/treasury/recurring', icon: TreasuryPaymentsIcon, roles: TREASURY_NAV_ROLES },
+      { label: 'Cash & Liquidity', path: '/treasury/liquidity', icon: TreasuryLiquidityIcon, roles: TREASURY_NAV_ROLES },
+      { label: 'Transfers', path: '/treasury/transfers', icon: TreasuryTransferIcon, roles: TREASURY_NAV_ROLES },
+      { label: 'Financing', path: '/treasury/financing', icon: TreasuryFinancingIcon, roles: TREASURY_NAV_ROLES },
+      { label: 'Treasury Reports', path: '/treasury/reports', icon: TreasuryReportsIcon, roles: TREASURY_NAV_ROLES },
     ]},
   ]},
 

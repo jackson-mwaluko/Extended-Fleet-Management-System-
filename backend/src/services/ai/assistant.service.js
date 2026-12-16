@@ -27,11 +27,12 @@ import { SHEQ_TOOLS } from './sheqTools.js';
 import { WORKSHOP_TOOLS } from './workshopTools.js';
 import { ICT_TOOLS } from './ictTools.js';
 import { HR_TOOLS } from './hrTools.js';
+import { TREASURY_TOOLS } from './treasuryTools.js';
 import { passesGuards } from './toolKit.js';
 import { ASSISTANT_ACTION, assertAiAllowed, fallbackOptions } from './aiSettings.service.js';
 import { attachmentBlocks } from './attachments.js';
 
-export const TOOLS = { ...FINANCE_TOOLS, ...FLEET_TOOLS, ...STORES_TOOLS, ...COMPLIANCE_TOOLS, ...SHEQ_TOOLS, ...WORKSHOP_TOOLS, ...ICT_TOOLS, ...HR_TOOLS };
+export const TOOLS = { ...FINANCE_TOOLS, ...FLEET_TOOLS, ...STORES_TOOLS, ...COMPLIANCE_TOOLS, ...SHEQ_TOOLS, ...WORKSHOP_TOOLS, ...ICT_TOOLS, ...HR_TOOLS, ...TREASURY_TOOLS };
 
 /**
  * Which reports the assistant uses in each part of FleetOps: it answers about
@@ -52,8 +53,9 @@ export const MODULE_TOOLS = {
   workshop: Object.keys(WORKSHOP_TOOLS),
   ict: Object.keys(ICT_TOOLS),
   hr: Object.keys(HR_TOOLS),
+  treasury: Object.keys(TREASURY_TOOLS),
 };
-export const MODULE_LABEL = { overview: 'the whole business', finance: 'Finance', fleet: 'Fleet', fuel: 'Fuel', stores: 'Stores & Procurement', compliance: 'Compliance', sheq: 'SHEQ', workshop: 'Workshop and Maintenance', ict: 'ICT Operations', hr: 'HR & Payroll' };
+export const MODULE_LABEL = { overview: 'the whole business', finance: 'Finance', fleet: 'Fleet', fuel: 'Fuel', stores: 'Stores & Procurement', compliance: 'Compliance', sheq: 'SHEQ', workshop: 'Workshop and Maintenance', ict: 'ICT Operations', hr: 'HR & Payroll', treasury: 'Treasury' };
 /** The assistant's scope for a module key from the browser; null when it has none (pure). */
 export const moduleScope = (module) => (Object.hasOwn(MODULE_TOOLS, String(module || 'overview')) ? String(module || 'overview') : null);
 const MAX_TURNS = 8;
@@ -80,7 +82,7 @@ export async function allowedTools(req, module = 'overview') {
 
 const definitions = (names) => names.map((name) => ({ name, description: TOOLS[name].description, input_schema: TOOLS[name].schema, strict: true }));
 
-const system = (now, scope) => `You are the AI assistant in FleetOps, a transport company's operations and accounting system (fleet, routes, fuel, stores, workshop, compliance, SHEQ, ICT, HR and payroll, finance). You answer questions from staff using only the read-only report tools provided. Today is ${now.toISOString().slice(0, 10)}.
+const system = (now, scope) => `You are the AI assistant in FleetOps, a transport company's operations and accounting system (fleet, routes, fuel, stores, workshop, compliance, SHEQ, ICT, HR and payroll, finance, treasury). You answer questions from staff using only the read-only report tools provided. Today is ${now.toISOString().slice(0, 10)}.
 
 The user is working in ${scope === 'overview' ? 'the home dashboard' : `the ${MODULE_LABEL[scope]} module`}: answer about ${MODULE_LABEL[scope]} only. If they ask about another area (for example company profit while in Fuel), say that it is outside this module and that they can ask the assistant in that module, if their access allows.
 
@@ -98,6 +100,7 @@ How to answer:
 - For workshop questions, separate safety-critical and grounded trucks from routine work, give turnaround and downtime with cost, and point to overdue services.
 - For ICT questions, put SLA breaches, open urgent issues and renewals due without a payment request first.
 - For HR and payroll questions, give counts and totals only: never name employees or give one person's pay, leave or attendance. Payroll figures are totals of runs.
+- For Treasury questions, lead with what needs action: liquidity alerts, payments overdue or awaiting release, a forecast week below the cash that must stay. Separate the balance from what is available (after minimums, restricted cash and commitments) and say which currency. When asked what to pay first, suggest an order (overdue statutory and payroll, then urgent and overdue, then by due date) within the available cash, and say that Treasury prepares and someone else releases each payment. Never name staff paid through Treasury; suppliers, lenders and authorities can be named.
 - Mention data caveats that affect the answer.
 - When a period is not given, use the year to date for performance questions, and say so.
 - You cannot change anything in FleetOps. If asked to, say which page to use.

@@ -8,6 +8,7 @@ import {
   Alert, Box, Button, Card, CardActionArea, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, Grid, InputAdornment, LinearProgress, MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import DrawIcon from '@mui/icons-material/DrawOutlined';
 import SearchIcon from '@mui/icons-material/Search';
@@ -17,22 +18,63 @@ import ArticleIcon from '@mui/icons-material/ArticleOutlined';
 import WebIcon from '@mui/icons-material/WebOutlined';
 import MailIcon from '@mui/icons-material/MailOutlined';
 import ArchiveIcon from '@mui/icons-material/Inventory2Outlined';
+import HistoryEduIcon from '@mui/icons-material/HistoryEduOutlined';
+import SendIcon from '@mui/icons-material/SendOutlined';
+import CheckIcon from '@mui/icons-material/CheckCircleOutlineRounded';
+import CompletedIcon from '@mui/icons-material/TaskAltRounded';
+import ReturnIcon from '@mui/icons-material/UndoRounded';
+import ClockIcon from '@mui/icons-material/ScheduleRounded';
+import CalendarIcon from '@mui/icons-material/EventNoteOutlined';
+import ArrowIcon from '@mui/icons-material/ArrowForwardRounded';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { TYPE } from '../../theme/typeScale.js';
 import { EVENT_LABEL, IdentityFields, StatusChip, errorText, identityReady, pretty } from '../../components/docCentre/docUi.jsx';
 
 const TILES = [
-  { key: 'awaiting', label: 'Awaiting my signature', tone: 'warning.main' },
-  { key: 'stamping', label: 'Pending stamping', tone: 'warning.main' },
-  { key: 'submitted', label: 'My requests', tone: 'primary.main' },
-  { key: 'partial', label: 'Partially signed', tone: 'info.main' },
-  { key: 'completed', label: 'Completed', tone: 'success.main' },
-  { key: 'returned', label: 'Returned or rejected', tone: 'error.main' },
-  { key: 'overdue', label: 'Overdue', tone: 'error.main' },
-  { key: 'drafts', label: 'Drafts', tone: 'text.secondary' },
+  { key: 'awaiting', label: 'Awaiting my signature', tone: 'warning', icon: DrawIcon },
+  { key: 'stamping', label: 'Pending stamping', tone: 'primary', icon: ApprovalIcon },
+  { key: 'submitted', label: 'My requests', tone: 'info', icon: SendIcon },
+  { key: 'partial', label: 'Partially signed', tone: 'success', icon: CheckIcon },
+  { key: 'completed', label: 'Completed', tone: 'success', icon: CompletedIcon },
+  { key: 'returned', label: 'Returned or rejected', tone: 'error', icon: ReturnIcon },
+  { key: 'overdue', label: 'Overdue', tone: 'primary', icon: ClockIcon },
+  { key: 'drafts', label: 'Drafts', tone: 'info', icon: ArticleIcon },
 ];
 const TABS = [['awaiting', 'Needs me'], ['submitted', 'Sent by me'], ['all', 'All mine'], ['completed', 'Completed']];
+
+const panelSx = (theme) => ({
+  height: '100%', minWidth: 0, borderRadius: '20px',
+  borderColor: alpha(theme.palette.primary.main, 0.14),
+  boxShadow: `0 10px 28px ${alpha(theme.palette.primary.main, 0.06)}`,
+});
+const shortcutSx = (theme) => ({
+  px: 1.65, py: 0.85, borderRadius: '12px', textTransform: 'none', fontWeight: 700,
+  borderColor: alpha(theme.palette.primary.main, 0.22), color: 'text.primary', bgcolor: 'background.paper',
+  boxShadow: `0 3px 8px ${alpha(theme.palette.primary.main, 0.07)}`,
+  '& .MuiButton-startIcon': { color: 'primary.main' },
+});
+const newRequestSx = (theme) => ({
+  px: 2, py: 0.9, borderRadius: '12px', textTransform: 'none', fontWeight: 800,
+  background: `linear-gradient(160deg, ${theme.palette.primary.light}, ${theme.palette.primary.dark})`,
+  boxShadow: `0 5px 12px ${alpha(theme.palette.primary.main, 0.26)}`,
+});
+
+function DashboardEmpty({ icon: Icon, illustration, title, children }) {
+  return (
+    <Stack alignItems="center" justifyContent="center" textAlign="center" spacing={0.65} sx={{ minHeight: 220, px: 2, py: 3 }}>
+      {illustration ? (
+        <Box component="img" src="/images/document-signing.webp" alt="" sx={{ width: 92, height: 83, objectFit: 'contain', mb: 0.35 }} />
+      ) : (
+        <Box sx={{ mb: 1, width: 64, height: 64, display: 'grid', placeItems: 'center', borderRadius: '20px', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), color: 'primary.main' }}>
+          <Icon sx={{ fontSize: 37 }} />
+        </Box>
+      )}
+      <Typography component="h3" fontSize={19} fontWeight={850}>{title}</Typography>
+      {children}
+    </Stack>
+  );
+}
 
 const when = (d) => (d ? new Date(d).toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
 
@@ -49,6 +91,7 @@ export default function DocCentreHome() {
   const [corrCounts, setCorrCounts] = useState(null);
   const [picked, setPicked] = useState([]);
   const [bulk, setBulk] = useState(false);
+  const [allActivity, setAllActivity] = useState(false);
 
   useEffect(() => {
     api.get('/doc-centre/dashboard', { _silent: true }).then((r) => setSummary(r.data.data)).catch((e) => setError(errorText(e, 'The Document Centre could not be opened.')));
@@ -66,64 +109,105 @@ export default function DocCentreHome() {
 
   const tabs = summary?.canSeeCompany ? [...TABS, ['company', 'Company']] : TABS;
   const tabValue = tabs.some(([k]) => k === box) ? box : false;
+  const shortcuts = [
+    { label: `My signature${options && !options.hasSignature ? ' (not set up)' : ''}`, icon: DrawIcon, path: 'signature' },
+    ...(options?.canManageStamps ? [
+      { label: 'Company stamps', icon: ApprovalIcon, path: 'stamps' },
+      { label: 'Letterheads', icon: WebIcon, path: 'letterheads' },
+    ] : []),
+    { label: 'Write a document', icon: ArticleIcon, path: 'compose' },
+    { label: `Correspondence${corrCounts?.routed ? ` (${corrCounts.routed} for me)` : ''}`, icon: MailIcon, path: 'correspondence' },
+    { label: 'Archive', icon: ArchiveIcon, path: 'archive' },
+  ];
+  const recent = summary?.recent || [];
+  const newRequest = () => setUploading(true);
 
   return (
-    <Stack spacing={2.5}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-end' }} spacing={1.5}>
-        <Box>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>Document Centre</Typography>
-          <Typography color="text.secondary" sx={{ fontSize: TYPE.body }}>Send documents for signature and stamping, and keep the signed copies.</Typography>
+    <Stack spacing={{ xs: 1.75, md: 2.25 }}>
+      <Stack direction="row" alignItems="center" spacing={{ xs: 1.5, sm: 2.25 }} sx={(t) => ({
+        isolation: 'isolate', position: 'relative', overflow: 'hidden', minHeight: { sm: 104, lg: 116 },
+        px: { xs: 1.5, sm: 2 }, py: 1.5, pr: { md: 20, lg: 27 }, borderRadius: '20px',
+        background: `linear-gradient(105deg, ${alpha(t.palette.primary.main, 0.06)} 30%, ${alpha(t.palette.primary.main, 0.24)} 100%)`,
+        '&::before, &::after': {
+          content: '""', position: 'absolute', pointerEvents: 'none', zIndex: -1, borderRadius: '48%',
+          bgcolor: alpha(t.palette.primary.main, 0.11), display: { xs: 'none', sm: 'block' },
+        },
+        '&::before': { width: '52%', height: 180, right: '-5%', bottom: -144, transform: 'rotate(-12deg)' },
+        '&::after': { width: '37%', height: 120, right: '-3%', bottom: -83, transform: 'rotate(10deg)' },
+      })}>
+        <Box sx={{ flexShrink: 0, width: { xs: 54, sm: 72 }, height: { xs: 54, sm: 72 }, borderRadius: '18px', display: 'grid', placeItems: 'center', color: 'primary.contrastText', bgcolor: 'primary.main', backgroundImage: (t) => `linear-gradient(155deg, ${t.palette.primary.light}, ${t.palette.primary.dark})`, boxShadow: (t) => `0 8px 15px ${alpha(t.palette.primary.main, 0.25)}` }}>
+          <HistoryEduIcon sx={{ fontSize: { xs: 30, sm: 42 } }} />
         </Box>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          <Button variant="outlined" startIcon={<DrawIcon />} onClick={() => navigate('/doc-centre/signature')} sx={{ textTransform: 'none', fontWeight: 700 }}>
-            My signature{options && !options.hasSignature ? ' (not set up)' : ''}
-          </Button>
-          {options?.canManageStamps && <Button variant="outlined" startIcon={<ApprovalIcon />} onClick={() => navigate('/doc-centre/stamps')} sx={{ textTransform: 'none', fontWeight: 700 }}>Company stamps</Button>}
-          {options?.canManageStamps && <Button variant="outlined" startIcon={<WebIcon />} onClick={() => navigate('/doc-centre/letterheads')} sx={{ textTransform: 'none', fontWeight: 700 }}>Letterheads</Button>}
-          <Button variant="outlined" startIcon={<ArticleIcon />} onClick={() => navigate('/doc-centre/compose')} sx={{ textTransform: 'none', fontWeight: 700 }}>Write a document</Button>
-          <Button variant="outlined" startIcon={<MailIcon />} onClick={() => navigate('/doc-centre/correspondence')} sx={{ textTransform: 'none', fontWeight: 700 }}>
-            Correspondence{corrCounts?.routed ? ` (${corrCounts.routed} for me)` : ''}
-          </Button>
-          <Button variant="outlined" startIcon={<ArchiveIcon />} onClick={() => navigate('/doc-centre/archive')} sx={{ textTransform: 'none', fontWeight: 700 }}>Archive</Button>
-          <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setUploading(true)} sx={{ textTransform: 'none', fontWeight: 800 }}>New signing request</Button>
+        <Box>
+          <Typography component="h1" sx={{ fontSize: { xs: 24, sm: 30, lg: 34 }, fontWeight: 900, letterSpacing: '-0.035em', lineHeight: 1.2 }}>Document Centre</Typography>
+          <Typography color="text.secondary" sx={{ mt: 0.4, fontSize: TYPE.body }}>Send documents for signature and stamping, and keep the signed copies.</Typography>
+        </Box>
+        <Box component="img" src="/images/document-signing.webp" alt="" sx={{
+          position: 'absolute', zIndex: -1, pointerEvents: 'none', display: { xs: 'none', md: 'block' },
+          width: { md: 135, lg: 180 }, height: 'auto', right: { md: 16, lg: 30 }, bottom: { md: -16, lg: -30 }, transform: 'rotate(-8deg)',
+        }} />
+      </Stack>
+      <Stack direction="row" spacing={1.15} flexWrap="wrap" alignItems="center" useFlexGap>
+        {shortcuts.map(({ label, icon: Icon, path }) => (
+          <Button key={path} variant="outlined" startIcon={<Icon />} onClick={() => navigate(`/doc-centre/${path}`)} sx={shortcutSx}>{label}</Button>
+        ))}
+        <Stack direction="row" justifyContent={{ xs: 'flex-start', lg: 'flex-end' }} sx={{ flexGrow: 1 }}>
+          <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={newRequest} sx={newRequestSx}>New signing request</Button>
         </Stack>
       </Stack>
 
       {error && <Alert severity="warning" onClose={() => setError('')}>{error}</Alert>}
       {options && !options.hasSignature && (
-        <Alert severity="info" action={<Button size="small" onClick={() => navigate('/doc-centre/signature')}>Set up</Button>}>
+        <Alert severity="info" action={<Button size="small" endIcon={<ArrowIcon />} onClick={() => navigate('/doc-centre/signature')} sx={{ textTransform: 'none', fontWeight: 800 }}>Set up now</Button>}
+          sx={(t) => ({ alignItems: 'center', borderRadius: '15px', border: 1, borderColor: alpha(t.palette.primary.main, 0.22), bgcolor: alpha(t.palette.primary.main, 0.07), color: 'text.primary', '& .MuiAlert-icon': { color: 'primary.main' } })}>
           Set up your signature once, so you can sign documents sent to you.
         </Alert>
       )}
 
-      <Grid container spacing={1.5}>
-        {TILES.map((t) => (
-          <Grid item xs={6} sm={3} key={t.key}>
-            <Card variant="outlined" sx={{ borderRadius: 3, borderColor: box === t.key ? t.tone : undefined }}>
-              <CardActionArea onClick={() => setParams({ box: t.key })} sx={{ p: 1.75 }}>
-                <Typography sx={{ fontSize: 28, fontWeight: 900, color: summary?.counts?.[t.key] ? t.tone : 'text.disabled', lineHeight: 1.1 }}>
-                  {summary ? summary.counts[t.key] : '·'}
-                </Typography>
-                <Typography sx={{ fontSize: TYPE.small, fontWeight: 700, color: 'text.secondary' }}>{t.label}</Typography>
+      <Grid container spacing={1.65}>
+        {TILES.map(({ key, label, tone, icon: Icon }) => (
+          <Grid item xs={6} md={3} key={key}>
+            <Card variant="outlined" sx={(t) => {
+              const color = t.palette[tone].main;
+              return { height: '100%', borderRadius: '17px', borderColor: alpha(color, box === key ? 0.55 : 0.2), background: `linear-gradient(112deg, ${alpha(color, 0.10)}, ${alpha(color, 0.035)})` };
+            }}>
+              <CardActionArea aria-pressed={box === key} onClick={() => setParams({ box: key })} sx={{ p: { xs: 1.1, sm: 1.6 }, height: '100%' }}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} spacing={{ xs: 0.75, sm: 1.5 }}>
+                  <Box sx={(t) => ({ flexShrink: 0, width: { xs: 36, sm: 50 }, height: { xs: 36, sm: 50 }, display: 'grid', placeItems: 'center', borderRadius: '14px', bgcolor: alpha(t.palette[tone].main, 0.15), color: t.palette.mode === 'dark' ? t.palette[tone].light : t.palette[tone].dark })}>
+                    <Icon sx={{ fontSize: { xs: 22, sm: 29 } }} />
+                  </Box>
+                  <Box>
+                    <Typography sx={{ fontSize: { xs: 23, sm: 28 }, fontWeight: 900, fontVariantNumeric: 'tabular-nums', lineHeight: 1.05 }}>
+                      {summary ? summary.counts[key] ?? 0 : '·'}
+                    </Typography>
+                    <Typography sx={{ mt: 0.35, fontSize: TYPE.small, fontWeight: 700 }}>{label}</Typography>
+                  </Box>
+                </Stack>
               </CardActionArea>
             </Card>
           </Grid>
         ))}
       </Grid>
 
-      <Grid container spacing={2}>
-        <Grid item xs={12} lg={8}>
-          <Card variant="outlined" sx={{ borderRadius: 3 }}>
-            <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ px: 2, pt: 1 }} spacing={1}>
-              <Tabs value={tabValue} onChange={(_e, v) => setParams({ box: v })} variant="scrollable" sx={{ minHeight: 42 }}>
-                {tabs.map(([k, label]) => <Tab key={k} value={k} label={label} sx={{ textTransform: 'none', fontWeight: 800, minHeight: 42 }} />)}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 2.55fr) minmax(260px, 1fr)' }, gap: 1.8 }}>
+          <Card variant="outlined" sx={panelSx}>
+            <Stack direction="row" flexWrap="wrap" useFlexGap justifyContent="space-between" alignItems="center" sx={{ mx: 1.75, py: 0.9, borderBottom: 1, borderColor: 'divider' }} gap={0.75}>
+              <Tabs aria-label="Signing requests" value={tabValue} onChange={(_e, v) => setParams({ box: v })} variant="scrollable"
+                sx={{ minHeight: 39, minWidth: 0, maxWidth: '100%', '& .MuiTabs-indicator': { height: 3, borderRadius: 2 } }}>
+                {tabs.map(([k, label]) => <Tab key={k} value={k} label={label} sx={{ minWidth: 0, px: 1.65, textTransform: 'none', fontWeight: 800, minHeight: 39 }} />)}
               </Tabs>
               <TextField size="small" placeholder="Search title or number" value={q} onChange={(e) => setQ(e.target.value)}
-                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} sx={{ minWidth: 240 }} />
+                inputProps={{ 'aria-label': 'Search title or number' }}
+                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
+                sx={{ flexGrow: 1, minWidth: 165, maxWidth: { xs: '100%', md: 275 }, '& .MuiOutlinedInput-root': { borderRadius: 6 } }} />
             </Stack>
             {!tabValue && <Typography sx={{ px: 2, pt: 1, fontWeight: 800 }}>{TILES.find((t) => t.key === box)?.label || pretty(box)}</Typography>}
             {!list ? <LinearProgress sx={{ m: 2 }} /> : !list.rows.length ? (
-              <Typography color="text.secondary" sx={{ p: 4, textAlign: 'center' }}>Nothing here.</Typography>
+              <DashboardEmpty icon={SearchIcon} illustration={!q.trim()} title={q.trim() ? 'No matching documents' : 'No documents here'}>
+                {q.trim() ? <Typography variant="body2" color="text.secondary">Try a different title or reference number.</Typography> : (
+                  <Button variant="contained" startIcon={<AddIcon />} onClick={newRequest} sx={newRequestSx}>New signing request</Button>
+                )}
+              </DashboardEmpty>
             ) : (
               <Stack divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />} sx={{ mt: 1 }}>
                 {box === 'awaiting' && list.rows.some((d) => d.myTurn && d.myAction === 'SIGN') && (
@@ -164,25 +248,32 @@ export default function DocCentreHome() {
               </Stack>
             )}
           </Card>
-        </Grid>
-        <Grid item xs={12} lg={4}>
-          <Card variant="outlined" sx={{ borderRadius: 3 }}>
-            <CardContent>
-              <Typography fontWeight={900} gutterBottom>Recent activity</Typography>
-              {!summary ? <CircularProgress size={20} /> : !summary.recent.length ? <Typography variant="body2" color="text.secondary">No activity yet.</Typography> : (
-                <Stack spacing={1.25}>
-                  {summary.recent.map((e) => (
-                    <Box key={e.id} onClick={() => navigate(`/doc-centre/documents/${e.document.id}`)} sx={{ cursor: 'pointer' }}>
+          <Card variant="outlined" sx={panelSx}>
+            <CardContent sx={{ p: 1.75, '&:last-child': { pb: 1.75 } }}>
+              <Stack direction="row" alignItems="center" spacing={1} sx={{ pb: 1, borderBottom: 1, borderColor: 'divider' }}>
+                <Box sx={{ width: 32, height: 32, display: 'grid', placeItems: 'center', borderRadius: '10px', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), color: 'primary.main' }}>
+                  <ClockIcon fontSize="small" />
+                </Box>
+                <Typography component="h2" fontWeight={900} sx={{ flex: 1, fontSize: 16 }}>Recent activity</Typography>
+                {recent.length > 4 && <Button size="small" onClick={() => setAllActivity(!allActivity)} sx={{ textTransform: 'none', fontWeight: 800 }}>{allActivity ? 'Show less' : 'View all'}</Button>}
+              </Stack>
+              {!summary ? <CircularProgress size={20} sx={{ m: 2 }} /> : !recent.length ? (
+                <DashboardEmpty icon={CalendarIcon} title="No activity yet">
+                  <Typography variant="body2" color="text.secondary">Signing and stamping updates will appear here.</Typography>
+                </DashboardEmpty>
+              ) : (
+                <Stack divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />}>
+                  {(allActivity ? recent : recent.slice(0, 4)).map((e) => (
+                    <CardActionArea key={e.id} onClick={() => navigate(`/doc-centre/documents/${e.document.id}`)} sx={{ px: 0.75, py: 1.15, borderRadius: 1 }}>
                       <Typography variant="body2"><b>{e.by}</b> · {(EVENT_LABEL[e.action] || pretty(e.action)).toLowerCase()}</Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} noWrap>{e.document.title} · {when(e.at)}</Typography>
-                    </Box>
+                    </CardActionArea>
                   ))}
                 </Stack>
               )}
             </CardContent>
           </Card>
-        </Grid>
-      </Grid>
+      </Box>
 
       {bulk && <BulkSignDialog ids={picked} hasPin={!!options?.hasPin} hasSignature={!!options?.hasSignature} onClose={() => setBulk(false)}
         onDone={() => { setBulk(false); load(); api.get('/doc-centre/dashboard', { _silent: true }).then((r) => setSummary(r.data.data)).catch(() => null); }} />}

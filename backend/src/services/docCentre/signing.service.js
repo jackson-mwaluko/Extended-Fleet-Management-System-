@@ -629,7 +629,7 @@ export const BOX_NAMES = Object.keys(BOXES);
 async function boxWhere(user, box, now = new Date()) {
   if (box === 'company') {
     if (!OVERSEERS.includes(ownRole(user))) throw ApiError.forbidden('Only a Super Admin, GCEO or General Manager can see every company document.');
-    const scope = await companyScopeWhere(user, 'companyId');
+    const scope = await companyScopeWhere(user, 'companyId', null, { includeShared: false });
     return { AND: [scope, { status: { not: 'DRAFT' } }, ownRole(user) === 'SUPER_ADMIN' ? {} : { confidential: false }] };
   }
   const make = BOXES[box] || BOXES.all;

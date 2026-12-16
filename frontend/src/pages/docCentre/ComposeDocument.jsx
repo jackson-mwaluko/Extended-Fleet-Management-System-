@@ -10,13 +10,13 @@ import {
   Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, CardContent, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, Grid, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DocPageIcon from '@mui/icons-material/EditNoteRounded';
+import { DocumentHeader, DocumentWorkspace, documentDialogSx } from '../../components/docCentre/documentLayout.jsx';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import SendIcon from '@mui/icons-material/SendOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { TYPE } from '../../theme/typeScale.js';
 import { PdfPages, PersonPicker, downloadPdf, errorText, pretty } from '../../components/docCentre/docUi.jsx';
 import { BlockEditor, FieldsForm, placeholderGroups } from '../../components/docCentre/BlockEditor.jsx';
 
@@ -89,27 +89,28 @@ export default function ComposeDocument() {
   const base = `/doc-centre/composed/${id}`;
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'flex-end' }} spacing={1.5}>
-        <Box sx={{ minWidth: 0 }}>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={async () => { await flush(); navigate('/doc-centre/compose'); }} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>My documents</Button>
-          <Typography variant="overline" color="text.secondary" fontWeight={800} sx={{ display: 'block' }}>{doc.reference}</Typography>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }} noWrap>{draft.title}</Typography>
-          <Typography variant="caption" color={saveError ? 'error' : 'text.secondary'}>{saveError || (saving ? 'Saving…' : locked ? 'Sent for signature: this copy can no longer change.' : 'Saved')}</Typography>
-        </Box>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          <Button variant="outlined" startIcon={<DownloadIcon />} sx={{ textTransform: 'none' }}
-            onClick={async () => { if (await flush()) downloadPdf(`${base}/pdf?download=1`, `${doc.reference.replace(/\//g, '-')}.pdf`).catch(() => toast.error('Download failed')); }}>PDF</Button>
-          <Button variant="outlined" startIcon={<DownloadIcon />} sx={{ textTransform: 'none' }}
-            onClick={async () => { if (await flush()) downloadPdf(`${base}/docx`, `${doc.reference.replace(/\//g, '-')}.docx`).catch(() => toast.error('Download failed')); }}>Word</Button>
-          {locked ? (
-            <Button variant="contained" disableElevation onClick={() => navigate(`/doc-centre/documents/${doc.signDocumentId}`)} sx={{ textTransform: 'none', fontWeight: 800 }}>Open the signing request</Button>
-          ) : (
-            <Button variant="contained" disableElevation startIcon={<SendIcon />} disabled={!slots.length} onClick={async () => { if (await flush()) setSending(true); }} sx={{ textTransform: 'none', fontWeight: 800 }}>Send for signature</Button>
-          )}
-          {locked && <Button sx={{ textTransform: 'none' }} onClick={async () => { const r = await api.post(`${base}/copy`, {}, { _silent: true }); navigate(`/doc-centre/compose/${r.data.data.id}`); }}>Make a copy</Button>}
-        </Stack>
-      </Stack>
+    <DocumentWorkspace>
+      <DocumentHeader icon={DocPageIcon} title={draft.title} backLabel="My documents"
+        onBack={async () => { await flush(); navigate('/doc-centre/compose'); }}
+        reference={<>{doc.reference}</>}
+        actions={(
+          <>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button variant="outlined" startIcon={<DownloadIcon />} sx={{ textTransform: 'none' }}
+                onClick={async () => { if (await flush()) downloadPdf(`${base}/pdf?download=1`, `${doc.reference.replace(/\//g, '-')}.pdf`).catch(() => toast.error('Download failed')); }}>PDF</Button>
+              <Button variant="outlined" startIcon={<DownloadIcon />} sx={{ textTransform: 'none' }}
+                onClick={async () => { if (await flush()) downloadPdf(`${base}/docx`, `${doc.reference.replace(/\//g, '-')}.docx`).catch(() => toast.error('Download failed')); }}>Word</Button>
+              {locked ? (
+                <Button variant="contained" disableElevation onClick={() => navigate(`/doc-centre/documents/${doc.signDocumentId}`)} sx={{ textTransform: 'none', fontWeight: 800 }}>Open the signing request</Button>
+              ) : (
+                <Button variant="contained" disableElevation startIcon={<SendIcon />} disabled={!slots.length} onClick={async () => { if (await flush()) setSending(true); }} sx={{ textTransform: 'none', fontWeight: 800 }}>Send for signature</Button>
+              )}
+              {locked && <Button sx={{ textTransform: 'none' }} onClick={async () => { const r = await api.post(`${base}/copy`, {}, { _silent: true }); navigate(`/doc-centre/compose/${r.data.data.id}`); }}>Make a copy</Button>}
+            </Stack>
+          </>
+        )}>
+        <Typography variant="caption" color={saveError ? 'error' : 'text.secondary'}>{saveError || (saving ? 'Saving…' : locked ? 'Sent for signature: this copy can no longer change.' : 'Saved')}</Typography>
+      </DocumentHeader>
       {!slots.length && !locked && <Alert severity="info">To send this for signature, add a signature block (Edit the wording → Add below → Signature block).</Alert>}
 
       <Grid container spacing={2}>
@@ -158,7 +159,7 @@ export default function ComposeDocument() {
 
       {sending && <SendDialog id={id} companyId={draft.companyId} slots={slots} missing={missing} onClose={() => setSending(false)}
         onSent={(signId) => { toast.success('Ready. Check the signing request, then send it.'); navigate(`/doc-centre/documents/${signId}`); }} />}
-    </Stack>
+    </DocumentWorkspace>
   );
 }
 
@@ -178,7 +179,7 @@ function SendDialog({ id, companyId, slots, missing, onClose, onSent }) {
     } catch (e) { setError(errorText(e, 'Could not send it.')); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>Send for signature</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 0.5 }}>

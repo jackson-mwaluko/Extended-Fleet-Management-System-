@@ -12,6 +12,7 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import '../treasury/treasury_screen.dart';
 import '../finance/finance_home.dart';
 import '../finance/invoices_screen.dart';
 import '../finance/finance_reports_screen.dart';
@@ -91,6 +92,8 @@ class _CfoBody extends ConsumerWidget {
           if (data.obj('scope')?.str('label') != null) HeroStat(icon: Iconsax.building_4, text: data.obj('scope')!.str('label')!),
         ]),
       ),
+      const SizedBox(height: 12),
+      const TreasuryCard(hideWhenEmpty: true),
       if (finance == null) ...[
         const SizedBox(height: 16),
         AlertStrip(tone: AlertTone.warning, icon: Iconsax.lock, message: tr('Finance figures are restricted for your account.')),

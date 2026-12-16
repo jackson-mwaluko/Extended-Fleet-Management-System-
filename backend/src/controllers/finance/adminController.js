@@ -16,6 +16,7 @@ import { audit, financeScope, lockFinancePeriods, writeCompany } from '../../ser
 import { BASE_CATEGORIES, loadExpenseCategories } from '../../services/finance/expenseCategories.js';
 import { COST_GROUP_KEYS } from '../../services/finance/constants.js';
 import { pendingPosting, postingCandidates } from '../../services/finance/glRegister.service.js';
+import { normalizeRequestCharges } from '../../services/payments/requestPricing.js';
 
 /** Things still open in a month that should be settled before it is closed. */
 async function periodBlockers(companyId, period, db = prisma) {
@@ -96,6 +97,7 @@ export const saveSettings = asyncHandler(async (req, res) => {
   const companyId = await writeCompany(req, req.body?.companyId);
   const body = req.body || {};
   const next = {};
+  if (body.paymentRequestCharges !== undefined) next.paymentRequestCharges = normalizeRequestCharges(body.paymentRequestCharges);
   const num = (k, min = 0) => {
     if (body[k] === undefined) return;
     const n = Number(body[k]);

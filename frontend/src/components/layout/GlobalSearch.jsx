@@ -45,6 +45,9 @@ export default function GlobalSearch() {
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  // Read-only until someone focuses it: browsers do not autofill a read-only
+  // field, so a saved login email never lands in the search box.
+  const [armed, setArmed] = useState(false);
   const debounceRef = useRef(null);
 
   // Ctrl/Cmd+K focuses the box from anywhere in the app.
@@ -76,6 +79,11 @@ export default function GlobalSearch() {
   }, []);
 
   const onChange = (e) => {
+    // Text that arrives while the box is not focused is the browser's autofill, not typing: drop it.
+    if (typeof document !== 'undefined' && document.activeElement !== e.target) {
+      e.target.value = query;
+      return;
+    }
     const v = e.target.value;
     setQuery(v);
     setOpen(true);
@@ -128,11 +136,15 @@ export default function GlobalSearch() {
             type="search"
             name="fleet-global-search"
             // Not a login field: keep the browser from pasting a saved username in here.
-            inputProps={{ autoComplete: 'off', autoCorrect: 'off', spellCheck: false, 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'aria-label': 'Search' }}
+            inputProps={{
+              autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false, readOnly: !armed,
+              'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-bwignore': 'true', 'data-form-type': 'other', 'aria-label': 'Search',
+            }}
             sx={{ fontSize: 14, '& input::-webkit-search-cancel-button': { display: 'none' } }}
             value={query}
             onChange={onChange}
-            onFocus={() => setOpen(true)}
+            onFocus={() => { setArmed(true); setOpen(true); }}
+            onBlur={() => { if (!query) setArmed(false); }}
             onKeyDown={onKeyDown}
           />
           {loading ? <CircularProgress size={16} /> : (

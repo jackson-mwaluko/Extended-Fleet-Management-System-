@@ -5,6 +5,7 @@
  * write-off.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { isModuleEnabled } from '../../utils/moduleAccess.js';
 import {
   Box, Button, Card, CircularProgress, DialogContent, IconButton, InputAdornment, LinearProgress, Menu, MenuItem, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
@@ -89,7 +90,9 @@ function ScheduleTable({ rows, withStatus }) {
 
 export default function MyLoans() {
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { user, moduleVisibility } = useAuth();
+  // With the Treasury module on, Treasury pays out approved loans (they wait in its queue).
+  const treasuryPays = isModuleEnabled(moduleVisibility, 'treasury');
   const manage = canManageLoans(user);
   const [tab, setTab] = useState('mine');
   const mine = tab === 'mine' || !manage;
@@ -154,7 +157,7 @@ export default function MyLoans() {
       out.push(['Approve', () => act(l, 'decide', { stage: 'FINAL', decision: 'APPROVED' }, 'Loan approved')]);
       out.push(['Reject', () => { setAskValue(''); setAsk({ loan: l, action: 'decide', label: 'Reject loan', field: 'Reason', body: (v) => ({ stage: 'FINAL', decision: 'REJECTED', comment: v }), done: 'Loan rejected' }); }]);
     }
-    if (l.status === 'APPROVED' && can(user, 'loan.disburse')) out.push(['Disburse', () => act(l, 'disburse', {}, 'Loan disbursed')]);
+    if (l.status === 'APPROVED' && can(user, 'loan.disburse') && !treasuryPays) out.push(['Disburse', () => act(l, 'disburse', {}, 'Loan disbursed')]);
     if (['ACTIVE', 'PARTIALLY_REPAID', 'RESCHEDULED', 'DISBURSED'].includes(l.status) && can(user, 'loan.repayment.manage')) {
       out.push(['Record repayment', () => { setAskValue(''); setAsk({ loan: l, action: 'repay', label: 'Record repayment', field: `Amount (${CURRENCY})`, number: true, body: (v) => ({ amount: Number(v) }), done: 'Repayment recorded' }); }]);
     }

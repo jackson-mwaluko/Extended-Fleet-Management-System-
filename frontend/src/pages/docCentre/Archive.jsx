@@ -10,12 +10,12 @@ import {
   Alert, Box, Button, Card, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton, InputAdornment, LinearProgress,
   MenuItem, Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography,
 } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DocPageIcon from '@mui/icons-material/Inventory2Outlined';
+import { DocumentEmpty, DocumentHeader, DocumentWorkspace, documentDialogSx } from '../../components/docCentre/documentLayout.jsx';
 import SearchIcon from '@mui/icons-material/Search';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { TYPE } from '../../theme/typeScale.js';
 import { IdentityFields, errorText, identityReady, pretty } from '../../components/docCentre/docUi.jsx';
 import { DIRECTION_LABEL } from './Correspondence.jsx';
 
@@ -52,19 +52,20 @@ export default function Archive() {
   const open = (r) => navigate(r.kind === 'SIGNED' ? `/doc-centre/documents/${r.id}` : `/doc-centre/correspondence/${r.id}`);
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-end' }} spacing={1}>
-        <Box>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre')} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>Document Centre</Button>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>Archive</Typography>
-          <Typography color="text.secondary">Completed signed documents and closed correspondence, and how long each is kept.</Typography>
-        </Box>
-        <Button variant="outlined" onClick={() => setRulesOpen(true)} sx={{ textTransform: 'none', fontWeight: 700 }}>Retention rules</Button>
-      </Stack>
+    <DocumentWorkspace>
+      <DocumentHeader icon={DocPageIcon} title="Archive"
+        onBack={() => navigate('/doc-centre')}
+        actions={(
+          <>
+            <Button variant="outlined" onClick={() => setRulesOpen(true)} sx={{ textTransform: 'none', fontWeight: 700 }}>Retention rules</Button>
+          </>
+        )}>
+        <Typography color="text.secondary">Completed signed documents and closed correspondence, and how long each is kept.</Typography>
+      </DocumentHeader>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       <Card variant="outlined" sx={{ borderRadius: 3 }}>
         <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ px: 2, pt: 1 }} spacing={1}>
-          <Tabs value={kind} onChange={(_e, v) => setParams({ kind: v })} sx={{ minHeight: 42 }}>
+          <Tabs aria-label="Archive records" value={kind} onChange={(_e, v) => setParams({ kind: v })} variant="scrollable" sx={{ minHeight: 42 }}>
             {Object.entries(KIND_LABEL).map(([k, l]) => <Tab key={k} value={k} label={l} sx={{ textTransform: 'none', fontWeight: 800, minHeight: 42 }} />)}
           </Tabs>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
@@ -78,7 +79,9 @@ export default function Archive() {
             {data?.canManage && <FormControlLabel control={<Switch size="small" checked={due} onChange={(e) => setDue(e.target.checked)} />} label={<Typography variant="body2">Due for disposal</Typography>} />}
           </Stack>
         </Stack>
-        {!data ? <LinearProgress sx={{ m: 2 }} /> : !data.rows.length ? <Typography color="text.secondary" sx={{ p: 4, textAlign: 'center' }}>Nothing here.</Typography> : (
+        {!data ? <LinearProgress sx={{ m: 2 }} /> : !data.rows.length ? (
+          <DocumentEmpty icon={DocPageIcon} title="No archive records match" />
+        ) : (
           <Box sx={{ overflowX: 'auto' }}>
             <Table size="small" sx={{ mt: 1 }}>
               <TableHead>
@@ -122,7 +125,7 @@ export default function Archive() {
       </Card>
       {rulesOpen && <RulesDialog categories={categories} onClose={() => { setRulesOpen(false); load(); }} />}
       {acting && <ActDialog {...acting} hasPin={hasPin} onClose={() => setActing(null)} onDone={(msg) => { setActing(null); toast.success(msg); load(); }} />}
-    </Stack>
+    </DocumentWorkspace>
   );
 }
 
@@ -145,7 +148,7 @@ function ActDialog({ row, action, hasPin, onClose, onDone }) {
   };
   const ready = action === 'release' || (reason.trim() && (action !== 'dispose' || identityReady(who)));
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>{action === 'dispose' ? `Dispose of ${row.number}` : action === 'hold' ? 'Put on legal hold' : 'Release the legal hold'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 0.5 }}>
@@ -179,7 +182,7 @@ function RulesDialog({ categories, onClose }) {
     try { await api.delete(`/doc-centre/retention/${id}`, { _silent: true }); load(); } catch (e) { toast.error(errorText(e, 'Could not remove it.')); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>Retention rules</DialogTitle>
       <DialogContent>
         {!data ? <CircularProgress size={22} /> : (

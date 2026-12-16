@@ -12,6 +12,8 @@ import { approveAward, awardInbox, awardStates, returnAward } from '../services/
 import { OPERATIONAL_ROLES, operationalLevels, saveOperationalLevels } from '../services/approvals/operational.service.js';
 import { PAYROLL_APPROVAL_FIELDS, savePayrollConfiguration } from './payroll/accessConfigController.js';
 import { getHrChains, saveHrChains } from '../services/approvals/hrChains.service.js';
+import { releaseInbox } from '../services/treasury/treasury.service.js';
+import { releaseInbox as transferInbox } from '../services/treasury/transfers.service.js';
 
 // Who sees every purchase requisition waiting for approval, not only their own turn.
 const PURCHASE_OVERSIGHT = ['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'FINANCE_MANAGER', 'WORKSHOP_MANAGER', 'PROCUREMENT_MANAGER'];
@@ -34,6 +36,7 @@ export const getChains = asyncHandler(async (req, res) => {
   ]);
   const departments = Object.fromEntries(Object.keys(PAYMENT_DEPARTMENTS).map((d, i) => [d, overrides[i].source === 'department' ? overrides[i].chain : null]));
   const purchase = await chainWithSource(companyId, { kind: 'purchase' });
+  const release = await chainWithSource(companyId, { kind: 'release' });
   const catChains = await Promise.all(Object.keys(PURCHASE_CATEGORIES).map((c) => chainWithSource(companyId, { kind: 'purchase', department: c })));
   const purchaseCategories = Object.fromEntries(Object.keys(PURCHASE_CATEGORIES).map((c, i) => [c, catChains[i].source === 'department' ? catChains[i].chain : null]));
   const [payroll, operational, hr] = await Promise.all([
@@ -41,7 +44,7 @@ export const getChains = asyncHandler(async (req, res) => {
     Promise.all(Object.keys(OPERATIONAL_ROLES).map(async (kind) => [kind, await operationalLevels(prisma, companyId, kind)])),
     getHrChains(companyId),
   ]);
-  res.json({ success: true, data: { companyId, expense: chain, payment: payment.chain, paymentDepartments: departments, departmentLabels: PAYMENT_DEPARTMENTS, purchase: purchase.chain, purchaseCategories, purchaseCategoryLabels: PURCHASE_CATEGORIES, ictPurchaseDefault: DEFAULT_ICT_PURCHASE_CHAIN, roles: LEVEL_ROLES, payroll, operational: Object.fromEntries(operational), operationalRoles: OPERATIONAL_ROLES, hr, companies } });
+  res.json({ success: true, data: { companyId, expense: chain, payment: payment.chain, paymentDepartments: departments, departmentLabels: PAYMENT_DEPARTMENTS, purchase: purchase.chain, release: release.chain, purchaseCategories, purchaseCategoryLabels: PURCHASE_CATEGORIES, ictPurchaseDefault: DEFAULT_ICT_PURCHASE_CHAIN, roles: LEVEL_ROLES, payroll, operational: Object.fromEntries(operational), operationalRoles: OPERATIONAL_ROLES, hr, companies } });
 });
 
 /**
@@ -78,6 +81,8 @@ export const putChains = asyncHandler(async (req, res) => {
     }
   }
   if (b.purchase !== undefined) out.purchase = await saveChain(companyId, b.purchase, req.user, { kind: 'purchase' });
+  // Treasury: who releases a prepared payment (maker-checker).
+  if (b.release !== undefined) out.release = await saveChain(companyId, b.release, req.user, { kind: 'release' });
   if (b.purchaseCategories && typeof b.purchaseCategories === 'object') {
     out.purchaseCategories = {};
     for (const [c, chain] of Object.entries(b.purchaseCategories)) {
@@ -115,9 +120,14 @@ export const inbox = asyncHandler(async (req, res) => {
   ].filter(inScope);
   const overseesPurchases = PURCHASE_OVERSIGHT.includes(req.user.role);
   const seenPurchases = purchases.filter((x) => !x.yourTurn && (x.canAct || overseesPurchases || x.createdBy?.id === req.user.id || x.approvals.some((ap) => ap.by?.id === req.user.id)));
+  // Treasury: prepared payments waiting to be released (maker-checker).
+  const releases = [
+    ...(await releaseInbox(req.user, { companyId }).catch(() => [])),
+    ...(await transferInbox(req.user, { companyId }).catch(() => [])),
+  ].filter(inScope);
   res.json({ success: true, data: {
-    mine: [...expenses.mine, ...payments.filter((x) => x.yourTurn), ...purchases.filter((x) => x.yourTurn)],
-    others: [...expenses.others, ...seen, ...seenPurchases],
+    mine: [...expenses.mine, ...payments.filter((x) => x.yourTurn), ...purchases.filter((x) => x.yourTurn), ...releases.filter((x) => x.canAct)],
+    others: [...expenses.others, ...seen, ...seenPurchases, ...releases.filter((x) => !x.canAct)],
   } });
 });
 

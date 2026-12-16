@@ -6,10 +6,10 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, CircularProgress, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DocPageIcon from '@mui/icons-material/EditNoteRounded';
+import { DocumentHeader, DocumentWorkspace } from '../../components/docCentre/documentLayout.jsx';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { TYPE } from '../../theme/typeScale.js';
 import { errorText, pretty } from '../../components/docCentre/docUi.jsx';
 import { BlockEditor, FieldsEditor, placeholderGroups } from '../../components/docCentre/BlockEditor.jsx';
 
@@ -66,21 +66,22 @@ export default function TemplateEditor() {
   if (tpl.builtIn) return <Alert severity="info">Ready-made templates cannot be changed. Copy it from the Templates page to make your own.</Alert>;
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'flex-end' }} spacing={1}>
-        <Box>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre/templates')} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>Templates</Button>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>{form.name || 'Template'}</Typography>
-          <Typography variant="caption" color="text.secondary">Version {tpl.version}{tpl.status === 'ARCHIVED' ? ' · archived' : ''}{dirty ? ' · not saved' : ''}</Typography>
-        </Box>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          <Button variant="outlined" onClick={tryIt} disabled={dirty} sx={{ textTransform: 'none' }}>Try it</Button>
-          {tpl.status === 'ACTIVE'
-            ? <Button color="inherit" onClick={() => setStatus('ARCHIVED')} sx={{ textTransform: 'none' }}>Archive</Button>
-            : <Button onClick={() => setStatus('ACTIVE')} sx={{ textTransform: 'none' }}>Bring back</Button>}
-          <Button variant="contained" disableElevation onClick={save} disabled={busy || !dirty || !form.name.trim()} sx={{ textTransform: 'none', fontWeight: 800 }}>Save new version</Button>
-        </Stack>
-      </Stack>
+    <DocumentWorkspace>
+      <DocumentHeader icon={DocPageIcon} title={form.name || 'Template'} backLabel="Templates"
+        onBack={() => navigate('/doc-centre/templates')}
+        actions={(
+          <>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button variant="outlined" onClick={tryIt} disabled={dirty} sx={{ textTransform: 'none' }}>Try it</Button>
+              {tpl.status === 'ACTIVE'
+                ? <Button color="inherit" onClick={() => setStatus('ARCHIVED')} sx={{ textTransform: 'none' }}>Archive</Button>
+                : <Button onClick={() => setStatus('ACTIVE')} sx={{ textTransform: 'none' }}>Bring back</Button>}
+              <Button variant="contained" disableElevation onClick={save} disabled={busy || !dirty || !form.name.trim()} sx={{ textTransform: 'none', fontWeight: 800 }}>Save new version</Button>
+            </Stack>
+          </>
+        )}>
+        <Typography variant="caption" color="text.secondary">Version {tpl.version}{tpl.status === 'ARCHIVED' ? ' · archived' : ''}{dirty ? ' · not saved' : ''}</Typography>
+      </DocumentHeader>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       <Grid container spacing={2}>
         <Grid item xs={12} md={7}>
@@ -136,6 +137,6 @@ export default function TemplateEditor() {
           </Stack>
         </Grid>
       </Grid>
-    </Stack>
+    </DocumentWorkspace>
   );
 }

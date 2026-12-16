@@ -53,6 +53,7 @@ export const AI_MODULES = [
   { key: 'sheq', label: 'SHEQ', assistant: true },
   { key: 'ict', label: 'ICT Operations', assistant: true },
   { key: 'hr', label: 'HR & Payroll', assistant: true },
+  { key: 'treasury', label: 'Treasury', assistant: true },
 ];
 const MODULE_KEYS = new Set(AI_MODULES.map((m) => m.key));
 

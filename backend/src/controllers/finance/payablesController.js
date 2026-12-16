@@ -20,6 +20,8 @@ import { recordCashMovement } from './cashController.js';
 import { claimFigures } from '../../services/insurance/accounting.js';
 import { unbilledReceipts } from '../../services/stores/accounting.js';
 import { onWorkshopBillPaid } from '../../services/workshop/jobCard.service.js';
+import { treasuryOn, tellTreasury } from '../../services/treasury/access.js';
+import { reverseTreasuryLine } from '../../services/treasury/paymentLines.js';
 
 const outstanding = (b) => round2(D(b.amount).minus(D(b.amountPaid)));
 const shape = (b, now = new Date()) => ({ ...b, outstanding: outstanding(b), daysOverdue: PAYABLE_BILL_STATUSES.includes(b.status) ? daysOverdue(b.dueDate, now) : 0 });
@@ -196,6 +198,8 @@ export const approveBill = asyncHandler(async (req, res) => {
     return { updated: advance > 0 ? await tx.finSupplierBill.findUniqueOrThrow({ where: { id: bill.id } }) : approved, advance };
   }));
   await audit(req, 'APPROVE', 'FinSupplierBill', bill.id, { number: bill.number, ...(advance > 0 ? { advanceApplied: advance } : {}) });
+  // Treasury pays this company's bills: tell its officers the bill is in their queue.
+  if (PAYABLE_BILL_STATUSES.includes(updated.status) && await treasuryOn(bill.companyId)) await tellTreasury(updated).catch(() => null);
   res.json({ success: true, data: { ...shape(updated), advanceApplied: advance } });
 });
 
@@ -222,9 +226,14 @@ async function settleBillPayments(tx, bill) {
   } });
 }
 
-export const payBill = asyncHandler(async (req, res) => {
-  const body = req.body || {};
-  const bill = await loadOwned(req, 'finSupplierBill', req.params.id);
+/**
+ * Pay (part of) an approved bill: the supplier payment, the bill's paid amount
+ * and status, and the cash movement on the account. Used by Finance's Pay
+ * button, and by Treasury when the Treasury module runs this company's payments.
+ */
+export async function paySupplierBill(billId, user, body = {}, finalizeTreasuryLine) {
+  const bill = await prisma.finSupplierBill.findUnique({ where: { id: billId } });
+  if (!bill) throw ApiError.notFound('Bill not found');
   if (!PAYABLE_BILL_STATUSES.includes(bill.status)) throw ApiError.conflict('Only an approved bill can be paid');
   const amount = money(body.amount);
   if (D(amount).gt(outstanding(bill))) throw ApiError.badRequest(`Amount exceeds the unpaid balance of ${outstanding(bill).toLocaleString()} ${bill.currency}`);
@@ -244,21 +253,30 @@ export const payBill = asyncHandler(async (req, res) => {
         method: PAYMENT_METHODS.includes(body.method) ? body.method : 'BANK',
         reference: body.reference || null,
         accountId: body.accountId || null,
-        createdById: req.user.id,
+        createdById: user.id,
       },
     });
     await settleBillPayments(tx, fresh);
     if (body.accountId) {
-      await recordCashMovement(tx, { companyId: bill.companyId, accountId: body.accountId, direction: 'OUT', amount, currency: bill.currency, txnDate: paidAt, description: `Payment ${created.number} · ${bill.supplierName} · ${bill.number}`, reference: body.reference, sourceType: 'SUPPLIER_PAYMENT', sourceId: created.id, userId: req.user.id });
+      await recordCashMovement(tx, { companyId: bill.companyId, accountId: body.accountId, direction: 'OUT', amount, currency: bill.currency, txnDate: paidAt, description: `Payment ${created.number} · ${bill.supplierName} · ${bill.number}`, reference: body.reference, sourceType: 'SUPPLIER_PAYMENT', sourceId: created.id, userId: user.id });
     }
+    await finalizeTreasuryLine?.(tx, created.id);
     return created;
   }));
-  await audit(req, 'PAY', 'FinSupplierBill', bill.id, { payment: payment.number, amount });
   // A garage holding a truck until paid: tell the workshop once the bill is settled.
   if (bill.workshopJobId) {
     const fresh = await prisma.finSupplierBill.findUnique({ where: { id: bill.id } }).catch(() => null);
     await onWorkshopBillPaid(fresh).catch(() => null);
   }
+  return payment;
+}
+
+export const payBill = asyncHandler(async (req, res) => {
+  const bill = await loadOwned(req, 'finSupplierBill', req.params.id);
+  // With the Treasury module on, Treasury pays approved bills (they wait in its queue).
+  if (await treasuryOn(bill.companyId)) throw ApiError.conflict('Treasury pays this company\'s bills. The approved bill is waiting in the Treasury payment queue.');
+  const payment = await paySupplierBill(bill.id, req.user, req.body || {});
+  await audit(req, 'PAY', 'FinSupplierBill', bill.id, { payment: payment.number, amount: Number(payment.amount) });
   res.status(201).json({ success: true, data: payment });
 });
 
@@ -277,6 +295,7 @@ export const reversePayment = asyncHandler(async (req, res) => {
     if (payment.accountId) {
       await recordCashMovement(tx, { companyId: payment.companyId, accountId: payment.accountId, direction: 'IN', amount: Number(payment.amount), currency: payment.currency, txnDate: now, description: `Reversal of ${payment.number}: ${reason}`, reference: payment.reference, sourceType: 'REVERSAL', sourceId: payment.id, userId: req.user.id });
     }
+    await reverseTreasuryLine(tx, { companyId: payment.companyId, sourceType: 'SUPPLIER_BILL', sourceId: bill.id, executionId: payment.id, reversedAt: now, reason });
   });
   await audit(req, 'REVERSE', 'FinSupplierPayment', payment.id, { reason });
   res.json({ success: true });

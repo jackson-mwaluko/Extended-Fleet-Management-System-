@@ -10,11 +10,11 @@ import {
   TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DocPageIcon from '@mui/icons-material/WebOutlined';
+import { DocumentEmpty, DocumentHeader, DocumentWorkspace, documentDialogSx } from '../../components/docCentre/documentLayout.jsx';
 import UploadIcon from '@mui/icons-material/UploadFileOutlined';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { TYPE } from '../../theme/typeScale.js';
 import { PdfPages, errorText, pretty } from '../../components/docCentre/docUi.jsx';
 
 const STYLE_HINT = { CLASSIC: 'Logo left, name and address right, coloured rule', MODERN: 'Full-width colour band with the logo', MINIMAL: 'Centred logo and name, quiet footer' };
@@ -45,17 +45,22 @@ export default function Letterheads() {
   if (canManage === false) return <Alert severity="info">Only a Super Admin or HR Manager can manage letterheads.</Alert>;
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-end' }} spacing={1}>
-        <Box>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre')} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>Document Centre</Button>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>Letterheads</Typography>
-          <Typography color="text.secondary">Every document written in the Document Centre uses the company's default letterhead, unless another is chosen.</Typography>
-        </Box>
-        <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setEditing({})} sx={{ textTransform: 'none', fontWeight: 800 }}>Add a letterhead</Button>
-      </Stack>
+    <DocumentWorkspace>
+      <DocumentHeader icon={DocPageIcon} title="Letterheads"
+        onBack={() => navigate('/doc-centre')}
+        actions={(
+          <>
+            <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setEditing({})} sx={{ textTransform: 'none', fontWeight: 800 }}>Add a letterhead</Button>
+          </>
+        )}>
+        <Typography color="text.secondary">Every document written in the Document Centre uses the company's default letterhead, unless another is chosen.</Typography>
+      </DocumentHeader>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
-      {!rows ? <CircularProgress /> : !rows.length ? <Alert severity="info">No letterheads yet. Without one, documents use a Classic letterhead drawn from the company's logo and address.</Alert> : (
+      {!rows ? <CircularProgress /> : !rows.length ? (
+        <Card variant="outlined">
+          <DocumentEmpty icon={DocPageIcon} title="No letterheads yet">Documents use the Classic letterhead with the company’s logo and address until you set one up.</DocumentEmpty>
+        </Card>
+      ) : (
         <Grid container spacing={2}>
           {rows.map((lh) => (
             <Grid item xs={12} md={6} key={lh.id}>
@@ -81,14 +86,14 @@ export default function Letterheads() {
         </Grid>
       )}
       {editing && <LetterheadDialog value={editing} companies={companies} onClose={() => setEditing(null)} onSaved={(lh) => { setEditing(null); load(); setPreview(lh); }} />}
-      <Dialog open={!!preview} onClose={() => setPreview(null)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+      <Dialog open={!!preview} onClose={() => setPreview(null)} maxWidth="md" fullWidth sx={documentDialogSx}>
         <DialogTitle sx={{ fontWeight: 900 }}>{preview?.name}</DialogTitle>
         <DialogContent sx={{ bgcolor: 'action.hover', pt: 2 }}>
           {preview && <PdfPages path={`/doc-centre/letterheads/${preview.id}/preview`} version={preview.version} maxWidth={720} />}
         </DialogContent>
         <DialogActions><Button onClick={() => setPreview(null)}>Close</Button></DialogActions>
       </Dialog>
-    </Stack>
+    </DocumentWorkspace>
   );
 }
 
@@ -113,7 +118,7 @@ function LetterheadDialog({ value, companies, onClose, onSaved }) {
   };
   const uploaded = form.kind === 'UPLOADED';
   return (
-    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>{isNew ? 'Add a letterhead' : 'Edit letterhead'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 0.5 }}>

@@ -17,6 +17,8 @@ import 'colours_screen.dart';
 import 'currency_setting.dart';
 import '../fx/exchange_rates_screen.dart';
 import '../docs/doc_centre.dart';
+import '../payments/payment_requests_screen.dart';
+import '../treasury/treasury_screen.dart';
 import 'notes_screen.dart';
 import 'profile_widgets.dart';
 import 'sync_status.dart';
@@ -197,6 +199,10 @@ class StaffMeTab extends ConsumerWidget {
               onTap: () => open(const MySheqScreen()),
             ),
             SettingsRow(icon: Iconsax.note_2, color: Accents.amber, title: tr('Notes & reminders'), subtitle: tr('Your notes, to-dos and reminders'), onTap: () => open(const NotesScreen())),
+            if (session.treasuryOn)
+              SettingsRow(icon: Iconsax.bank, color: Accents.green, title: tr('Treasury'), subtitle: tr('Cash, alerts, releases and payments under way'), onTap: () => open(const TreasuryScreen())),
+            if (session.role != 'DRIVER')
+              SettingsRow(icon: Iconsax.receipt_2, color: Accents.amber, title: tr('Payment requests'), subtitle: tr('Follow your requests and approve the ones waiting for you'), onTap: () => open(const PaymentRequestsScreen())),
             if (session.documentsOn)
               SettingsRow(icon: Iconsax.edit_2, color: Accents.blue, title: tr('Document Centre'), subtitle: tr('Signing requests, your signature and signed copies'), onTap: () => open(const DocCentreScreen())),
             if (user['canChooseCurrency'] == true) const CurrencySettingRow(),

@@ -8,11 +8,10 @@ import {
   Alert, Box, Button, Card, CardActionArea, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Grid, InputAdornment, Stack, TextField, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import { DocumentEmpty, DocumentHeader, DocumentWorkspace, documentDialogSx } from '../../components/docCentre/documentLayout.jsx';
 import SearchIcon from '@mui/icons-material/Search';
 import ArticleIcon from '@mui/icons-material/ArticleOutlined';
 import { api } from '../../api/client.js';
-import { TYPE } from '../../theme/typeScale.js';
 import { errorText, pretty } from '../../components/docCentre/docUi.jsx';
 
 const when = (d) => new Date(d).toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -31,26 +30,30 @@ export default function ComposeList() {
   }, [q]);
 
   return (
-    <Stack spacing={2}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-end' }} spacing={1}>
-        <Box>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre')} sx={{ textTransform: 'none', mb: 0.5, ml: -1 }}>Document Centre</Button>
-          <Typography component="h1" sx={{ fontSize: TYPE.pageTitle, fontWeight: 900, letterSpacing: '-0.02em' }}>Write a document</Typography>
-          <Typography color="text.secondary">Letters, memos and certificates on the company letterhead, from a template. Download them, or send them for signature.</Typography>
-        </Box>
-        <Stack direction="row" spacing={1}>
-          <Button variant="outlined" onClick={() => navigate('/doc-centre/templates')} sx={{ textTransform: 'none', fontWeight: 700 }}>Templates</Button>
-          <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setChoosing(true)} sx={{ textTransform: 'none', fontWeight: 800 }}>New document</Button>
-        </Stack>
-      </Stack>
+    <DocumentWorkspace>
+      <DocumentHeader icon={ArticleIcon} title="Write a document"
+        onBack={() => navigate('/doc-centre')}
+        actions={(
+          <>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button variant="outlined" onClick={() => navigate('/doc-centre/templates')} sx={{ textTransform: 'none', fontWeight: 700 }}>Templates</Button>
+              <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setChoosing(true)} sx={{ textTransform: 'none', fontWeight: 800 }}>New document</Button>
+            </Stack>
+          </>
+        )}>
+        <Typography color="text.secondary">Letters, memos and certificates on the company letterhead, from a template. Download them, or send them for signature.</Typography>
+      </DocumentHeader>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       <Card variant="outlined" sx={{ borderRadius: 3 }}>
         <Box sx={{ p: 2, pb: 1 }}>
           <TextField size="small" placeholder="Search title or reference" value={q} onChange={(e) => setQ(e.target.value)}
-            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} sx={{ minWidth: 280 }} />
+            inputProps={{ 'aria-label': 'Search title or reference' }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} sx={{ width: { xs: '100%', sm: 300 } }} />
         </Box>
         {!rows ? <Box sx={{ p: 3 }}><CircularProgress size={22} /></Box> : !rows.length ? (
-          <Typography color="text.secondary" sx={{ p: 4, textAlign: 'center' }}>No documents yet. Start one with “New document”.</Typography>
+          <DocumentEmpty icon={ArticleIcon} title={q.trim() ? 'No documents match your search' : 'No documents yet'}>
+            {!q.trim() && 'Choose New document to start writing.'}
+          </DocumentEmpty>
         ) : rows.map((d) => (
           <CardActionArea key={d.id} onClick={() => navigate(d.signDocumentId && d.status === 'SENT' ? `/doc-centre/documents/${d.signDocumentId}` : `/doc-centre/compose/${d.id}`)} sx={{ px: 2, py: 1.5, borderTop: 1, borderColor: 'divider' }}>
             <Stack direction="row" spacing={1.5} alignItems="center">
@@ -65,7 +68,7 @@ export default function ComposeList() {
         ))}
       </Card>
       <ChooseTemplate open={choosing} onClose={() => setChoosing(false)} onCreated={(d) => navigate(`/doc-centre/compose/${d.id}`)} />
-    </Stack>
+    </DocumentWorkspace>
   );
 }
 
@@ -98,7 +101,7 @@ export function ChooseTemplate({ open, onClose, onCreated, preselect }) {
     </Grid>
   );
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="md" fullWidth sx={documentDialogSx}>
       <DialogTitle sx={{ fontWeight: 900 }}>New document</DialogTitle>
       <DialogContent>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}

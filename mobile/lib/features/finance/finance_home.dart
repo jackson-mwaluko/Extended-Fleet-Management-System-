@@ -11,6 +11,7 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import '../treasury/treasury_screen.dart';
 import '../approvals/chain_widgets.dart';
 import '../common/currency_setting.dart';
 import '../common/sync_status.dart';
@@ -143,6 +144,8 @@ class FinanceDeskTab extends ConsumerWidget {
               ]),
             ),
             const SizedBox(height: 14),
+            // Treasury (its own module): payments and transfers waiting for my release.
+            const TreasuryCard(hideWhenEmpty: true),
             KpiGrid(children: [
               KpiTile(label: tr('Revenue'), value: k.number('revenue'), compact: true, prefix: '$ccy ', icon: Iconsax.money_recive, color: Accents.green, onTap: profitAndLoss),
               KpiTile(label: tr('Operating cost'), value: k.number('operatingCost'), compact: true, prefix: '$ccy ', icon: Iconsax.money_send, color: Accents.amber, onTap: profitAndLoss),
