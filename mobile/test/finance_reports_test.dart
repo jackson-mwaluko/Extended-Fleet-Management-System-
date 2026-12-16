@@ -36,6 +36,14 @@ final Json _pl = asJson({
   'totals': {'revenue': 90000000, 'direct': 50000000, 'grossProfit': 40000000, 'overheads': 15000000, 'netProfit': 25000000},
 });
 
+final Json _trucks = asJson({
+  'currency': 'TZS',
+  'rows': [
+    {'registrationNumber': 'T795ERT', 'contribution': 5100},
+    {'registrationNumber': 'T796ERT', 'contribution': -596},
+  ],
+});
+
 Json _overview(List<num> revenue, {num ytd = 100}) => asJson({
       'currency': 'TZS',
       'totals': {'revenue': ytd, 'direct': ytd * .5, 'overheads': ytd * .2, 'netProfit': ytd * .3},
@@ -52,6 +60,7 @@ Future<void> _pump(WidgetTester tester, Session session) async {
       stringsProvider.overrideWithValue(Strings.empty),
       financeReportProvider.overrideWith((ref, q) async {
         if (q.path == '/finance/routes') return _routes;
+        if (q.path == '/finance/trucks') return _trucks;
         if (q.path.startsWith('/finance/statements/')) return _pl;
         return _overview([10, 20, 30]);
       }),
@@ -119,7 +128,7 @@ void main() {
     expect(find.text('This month vs last month'), findsOneWidget);
     expect(find.text('▲ 20.0%'), findsWidgets);
 
-    await tester.tap(find.widgetWithText(Tab, 'Routes'));
+    await tester.tap(find.descendant(of: find.byType(TabBar), matching: find.text('Routes')));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 150));
     }
@@ -147,5 +156,38 @@ void main() {
     expect(find.widgetWithText(Tab, 'Trucks'), findsOneWidget);
     expect(find.widgetWithText(Tab, 'Growth'), findsNothing);
     expect(find.widgetWithText(Tab, 'Statements'), findsNothing);
+  });
+
+  testWidgets('route and truck searches filter their own ranked lists', (tester) async {
+    await _pump(tester, _session('OPERATIONS_MANAGER'));
+
+    final routeSearch = find.widgetWithText(TextField, 'Search routes');
+    await tester.ensureVisible(routeSearch);
+    await tester.enterText(routeSearch, '  kIGa  ');
+    await tester.pumpAndSettle();
+    expect(find.text('Dar es Salaam → Kigali'), findsOneWidget);
+    expect(find.text('Dar es Salaam → Lubumbashi'), findsNothing);
+
+    await tester.tap(find.descendant(of: find.byType(TabBar), matching: find.text('Trucks')));
+    await tester.pumpAndSettle();
+    final truckSearch = find.widgetWithText(TextField, 'Search by truck registration');
+    await tester.ensureVisible(truckSearch);
+    await tester.enterText(truckSearch, '796ert');
+    await tester.pumpAndSettle();
+    expect(find.text('T796ERT'), findsOneWidget);
+    expect(find.text('T795ERT'), findsNothing);
+
+    await tester.enterText(truckSearch, 'unknown');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching trucks'), findsOneWidget);
+    await tester.tap(find.descendant(of: truckSearch, matching: find.byType(IconButton)));
+    await tester.pumpAndSettle();
+    expect(find.text('T795ERT'), findsOneWidget);
+    expect(find.text('T796ERT'), findsOneWidget);
+
+    await tester.tap(find.descendant(of: find.byType(TabBar), matching: find.text('Routes')));
+    await tester.pumpAndSettle();
+    expect(find.text('Dar es Salaam → Kigali'), findsOneWidget);
+    expect(find.text('Dar es Salaam → Lubumbashi'), findsNothing);
   });
 }

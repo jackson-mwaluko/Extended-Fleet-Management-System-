@@ -1,4 +1,6 @@
 import 'package:fleetops_mobile/core/api_client.dart';
+import 'package:fl_chart/fl_chart.dart';
+import 'package:fleetops_mobile/core/display_currency.dart';
 import 'package:fleetops_mobile/core/i18n.dart';
 import 'package:fleetops_mobile/core/session.dart';
 import 'package:fleetops_mobile/core/sync.dart';
@@ -15,7 +17,10 @@ import 'package:fleetops_mobile/features/notifications/notifications.dart';
 import 'package:fleetops_mobile/features/ops/approvals_tab.dart';
 import 'package:fleetops_mobile/features/approvals/approvals_data.dart';
 import 'package:fleetops_mobile/features/finance/finance_home.dart';
+import 'package:fleetops_mobile/features/finance/finance_reports_data.dart';
+import 'package:fleetops_mobile/features/finance/finance_reports_screen.dart';
 import 'package:fleetops_mobile/features/finance/journals_screen.dart';
+import 'package:fleetops_mobile/features/fuel/fuel_data.dart';
 import 'package:fleetops_mobile/features/ops/fleet_board_tab.dart';
 import 'package:fleetops_mobile/features/ops/fleet_status_board.dart';
 import 'package:fleetops_mobile/features/ops/ops_data.dart';
@@ -50,6 +55,7 @@ import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 final _now = DateTime.now().toUtc();
@@ -266,6 +272,7 @@ void main() {
       financeDashboardProvider.overrideWith((ref) async => financeDash),
       chainInboxProvider.overrideWith((ref) async => {'mine': [chainItem], 'others': [chainItem, chainItem]}),
       journalsToPostProvider.overrideWith((ref) async => 2),
+      financeReportProvider.overrideWith((ref, query) async => {'currency': 'TZS'}),
     ]);
     await _expectText(tester, 'Pending approvals');
     expect(find.text('3'), findsWidgets);
@@ -273,6 +280,62 @@ void main() {
     await _expectText(tester, 'Unreconciled transactions');
     expect(find.text('11'), findsOneWidget);
     await _expectText(tester, 'Cash & money owed');
+    tester.state<ScrollableState>(find.byType(Scrollable).first).position.jumpTo(0);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.widgetWithText(KpiTile, 'Revenue'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.widget<FinanceReportsScreen>(find.byType(FinanceReportsScreen)).initialTab, FinanceReportTab.statements);
+    expect(find.text('Profit & loss'), findsOneWidget);
+  });
+
+  testWidgets('finance shortcuts scroll on a narrow screen and share currency with Fuel', (tester) async {
+    final fuelCurrencies = <String?>[];
+    Future<void> finishAnimations() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+    }
+    await _pump(tester, const FinanceDeskTab(), [
+      financeDashboardProvider.overrideWith((ref) async => {
+        ...financeDash,
+        'currency': ref.watch(appCurrencyProvider) ?? 'TZS',
+      }),
+      chainInboxProvider.overrideWith((ref) async => {'mine': [], 'others': []}),
+      journalsToPostProvider.overrideWith((ref) async => 0),
+      fuelOverviewProvider.overrideWith((ref) async => {}),
+      fuelDashboardProvider.overrideWith((ref, key) async {
+        fuelCurrencies.add(key.$2);
+        return {'currency': key.$2 ?? 'TZS', 'month': {'cost': 20}};
+      }),
+    ]);
+    tester.view.physicalSize = const Size(715, 2340);
+    await finishAnimations();
+    final header = find.byKey(const Key('header-actions'));
+    final scroller = find.descendant(of: header, matching: find.byType(Scrollable));
+    expect(tester.state<ScrollableState>(scroller).position.maxScrollExtent, greaterThan(0));
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('Change currency'));
+    await finishAnimations();
+    await tester.tap(find.text('USD'));
+    await finishAnimations();
+
+    await tester.drag(header, const Offset(-240, 0));
+    await finishAnimations();
+    await tester.tap(find.byTooltip('Fuel'));
+    await finishAnimations();
+    expect(fuelCurrencies, contains('USD'));
+    expect(find.text('USD 20.00'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Change currency (USD)'));
+    await finishAnimations();
+    await tester.tap(find.text('Company currency'));
+    await finishAnimations();
+    expect(fuelCurrencies.last, isNull);
+    await tester.tap(find.byTooltip('Back'));
+    await finishAnimations();
+    expect(find.text('TZS'), findsOneWidget);
   });
 
   testWidgets('executive pulse renders all sections', (tester) async {
@@ -504,6 +567,13 @@ void main() {
   });
 
   testWidgets('workshop overview and jobs render', (tester) async {
+    final queue = {
+      'pending': [{'reportId': 'r1', 'report': {'id': 'r1', 'reportNumber': 'SR-9', 'severity': 'SERIOUS', 'description': 'Brake noise'}, 'vehicle': {'registrationNumber': 'T 555 XYZ'}}],
+      'jobs': [
+        {'id': 'j1', 'jobNumber': 'WJ-1', 'status': 'UNDER_REPAIR', 'safetyCritical': true, 'operationalImpact': 'GROUNDED', 'totalCost': '2500000', 'currency': 'TZS', 'vehicle': {'registrationNumber': 'T 123 ABC'}, 'description': 'Gearbox', 'updatedAt': _ago(3)},
+        {'id': 'j2', 'jobNumber': 'WJ-2', 'status': 'WAITING_FOR_PARTS', 'description': 'Cooling fan'},
+      ],
+    };
     await _pump(tester, const WorkshopOverviewTab(), [
       workshopAnalyticsProvider.overrideWith((ref) async => {
             'kpis': {'openJobs': 14, 'mttrHours': 18.5, 'costThisMonth': 34000000},
@@ -512,26 +582,94 @@ void main() {
             'byStatus': [{'status': 'UNDER_REPAIR', 'count': 6}, {'status': 'WAITING_FOR_PARTS', 'count': 3}],
             'topVehiclesByCost': [{'registrationNumber': 'T 123 ABC', 'totalCost': 9000000, 'jobs': 4}],
           }),
+      workshopQueueProvider.overrideWith((ref) async => queue),
     ]);
     await _expectText(tester, 'Jobs by stage');
-    await _pump(tester, const WorkshopJobsTab(), [
-      workshopQueueProvider.overrideWith((ref) async => {
-            'pending': [{'reportId': 'r1', 'report': {'id': 'r1', 'reportNumber': 'SR-9', 'severity': 'SERIOUS', 'description': 'Brake noise'}, 'vehicle': {'registrationNumber': 'T 555 XYZ'}}],
-            'jobs': [{'id': 'j1', 'jobNumber': 'WJ-1', 'status': 'UNDER_REPAIR', 'safetyCritical': true, 'operationalImpact': 'GROUNDED', 'totalCost': '2500000', 'currency': 'TZS', 'vehicle': {'registrationNumber': 'T 123 ABC'}, 'description': 'Gearbox', 'updatedAt': _ago(3)}],
-          }),
-    ]);
+    tester.state<ScrollableState>(find.byType(Scrollable).first).position.jumpTo(0);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.widgetWithText(KpiTile, 'Waiting for parts'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('Cooling fan'), findsOneWidget);
+    expect(find.textContaining('Gearbox'), findsNothing);
+
+    await _pump(tester, const WorkshopJobsTab(), [workshopQueueProvider.overrideWith((ref) async => queue)]);
     await _expectText(tester, 'Brake noise');
   });
 
-  testWidgets('CFO trends render', (tester) async {
+  testWidgets('CFO trend charts start at the latest month and scroll to older months', (tester) async {
+    final monthLabel = DateFormat('MMM yy', 'en');
     await _pump(tester, const CfoTrendsTab(), [
       cfoAnalyticsProvider.overrideWith((ref, months) async => {
             'costLines': [{'key': 'fuel', 'name': 'Fuel'}, {'key': 'workshop', 'name': 'Workshop & maintenance'}],
-            'series': [for (var i = 0; i < months; i++) {'month': 'M$i', 'label': 'M$i', 'revenue': 100 + i, 'cost': 80, 'marginPercent': 20 + i, 'trips': 30, 'fuel': 50, 'workshop': 30}],
+            'series': [for (var i = 0; i < months; i++) {
+              'label': monthLabel.format(DateTime(2027, 1 - months + i)),
+              'revenue': 100 + i, 'cost': 80, 'marginPercent': 20 + i, 'trips': 30, 'fuel': 50, 'workshop': 30,
+            }],
             'companies': [],
           }),
     ]);
-    await _expectText(tester, 'Margin trend');
+    tester.view.physicalSize = const Size(880, 2340);
+    await tester.pump();
+
+    Future<void> checkMonths(Finder chart, int months) async {
+      await tester.scrollUntilVisible(chart, 180, scrollable: find.byType(Scrollable).first);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      final labels = find.descendant(
+        of: chart,
+        matching: find.byWidgetPredicate((widget) => widget is Text && RegExp(r'^[A-Z][a-z]{2} \d{2}$').hasMatch(widget.data ?? '')),
+      );
+      expect(labels, findsNWidgets(months));
+      final bounds = labels.evaluate().map((element) => tester.getRect(find.byWidget(element.widget))).toList()
+        ..sort((a, b) => a.left.compareTo(b.left));
+      expect(bounds.length, greaterThan(1));
+      for (var i = 1; i < bounds.length; i++) {
+        expect(bounds[i].left, greaterThan(bounds[i - 1].right));
+      }
+
+      final scroller = find.ancestor(of: chart, matching: find.byWidgetPredicate(
+        (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.left,
+      ));
+      final position = tester.state<ScrollableState>(scroller).position;
+      final viewport = tester.getRect(scroller);
+      final scrollbar = tester.widget<RawScrollbar>(find.ancestor(of: scroller, matching: find.byType(RawScrollbar)));
+      final thumbTop = viewport.bottom - scrollbar.crossAxisMargin - scrollbar.thickness!;
+      for (final label in bounds) {
+        expect(thumbTop - label.bottom, greaterThanOrEqualTo(12));
+      }
+      final first = find.descendant(of: chart, matching: find.text(monthLabel.format(DateTime(2027, 1 - months))));
+      final last = find.descendant(of: chart, matching: find.text('Dec 26'));
+      expect(position.pixels, 0);
+      expect(viewport.overlaps(tester.getRect(last)), isTrue);
+      expect(viewport.overlaps(tester.getRect(first)), isFalse);
+
+      await tester.drag(scroller, const Offset(180, 0));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(position.pixels, greaterThan(0));
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      expect(viewport.overlaps(tester.getRect(first)), isTrue);
+    }
+
+    for (final months in [12, 24, 6]) {
+      tester.state<ScrollableState>(find.byType(Scrollable).first).position.jumpTo(0);
+      await tester.pump(const Duration(seconds: 1));
+      final filter = find.text('$months months');
+      final filters = find.descendant(of: find.byType(FilterPills<int>), matching: find.byType(Scrollable));
+      await tester.scrollUntilVisible(filter, months == 6 ? -100 : 100, scrollable: filters);
+      await tester.pump();
+      await tester.tap(filter);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      final bars = find.byType(BarChart);
+      await checkMonths(bars, months);
+      expect(tester.widget<BarChart>(bars).data.barGroups, hasLength(months));
+      final margin = find.byType(LineChart);
+      await checkMonths(margin, months);
+      expect(tester.widget<LineChart>(margin).data.lineBarsData.single.spots, hasLength(months));
+    }
   });
 
   testWidgets('driver home renders journey and quick actions', (tester) async {

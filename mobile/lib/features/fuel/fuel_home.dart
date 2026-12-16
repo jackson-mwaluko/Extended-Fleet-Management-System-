@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 
+import '../../core/display_currency.dart';
 import '../../core/format.dart';
 import '../../core/i18n.dart';
 import '../../core/json.dart';
@@ -10,6 +11,7 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import '../common/currency_setting.dart';
 import '../common/sync_status.dart';
 import 'fuel_boards.dart';
 import 'fuel_data.dart';
@@ -46,7 +48,7 @@ class FuelHomeTab extends ConsumerWidget {
     final tr = ref.watch(trProvider);
     final s = ref.watch(sessionProvider);
     final overview = ref.watch(fuelOverviewProvider).value;
-    final currency = ref.watch(fuelCurrencyProvider);
+    final currency = ref.watch(appCurrencyProvider);
     final body = AsyncBody<Json>(
       immersive: true,
       value: ref.watch(fuelDashboardProvider((30, currency))),
@@ -66,13 +68,15 @@ class FuelHomeTab extends ConsumerWidget {
         final costChange = pctChange(month.number('cost'), before.number('cost'));
         final reqChange = pctChange(req.number('raised'), req.number('raisedBefore'));
         final unconverted = (month.obj('unconverted') ?? const {}).entries.toList();
+          final openRequests = d.list('recent').where((row) => const {'REQUESTED', 'APPROVED'}.contains(row.str('status'))).toList();
         var i = 0;
         return AuroraListView(children: [
           GreetingHero(
             page: tr('Fuel'),
+            scrollActions: true,
             actions: [
               if (standalone) HeroAction(icon: Iconsax.arrow_left, tooltip: tr('Back'), onPressed: () => Navigator.of(context).maybePop()),
-              HeroAction(icon: Iconsax.dollar_circle, tooltip: '${tr('Currency')}: $ccy', onPressed: () => pickFuelCurrency(context, ref, shown: ccy)),
+              CurrencyHeroAction(shown: ccy),
               const AlertsBell(onHero: true),
             ],
             kicker: tr('Total fuel (this month)'),
@@ -95,6 +99,10 @@ class FuelHomeTab extends ConsumerWidget {
               color: Accents.blue,
               caption: changeText(tr, costChange) ?? tr('no figure for last month yet'),
               captionColor: changeColor(costChange, goodWhenUp: false),
+              onTap: () => showActionSheet<void>(context, title: tr('Fuel cost (this month)'), builder: (_) => Column(children: [
+                InfoTile(label: tr('This month'), value: fmtMoneyCents(month.number('cost'), ccy)),
+                if (before.number('cost') != null) InfoTile(label: tr('Last month'), value: fmtMoneyCents(before.number('cost'), ccy)),
+              ])),
             ),
             KpiTile(
               key: const Key('kpi-trucks'),
@@ -112,6 +120,15 @@ class FuelHomeTab extends ConsumerWidget {
               color: Accents.red,
               caption: changeText(tr, reqChange) ?? '${fmtNum(req.number('requested'), decimals: 0)} ${tr('to approve')}',
               captionColor: changeColor(reqChange, goodWhenUp: false),
+              onTap: () => showActionSheet<void>(context, title: tr('Open requests'), builder: (_) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  InfoTile(label: tr('Open requests'), value: fmtNum(req.number('open'), decimals: 0)),
+                  SectionHeader(tr('Recent fuel requests'), count: openRequests.length),
+                  if (openRequests.isEmpty) Text(tr('No fuel requests yet.')),
+                  for (final request in openRequests) RecentRequestRow(request),
+                ],
+              )),
             ),
             KpiTile(
               key: const Key('kpi-prep'),
@@ -207,7 +224,7 @@ class _TrendCardState extends ConsumerState<_TrendCard> {
   @override
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
-    final value = ref.watch(fuelDashboardProvider((_days, ref.watch(fuelCurrencyProvider))));
+    final value = ref.watch(fuelDashboardProvider((_days, ref.watch(appCurrencyProvider))));
     final points = value.value?.obj('trend')?.list('points') ?? const <Json>[];
     return SectionCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -443,27 +460,4 @@ class QuickActions extends ConsumerWidget {
       ],
     );
   }
-}
-
-/// Currency for the Fuel figures, like the Currency box on the web Fuel
-/// Dashboard: the company's reporting currency, or TZS / USD at Finance's rates.
-Future<void> pickFuelCurrency(BuildContext context, WidgetRef ref, {required String shown}) async {
-  final tr = ref.read(trProvider);
-  final current = ref.read(fuelCurrencyProvider);
-  final picked = await showActionSheet<String>(
-    context,
-    title: tr('Show fuel money in'),
-    builder: (ctx) => Column(mainAxisSize: MainAxisSize.min, children: [
-      for (final (value, label) in [('', tr('Company currency')), ('TZS', 'TZS'), ('USD', 'USD')])
-        ListTile(
-          title: Text(label),
-          trailing: (current ?? '') == value ? const Icon(Iconsax.tick_circle) : null,
-          onTap: () => Navigator.of(ctx).pop(value),
-        ),
-      const SizedBox(height: 4),
-      Text(tr('Converted at Finance\'s rate on each fill\'s date.'), style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
-    ]),
-  );
-  if (picked == null) return;
-  ref.read(fuelCurrencyProvider.notifier).set(picked.isEmpty ? null : picked);
 }

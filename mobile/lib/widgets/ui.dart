@@ -94,6 +94,7 @@ class KpiTile extends StatelessWidget {
     this.captionColor,
     this.highlight = false,
     this.badge,
+    this.showValueDetails = true,
   });
   final String label;
   final num? value;
@@ -112,6 +113,7 @@ class KpiTile extends StatelessWidget {
 
   /// Short label in the corner of a highlighted tile ("Act now").
   final String? badge;
+  final bool showValueDetails;
 
   @override
   Widget build(BuildContext context) {
@@ -119,8 +121,21 @@ class KpiTile extends StatelessWidget {
     final brand = BrandColors.of(context);
     final fg = highlight ? brand.cardNumber : scheme.onSurface;
     final sub = highlight ? brand.onCard.withValues(alpha: .72) : scheme.onSurfaceVariant;
+    final amount = value;
+    final open = onTap ?? (!showValueDetails || amount == null ? null : () {
+      showActionSheet<void>(context, title: label, builder: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$prefix${fmtNum(amount, decimals: decimals)}$suffix', style: headingStyle(26, color: scheme.onSurface)),
+          if (caption != null) ...[
+            const SizedBox(height: 6),
+            Text(caption!, style: TextStyle(color: scheme.onSurfaceVariant)),
+          ],
+        ],
+      ));
+    });
     return Pressable(
-      onTap: onTap,
+      onTap: open,
       child: LayoutBuilder(
         builder: (context, box) {
           // Three-across tiles drop the icon row: number and label only.
@@ -153,7 +168,7 @@ class KpiTile extends StatelessWidget {
                             style: TextStyle(color: brand.cardIsLight ? Colors.white : AppTheme.ink, fontSize: 10.5, fontWeight: FontWeight.w800),
                           ),
                         )
-                      else if (onTap != null)
+                      else if (open != null)
                         Icon(Iconsax.arrow_right_3, size: 16, color: highlight ? brand.onCard.withValues(alpha: .7) : scheme.onSurfaceVariant),
                     ],
                   ),
@@ -173,12 +188,14 @@ class KpiTile extends StatelessWidget {
                         ),
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: sub),
-                ),
+                Row(children: [
+                  Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: sub))),
+                  if (dense && open != null) ...[
+                    const SizedBox(width: 4),
+                    Icon(Iconsax.arrow_right_3, size: 12, color: sub),
+                  ],
+                ]),
                 if (caption != null && !dense)
                   Text(
                     caption!,
@@ -492,11 +509,12 @@ class HeroAction extends StatelessWidget {
 /// A role's dashboard header: full-width Aurora with the greeting and the
 /// user's first name, the page name, its action buttons and stat chips.
 class GreetingHero extends ConsumerWidget {
-  const GreetingHero({super.key, required this.page, this.actions = const [], this.stat, this.statLabel, this.bottom, this.overlap, this.kicker, this.progress, this.actionLabel, this.onAction});
+  const GreetingHero({super.key, required this.page, this.actions = const [], this.scrollActions = false, this.stat, this.statLabel, this.bottom, this.overlap, this.kicker, this.progress, this.actionLabel, this.onAction});
 
   /// The dashboard's name, shown beside the greeting ("Good morning · Operations").
   final String page;
   final List<Widget> actions;
+  final bool scrollActions;
   final num? stat;
   final String? statLabel;
   final Widget? bottom;
@@ -514,11 +532,21 @@ class GreetingHero extends ConsumerWidget {
     return AuroraHero(
       caption: '${greeting(tr)} · $page',
       title: first.isEmpty ? page : first,
-      trailing: actions.isEmpty ? null : Row(mainAxisSize: MainAxisSize.min, children: actions),
+      trailing: actions.isEmpty || scrollActions ? null : Row(mainAxisSize: MainAxisSize.min, children: actions),
       stat: stat,
       statLabel: statLabel,
       bottom: bottom,
-      overlap: overlap,
+      overlap: scrollActions && actions.isNotEmpty
+          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SingleChildScrollView(
+                key: const Key('header-actions'),
+                scrollDirection: Axis.horizontal,
+                primary: false,
+                child: Row(children: actions),
+              ),
+              ?overlap,
+            ])
+          : overlap,
       kicker: kicker,
       progress: progress,
       actionLabel: actionLabel,
@@ -729,6 +757,7 @@ class SectionHeader extends StatelessWidget {
       child: Row(
         children: [
           Flexible(
+            fit: action == null ? FlexFit.loose : FlexFit.tight,
             child: Text(
               title,
               maxLines: 1,
@@ -747,7 +776,6 @@ class SectionHeader extends StatelessWidget {
               ),
             ),
           ],
-          const Spacer(),
           if (action != null)
             TextButton(
               onPressed: onAction,

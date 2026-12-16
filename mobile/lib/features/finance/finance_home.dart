@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 
+import '../../core/display_currency.dart';
 import '../../core/format.dart';
 import '../../core/i18n.dart';
 import '../../core/json.dart';
@@ -11,17 +12,20 @@ import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
 import '../approvals/chain_widgets.dart';
+import '../common/currency_setting.dart';
 import '../common/sync_status.dart';
 import '../fuel/fuel_boards.dart';
 import 'invoices_screen.dart';
 import 'journals_screen.dart';
 import 'finance_reports_screen.dart';
+import 'finance_reports_data.dart';
+import '../fuel/fuel_data.dart';
 import 'mileage_release.dart';
 
 /// GET /finance/dashboard — the web Financial Overview (month to date by
 /// default): KPIs plus the `attention` counts behind Requires Attention.
-const financeDashboardResource = Resource('/finance/dashboard', timeout: Duration(seconds: 90));
-final financeDashboardProvider = FutureProvider.autoDispose<Json>((ref) async => asJson(await loadResource(ref, financeDashboardResource)));
+Resource financeDashboardResource(String? currency) => Resource('/finance/dashboard', query: {'currency': ?currency});
+final financeDashboardProvider = FutureProvider.autoDispose<Json>((ref) async => asJson(await loadResource(ref, financeDashboardResource(ref.watch(appCurrencyProvider)))));
 
 /// Header button that opens the manual journals.
 class JournalsHeroAction extends ConsumerWidget {
@@ -57,10 +61,11 @@ class FinanceAttention extends ConsumerWidget {
     final toPost = canSeeJournals(session) ? ref.watch(journalsToPostProvider).value ?? 0 : 0;
     void push(Widget w) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
     final invoices = canSeeInvoices(session);
+    final books = canSeeBooks(session);
     final rows = <(IconData, String, Json?, Color?, VoidCallback?)>[
       if (canSeeJournals(session)) (Iconsax.book_1, tr('Journals to post'), {'count': toPost}, null, () => push(const JournalsScreen())),
       (Iconsax.document_text, tr('Outstanding customer invoices'), a?.obj('openInvoices'), null, invoices ? () => push(const InvoicesScreen()) : null),
-      (Iconsax.card, tr('Supplier payments due'), a?.obj('supplierPaymentsDue'), null, null),
+      (Iconsax.card, tr('Supplier payments due'), a?.obj('supplierPaymentsDue'), null, books ? () => push(const FinanceReportsScreen(initialTab: FinanceReportTab.statements, initialStatement: 'balance-sheet')) : null),
       (Iconsax.warning_2, tr('Overdue receivables'), a?.obj('overdueReceivables'), Accents.red, invoices ? () => push(const InvoicesScreen(initialView: 'OVERDUE')) : null),
       (Iconsax.receipt_minus, tr('Unreconciled transactions'), a?.obj('unreconciledTransactions'), null, null),
     ];
@@ -111,11 +116,15 @@ class FinanceDeskTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionProvider);
+    void open(Widget screen) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    final profitAndLoss = canSeeBooks(session) ? () => open(const FinanceReportsScreen(initialTab: FinanceReportTab.statements)) : null;
+    final balanceSheet = canSeeBooks(session) ? () => open(const FinanceReportsScreen(initialTab: FinanceReportTab.statements, initialStatement: 'balance-sheet')) : null;
     return Scaffold(
       body: AsyncBody<Json>(
         immersive: true,
         value: ref.watch(financeDashboardProvider),
-        resource: financeDashboardResource,
+        resource: financeDashboardResource(ref.watch(appCurrencyProvider)),
         provider: financeDashboardProvider,
         onRefresh: () async => ref.invalidate(financeDashboardProvider),
         builder: (d) {
@@ -126,7 +135,8 @@ class FinanceDeskTab extends ConsumerWidget {
           return AuroraListView(children: [
             GreetingHero(
               page: tr('Finance'),
-              actions: const [ReportsHeroAction(), InvoicesHeroAction(), JournalsHeroAction(), FuelHeroAction(), AlertsBell(onHero: true)],
+              scrollActions: true,
+              actions: const [CurrencyHeroAction(), ReportsHeroAction(), InvoicesHeroAction(), JournalsHeroAction(), FuelHeroAction(), AlertsBell(onHero: true)],
               bottom: Wrap(spacing: 8, runSpacing: 8, children: [
                 HeroStat(icon: Iconsax.calendar_1, text: tr('This month')),
                 HeroStat(icon: Iconsax.dollar_circle, text: ccy),
@@ -134,20 +144,20 @@ class FinanceDeskTab extends ConsumerWidget {
             ),
             const SizedBox(height: 14),
             KpiGrid(children: [
-              KpiTile(label: tr('Revenue'), value: k.number('revenue'), compact: true, prefix: '$ccy ', icon: Iconsax.money_recive, color: Accents.green),
-              KpiTile(label: tr('Operating cost'), value: k.number('operatingCost'), compact: true, prefix: '$ccy ', icon: Iconsax.money_send, color: Accents.amber),
-              KpiTile(label: tr('Gross profit'), value: k.number('contribution'), compact: true, prefix: '$ccy ', icon: Iconsax.trend_up, color: (k.number('contribution') ?? 0) < 0 ? Accents.red : Accents.green),
-              KpiTile(label: tr('Margin'), value: k.number('marginPct'), decimals: 1, suffix: '%', icon: Iconsax.percentage_circle, color: Accents.violet),
+              KpiTile(label: tr('Revenue'), value: k.number('revenue'), compact: true, prefix: '$ccy ', icon: Iconsax.money_recive, color: Accents.green, onTap: profitAndLoss),
+              KpiTile(label: tr('Operating cost'), value: k.number('operatingCost'), compact: true, prefix: '$ccy ', icon: Iconsax.money_send, color: Accents.amber, onTap: profitAndLoss),
+              KpiTile(label: tr('Gross profit'), value: k.number('contribution'), compact: true, prefix: '$ccy ', icon: Iconsax.trend_up, color: (k.number('contribution') ?? 0) < 0 ? Accents.red : Accents.green, onTap: profitAndLoss),
+              KpiTile(label: tr('Margin'), value: k.number('marginPct'), decimals: 1, suffix: '%', icon: Iconsax.percentage_circle, color: Accents.violet, onTap: profitAndLoss),
             ]).animateIn(i++),
             FinanceAttention(dashboard: d).animateIn(i++),
             // Loaded trucks waiting for Finance to release the driver's mileage.
             const MileageReleaseBanner(),
             SectionHeader(tr('Cash & money owed')),
             KpiGrid(children: [
-              KpiTile(label: tr('Receivable'), value: k.number('receivable'), compact: true, prefix: '$ccy ', icon: Iconsax.receive_square, color: Accents.blue),
-              KpiTile(label: tr('Payable'), value: k.number('payable'), compact: true, prefix: '$ccy ', icon: Iconsax.send_square, color: Accents.amber),
-              KpiTile(label: tr('Cash & bank'), value: k.number('cash'), compact: true, prefix: '$ccy ', icon: Iconsax.bank, color: Accents.teal),
-              KpiTile(label: tr('Fuel cost'), value: k.number('fuelCost'), compact: true, prefix: '$ccy ', icon: Iconsax.gas_station, color: Accents.violet),
+              KpiTile(label: tr('Receivable'), value: k.number('receivable'), compact: true, prefix: '$ccy ', icon: Iconsax.receive_square, color: Accents.blue, onTap: canSeeInvoices(session) ? () => open(const InvoicesScreen()) : balanceSheet),
+              KpiTile(label: tr('Payable'), value: k.number('payable'), compact: true, prefix: '$ccy ', icon: Iconsax.send_square, color: Accents.amber, onTap: balanceSheet),
+              KpiTile(label: tr('Cash & bank'), value: k.number('cash'), compact: true, prefix: '$ccy ', icon: Iconsax.bank, color: Accents.teal, onTap: canSeeBooks(session) ? () => open(const FinanceReportsScreen(initialTab: FinanceReportTab.statements, initialStatement: 'cash-flow')) : null),
+              KpiTile(label: tr('Fuel cost'), value: k.number('fuelCost'), compact: true, prefix: '$ccy ', icon: Iconsax.gas_station, color: Accents.violet, onTap: session.fuelFinance && session.moduleOn('fuel') ? () => open(const FuelHomeTab(standalone: true)) : null),
             ]).animateIn(i++),
           ]);
         },

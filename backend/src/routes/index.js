@@ -82,6 +82,9 @@ import * as files from '../controllers/filesController.js';
 import fleetRoutes, { fleetPublicRouter } from './fleet.js';
 import financeRoutes from './finance.js';
 import aiRoutes from './ai.js';
+import docCentreRoutes from './docCentre.js';
+import * as docCentre from '../controllers/docCentreController.js';
+import rateLimit from 'express-rate-limit';
 import approvalsRoutes from './approvals.js';
 import paymentRequestRoutes from './paymentRequests.js';
 import insuranceRoutes from './insurance.js';
@@ -111,6 +114,16 @@ publicRouter.get('/invoices/:token', financeReceivables.publicInvoicePdf);
 // The FleetOps Android app: what is available, and the APK itself (sidebar "Get the mobile app").
 publicRouter.get('/app/android', mobileApp.androidAppInfo);
 publicRouter.get('/app/android/apk', mobileApp.downloadAndroidApp);
+// Document Centre: anyone holding a signed document's code may check it is genuine.
+const verifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });
+publicRouter.get('/doc-verify/:code', verifyLimiter, docCentre.verify);
+publicRouter.post('/doc-verify/:code/check', verifyLimiter, docCentre.uploadDoc.single('file'), docCentre.verifyCopy);
+// Document Centre: someone outside the company signs by the link emailed to them.
+const signLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });
+publicRouter.get('/sign/:token', signLimiter, docCentre.externalInfo);
+publicRouter.get('/sign/:token/file', signLimiter, docCentre.externalFile);
+publicRouter.post('/sign/:token/code', signLimiter, docCentre.externalCode);
+publicRouter.post('/sign/:token', signLimiter, docCentre.externalAct);
 router.use('/public', publicRouter);
 
 /* Auth */
@@ -913,6 +926,7 @@ router.use('/fleet', fleetRoutes);
 // Financial Management & Trip Costing (the "finance" module).
 router.use('/finance', financeRoutes);
 router.use('/ai', aiRoutes);
+router.use('/doc-centre', docCentreRoutes);
 // Configurable approval chains (trip expenses) and each user's approvals inbox.
 router.use('/approvals', approvalsRoutes);
 router.use('/payment-requests', paymentRequestRoutes);

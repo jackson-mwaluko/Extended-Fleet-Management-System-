@@ -160,11 +160,14 @@ class _MyPurchaseRequestsScreenState extends ConsumerState<MyPurchaseRequestsScr
 
 /// Procurement's queue: every department's requests, for buyers and Stores.
 class PurchaseQueueScreen extends ConsumerStatefulWidget {
-  const PurchaseQueueScreen({super.key, this.asTab = false, this.initialFilter = 'open'});
+  const PurchaseQueueScreen({super.key, this.asTab = false, this.initialFilter = 'open', this.initialDepartment, this.category, this.valueSummary = false});
   final bool asTab;
 
   /// open, late, unassigned, done, all, or a stage (APPROVAL, SOURCING, DELIVERY, HANDOVER).
   final String initialFilter;
+  final String? initialDepartment;
+  final PurchaseCategory? category;
+  final bool valueSummary;
 
   @override
   ConsumerState<PurchaseQueueScreen> createState() => _PurchaseQueueScreenState();
@@ -172,6 +175,7 @@ class PurchaseQueueScreen extends ConsumerStatefulWidget {
 
 class _PurchaseQueueScreenState extends ConsumerState<PurchaseQueueScreen> {
   late String _filter = widget.initialFilter;
+  late String? _department = widget.initialDepartment;
 
   @override
   Widget build(BuildContext context) {
@@ -188,7 +192,13 @@ class _PurchaseQueueScreenState extends ConsumerState<PurchaseQueueScreen> {
         child: value.when(
           loading: () => const SkeletonList(),
           error: (e, _) => ErrorView(message: '$e', onRetry: refresh),
-          data: (rows) {
+          data: (queue) {
+            final department = _department;
+            final category = widget.category;
+            final rows = queue.where((row) =>
+                (!widget.valueSummary || purchaseInValueSummary(row)) &&
+                (department == null || purchaseDepartmentLabel(row) == department) &&
+                (category == null || purchaseCategory(row).key == category.key)).toList();
             final c = purchaseCounts(rows);
             final unassigned = rows.where((r) => purchaseOpen(r) && r.str('officerId') == null).length;
             final shown = rows.where((r) => switch (_filter) {
@@ -201,6 +211,20 @@ class _PurchaseQueueScreenState extends ConsumerState<PurchaseQueueScreen> {
                 }).toList();
             final stageFilter = const {'open', 'late', 'unassigned', 'done', 'all'}.contains(_filter) ? null : _filter;
             return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 40), children: [
+              if (category != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(tr(category.label), style: headingStyle(18, color: Theme.of(context).colorScheme.onSurface)),
+                ),
+              if (department != null)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: InputChip(
+                    avatar: const Icon(Iconsax.building_4, size: 16),
+                    label: Text(department),
+                    onDeleted: () => setState(() => _department = null),
+                  ),
+                ),
               FilterPills<String>(
                 options: [?stageFilter, 'open', 'late', 'unassigned', 'done', 'all'],
                 value: _filter,

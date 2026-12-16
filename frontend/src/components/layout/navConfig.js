@@ -1,3 +1,4 @@
+import HistoryEduIcon from '@mui/icons-material/HistoryEduOutlined';
 import TransactionsIcon from '@mui/icons-material/HistoryRounded';
 import AutorenewIcon from '@mui/icons-material/AutorenewOutlined';
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCartOutlined';
@@ -36,7 +37,6 @@ import ContentPasteSearchIcon from '@mui/icons-material/ContentPasteSearchOutlin
 import ManageAccountsIcon from '@mui/icons-material/ManageAccountsOutlined';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import BarChartIcon from '@mui/icons-material/BarChartOutlined';
-import NotificationsIcon from '@mui/icons-material/NotificationsOutlined';
 import BusinessIcon from '@mui/icons-material/BusinessOutlined';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweepOutlined';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesomeOutlined';
@@ -48,7 +48,6 @@ import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlin
 import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import StickyNote2Icon from '@mui/icons-material/StickyNote2Outlined';
-import ChatBubbleIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import BadgeIcon from '@mui/icons-material/BadgeOutlined';
 import PeopleAltIcon from '@mui/icons-material/PeopleAltOutlined';
 import PersonAddIcon from '@mui/icons-material/PersonAddAlt1Outlined';
@@ -125,6 +124,8 @@ export const NAV = [
       { label: 'My Assets', path: '/assets', icon: DevicesIcon, hideForStaff: true },
       { label: 'My Requests', path: '/requests', icon: InboxIcon, hideForStaff: true },
       { label: 'My Purchase Requests', path: '/procurement/requests', icon: ShoppingCartIcon, hideForRoles: ['DRIVER'] },
+      // Document Centre: signing requests, my signature, company stamps (managers).
+      { label: 'Document Centre', path: '/doc-centre', icon: HistoryEduIcon },
       // In-app HR self-service: shown only where the opt-in 'hr' module is on.
       // Here (not in HR & Payroll) so every role reaches its own leave, and line
       // managers reach approvals, whatever their sidebar focus.
@@ -141,11 +142,7 @@ export const NAV = [
       { label: 'Staff Loans', path: '/loans', icon: PaymentsIcon, exact: true, hrPerm: 'loan.self.apply' },
     ]},
     { section: 'Personal', items: [
-      { label: 'Chats', path: '/chat', icon: ChatBubbleIcon },
       { label: 'My Notes', path: '/notes', icon: StickyNote2Icon },
-      { label: 'Notifications', path: '/notifications', icon: NotificationsIcon },
-      // Everyone's own settings (text size, light/dark…); admin tabs appear inside for admins.
-      { label: 'Settings', path: '/settings', icon: SettingsOutlinedIcon },
     ]},
   ]},
 

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:printing/printing.dart';
 
+import '../../core/display_currency.dart';
 import '../../core/format.dart';
 import '../../core/i18n.dart';
 import '../../core/json.dart';
@@ -29,25 +30,30 @@ class ReportsHeroAction extends ConsumerWidget {
   }
 }
 
+enum FinanceReportTab { growth, routes, trucks, statements }
+
 /// Growth, route and truck profitability, and the financial statements.
 class FinanceReportsScreen extends ConsumerWidget {
-  const FinanceReportsScreen({super.key});
+  const FinanceReportsScreen({super.key, this.initialTab = FinanceReportTab.growth, this.initialStatement = 'profit-and-loss'});
+  final FinanceReportTab initialTab;
+  final String initialStatement;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
     final s = ref.watch(sessionProvider);
-    final tabs = <(String, IconData, Widget)>[
-      if (canSeeBooks(s)) (tr('Growth'), Iconsax.trend_up, const _GrowthTab()),
-      if (canSeeProfitability(s)) (tr('Routes'), Iconsax.routing, const _RankedTab(path: '/finance/routes', trucks: false)),
-      if (canSeeProfitability(s)) (tr('Trucks'), Iconsax.truck, const _RankedTab(path: '/finance/trucks', trucks: true)),
-      if (canSeeBooks(s)) (tr('Statements'), Iconsax.document_text, const _StatementsTab()),
+    final tabs = <(FinanceReportTab, String, IconData, Widget)>[
+      if (canSeeBooks(s)) (FinanceReportTab.growth, tr('Growth'), Iconsax.trend_up, const _GrowthTab()),
+      if (canSeeProfitability(s)) (FinanceReportTab.routes, tr('Routes'), Iconsax.routing, const _RankedTab(path: '/finance/routes', trucks: false)),
+      if (canSeeProfitability(s)) (FinanceReportTab.trucks, tr('Trucks'), Iconsax.truck, const _RankedTab(path: '/finance/trucks', trucks: true)),
+      if (canSeeBooks(s)) (FinanceReportTab.statements, tr('Statements'), Iconsax.document_text, _StatementsTab(initialKind: initialStatement)),
     ];
     if (tabs.isEmpty) {
       return Scaffold(appBar: AppBar(title: Text(tr('Profitability & statements'))), body: EmptyView(title: tr('Finance reports are not available for your account.'), icon: Iconsax.lock));
     }
     return DefaultTabController(
       length: tabs.length,
+      initialIndex: tabs.indexWhere((tab) => tab.$1 == initialTab).clamp(0, tabs.length - 1),
       child: Scaffold(
         appBar: AppBar(
           title: Text(tr('Profitability & statements')),
@@ -56,10 +62,10 @@ class FinanceReportsScreen extends ConsumerWidget {
             labelPadding: const EdgeInsets.symmetric(horizontal: 4),
             labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
             unselectedLabelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-            tabs: [for (final t in tabs) Tab(icon: Icon(t.$2, size: 18), iconMargin: const EdgeInsets.only(bottom: 2), child: FittedBox(fit: BoxFit.scaleDown, child: Text(t.$1, maxLines: 1)))],
+            tabs: [for (final t in tabs) Tab(icon: Icon(t.$3, size: 18), iconMargin: const EdgeInsets.only(bottom: 2), child: FittedBox(fit: BoxFit.scaleDown, child: Text(t.$2, maxLines: 1)))],
           ),
         ),
-        body: TabBarView(children: [for (final t in tabs) t.$3]),
+        body: TabBarView(children: [for (final t in tabs) t.$4]),
       ),
     );
   }
@@ -111,7 +117,7 @@ class _GrowthTab extends ConsumerWidget {
             if (g.trend.isNotEmpty) ...[
               SectionHeader(tr('Last 12 months')),
               SectionCard(
-                child: RevenueCostChart(rows: [
+                child: RevenueCostChart(revenueCurrency: ccy, costCurrency: ccy, rows: [
                   for (final m in g.trend) {'label': _shortMonth(m.str('month')), 'revenue': m.number('revenue') ?? 0, 'cost': m.number('costs') ?? 0},
                 ]),
               ).animateIn(i++),
@@ -226,11 +232,18 @@ class _RankedTab extends ConsumerStatefulWidget {
 }
 
 class _RankedTabState extends ConsumerState<_RankedTab> with AutomaticKeepAliveClientMixin {
+  final _search = TextEditingController();
   String _period = 'month';
   RankBy _rank = RankBy.profit;
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -240,7 +253,7 @@ class _RankedTabState extends ConsumerState<_RankedTab> with AutomaticKeepAliveC
     final q = (path: widget.path, from: p.fromIso, to: p.toIso);
     return AsyncBody<Json>(
       value: ref.watch(financeReportProvider(q)),
-      resource: reportResource(q),
+      resource: reportResource(q, ref.watch(appCurrencyProvider)),
       provider: financeReportProvider(q),
       skeletonHeader: false,
       onRefresh: () => ref.refresh(financeReportProvider(q).future),
@@ -248,7 +261,16 @@ class _RankedTabState extends ConsumerState<_RankedTab> with AutomaticKeepAliveC
         final ccy = d.str('currency') ?? 'TZS';
         final t = d.obj('totals') ?? const {};
         final prev = d.obj('previous') ?? const {};
-        final rows = rankRows(d.list('rows'), _rank);
+        final query = _search.text.trim().toLowerCase();
+        final searchFields = widget.trucks ? const ['registrationNumber'] : const ['label', 'key'];
+        final rankedRows = rankRows(d.list('rows'), _rank);
+        final rows = rankedRows.indexed.where((entry) {
+          if (query.isEmpty) return true;
+          return searchFields.any((field) => entry.$2.str(field)?.toLowerCase().contains(query) ?? false);
+        }).toList();
+        final emptyLabel = query.isNotEmpty
+            ? (widget.trucks ? 'No matching trucks' : 'No matching routes')
+            : (_rank == RankBy.loss ? 'Nothing is losing money in this period' : 'No trips with figures in this period');
         final margin = (t.number('revenue') ?? 0) == 0 ? null : ((t.number('contribution') ?? 0) / t.number('revenue')! * 1000).round() / 10;
         var i = 0;
         return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 120), children: [
@@ -275,21 +297,27 @@ class _RankedTabState extends ConsumerState<_RankedTab> with AutomaticKeepAliveC
             label: (r) => tr(switch (r) { RankBy.profit => 'Most profit', RankBy.margin => 'Best margin', RankBy.revenue => 'Most revenue', RankBy.loss => 'Losing money' }),
             onChanged: (r) => setState(() => _rank = r),
           ),
+          const SizedBox(height: 12),
+          SearchField(
+            controller: _search,
+            hint: tr(widget.trucks ? 'Search by truck registration' : 'Search routes'),
+            onChanged: (_) => setState(() {}),
+          ),
           SectionHeader(widget.trucks ? tr('Trucks') : tr('Routes'), count: rows.length),
           if (rows.isEmpty)
-            EmptyView(title: _rank == RankBy.loss ? tr('Nothing is losing money in this period') : tr('No trips with figures in this period'), icon: widget.trucks ? Iconsax.truck : Iconsax.routing),
-          for (var n = 0; n < rows.length; n++)
+            EmptyView(title: tr(emptyLabel), icon: widget.trucks ? Iconsax.truck : Iconsax.routing),
+          for (final (index, row) in rows)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: _ProfitRow(
-                rank: n + 1,
-                row: rows[n],
+                rank: index + 1,
+                row: row,
                 currency: ccy,
                 trucks: widget.trucks,
-                onTap: widget.trucks && rows[n].str('vehicleId') != null
-                    ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TruckStatementScreen(vehicleId: rows[n].str('vehicleId')!, title: rows[n].str('registrationNumber') ?? '', period: p)))
+                onTap: widget.trucks && row.str('vehicleId') != null
+                    ? () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TruckStatementScreen(vehicleId: row.str('vehicleId')!, title: row.str('registrationNumber') ?? '', period: p)))
                     : null,
-              ).animateIn(n < 12 ? i++ : i),
+              ).animateIn(i < 13 ? i++ : i),
             ),
         ]);
       },
@@ -379,7 +407,7 @@ class TruckStatementScreen extends ConsumerWidget {
       appBar: AppBar(title: Text(title)),
       body: AsyncBody<Json>(
         value: ref.watch(financeReportProvider(q)),
-        resource: reportResource(q),
+        resource: reportResource(q, ref.watch(appCurrencyProvider)),
         provider: financeReportProvider(q),
         skeletonHeader: false,
         onRefresh: () => ref.refresh(financeReportProvider(q).future),
@@ -400,7 +428,7 @@ class TruckStatementScreen extends ConsumerWidget {
             ]),
             if (months.length > 1) ...[
               SectionHeader(tr('Month by month')),
-              SectionCard(child: RevenueCostChart(rows: [for (final m in months) {'label': _shortMonth(m.str('month')), 'revenue': m.number('revenue') ?? 0, 'cost': m.number('cost') ?? 0}])),
+              SectionCard(child: RevenueCostChart(revenueCurrency: ccy, costCurrency: ccy, rows: [for (final m in months) {'label': _shortMonth(m.str('month')), 'revenue': m.number('revenue') ?? 0, 'cost': m.number('cost') ?? 0}])),
             ],
             if (months.isNotEmpty) ...[
               SectionHeader(tr('Profit by month')),
@@ -432,14 +460,15 @@ class TruckStatementScreen extends ConsumerWidget {
 /* ── Statements ─────────────────────────────────────────────────────────── */
 
 class _StatementsTab extends ConsumerStatefulWidget {
-  const _StatementsTab();
+  const _StatementsTab({required this.initialKind});
+  final String initialKind;
 
   @override
   ConsumerState<_StatementsTab> createState() => _StatementsTabState();
 }
 
 class _StatementsTabState extends ConsumerState<_StatementsTab> with AutomaticKeepAliveClientMixin {
-  String _kind = 'profit-and-loss';
+  late String _kind = widget.initialKind;
   String _period = 'month';
   bool _busy = false;
 
@@ -451,7 +480,12 @@ class _StatementsTabState extends ConsumerState<_StatementsTab> with AutomaticKe
     final name = '$_kind-${p.toIso}.pdf';
     setState(() => _busy = true);
     try {
-      final bytes = await ref.read(apiProvider).getBytes('/finance/statements/$_kind', query: {'from': p.fromIso, 'to': p.toIso, 'format': 'pdf'});
+      final bytes = await ref.read(apiProvider).getBytes('/finance/statements/$_kind', query: {
+        'from': p.fromIso,
+        'to': p.toIso,
+        'format': 'pdf',
+        'currency': ?ref.read(appCurrencyProvider),
+      });
       if (share) {
         await Printing.sharePdf(bytes: bytes, filename: name);
       } else {
@@ -473,7 +507,7 @@ class _StatementsTabState extends ConsumerState<_StatementsTab> with AutomaticKe
     final q = (path: '/finance/statements/$_kind', from: p.fromIso, to: p.toIso);
     return AsyncBody<Json>(
       value: ref.watch(financeReportProvider(q)),
-      resource: reportResource(q),
+      resource: reportResource(q, ref.watch(appCurrencyProvider)),
       provider: financeReportProvider(q),
       skeletonHeader: false,
       onRefresh: () => ref.refresh(financeReportProvider(q).future),

@@ -237,6 +237,8 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
     final on = s?['enabled'] == true;
     final limit = s?.number('dailyLimit');
     final used = s?.number('usedToday') ?? 0;
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final quickQuestions = s?.list('quickQuestions') ?? const [];
     return Scaffold(
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -292,63 +294,197 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                 decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(12)),
                 child: Text(_error!, style: TextStyle(color: scheme.onErrorContainer)),
               ),
-            // Quick questions stay one tap away during a conversation: answered by FleetOps, free.
-            if (_messages.isNotEmpty && (s?['quickQuestions'] as List? ?? const []).isNotEmpty)
-              SizedBox(
-                height: 40,
-                child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
-                  const Padding(padding: EdgeInsets.only(right: 6), child: Icon(Iconsax.flash_1, size: 16, color: Accents.green)),
-                  for (final q in (s!['quickQuestions'] as List).whereType<Map>())
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ActionChip(
-                        key: Key('quick-${q['id']}'),
-                        label: Text('${q['question']}', style: const TextStyle(fontSize: 12)),
-                        onPressed: _busy ? null : () => _ask('${q['question']}', false, '${q['id']}'),
-                      ),
-                    ),
-                ]),
+            if (!keyboardVisible && _messages.isNotEmpty && quickQuestions.isNotEmpty)
+              _QuickQuestions(
+                questions: quickQuestions,
+                onAsk: _busy ? null : (q, id) => _ask(q, false, id),
               ),
-            if (_files.isNotEmpty)
-              SizedBox(
-                height: 44,
-                child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
-                  for (final f in List.of(_files))
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: InputChip(
-                        avatar: Icon(f.isImage ? Iconsax.gallery : Iconsax.document, size: 16),
-                        label: Text(f.name, overflow: TextOverflow.ellipsis),
-                        onDeleted: _busy ? null : () => setState(() => _files.remove(f)),
-                      ),
-                    ),
-                ]),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                IconButton(tooltip: tr('Attach'), onPressed: _busy || _files.length >= aiMaxFiles ? null : _attach, icon: const Icon(Iconsax.paperclip_2)),
-                Expanded(
-                  child: TextField(
-                    key: const Key('ai-question'),
-                    controller: _question,
-                    minLines: 1,
-                    maxLines: 5,
-                    maxLength: 1500,
-                    textInputAction: TextInputAction.newline,
-                    decoration: InputDecoration(
-                      hintText: tr('Ask about your data'),
-                      counterText: '',
-                      helperText: limit == null ? null : '${used.toInt()} ${tr('of')} ${limit.toInt()} ${tr('questions today')}',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                IconButton.filled(key: const Key('ai-send'), tooltip: tr('Send'), onPressed: _busy ? null : () => _ask(), icon: const Icon(Iconsax.send_1)),
-              ]),
+            _AiComposer(
+              controller: _question,
+              files: _files,
+              busy: _busy,
+              keyboardVisible: keyboardVisible,
+              usage: limit == null ? null : '${used.toInt()} ${tr('of')} ${limit.toInt()} ${tr('questions today')}',
+              onAttach: _attach,
+              onRemoveFile: (file) => setState(() => _files.remove(file)),
+              onSend: () => _ask(),
             ),
           ],
         ]),
+      ),
+    );
+  }
+}
+
+class _QuickQuestions extends StatelessWidget {
+  const _QuickQuestions({required this.questions, required this.onAsk});
+  final List<Json> questions;
+  final void Function(String, String)? onAsk;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return SizedBox(
+      height: 44,
+      child: LayoutBuilder(builder: (context, constraints) {
+        return ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: questions.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
+            final question = questions[index];
+            final id = '${question['id']}';
+            final label = '${question['question']}';
+            return Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth * .8),
+                child: ActionChip(
+                  key: Key('quick-$id'),
+                  avatar: const Icon(Iconsax.flash_1, size: 14, color: Accents.green),
+                  label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  labelStyle: theme.textTheme.labelMedium,
+                  tooltip: label,
+                  backgroundColor: scheme.surface,
+                  side: BorderSide(color: scheme.outlineVariant),
+                  shape: const StadiumBorder(),
+                  onPressed: onAsk == null ? null : () => onAsk!(label, id),
+                ),
+              ),
+            );
+          },
+        );
+      }),
+    );
+  }
+}
+
+class _AiComposer extends ConsumerWidget {
+  const _AiComposer({
+    required this.controller,
+    required this.files,
+    required this.busy,
+    required this.keyboardVisible,
+    required this.usage,
+    required this.onAttach,
+    required this.onRemoveFile,
+    required this.onSend,
+  });
+
+  final TextEditingController controller;
+  final List<AiFile> files;
+  final bool busy;
+  final bool keyboardVisible;
+  final String? usage;
+  final VoidCallback onAttach;
+  final ValueChanged<AiFile> onRemoveFile;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final brand = BrandColors.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 6, 16, keyboardVisible ? 6 : 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Material(
+            key: const Key('ai-composer'),
+            color: scheme.surfaceContainerHigh,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+              side: BorderSide(color: scheme.outlineVariant),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Column(children: [
+                if (files.isNotEmpty) ...[
+                  SizedBox(
+                    height: 44,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      itemCount: files.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 6),
+                      itemBuilder: (_, i) {
+                        final file = files[i];
+                        return Center(
+                          child: InputChip(
+                            avatar: Icon(file.isImage ? Iconsax.gallery : Iconsax.document, size: 16),
+                            label: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 136),
+                              child: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ),
+                            onDeleted: busy ? null : () => onRemoveFile(file),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const Divider(height: 8, indent: 6, endIndent: 6),
+                ],
+                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  IconButton(
+                    tooltip: tr('Attach'),
+                    style: IconButton.styleFrom(foregroundColor: scheme.onSurfaceVariant, minimumSize: const Size.square(44)),
+                    onPressed: busy || files.length >= aiMaxFiles ? null : onAttach,
+                    icon: const Icon(Iconsax.paperclip_2, size: 20),
+                  ),
+                  Expanded(
+                    child: TextField(
+                      key: const Key('ai-question'),
+                      controller: controller,
+                      minLines: 1,
+                      maxLines: keyboardVisible ? 3 : 5,
+                      maxLength: 1500,
+                      textCapitalization: TextCapitalization.sentences,
+                      textInputAction: TextInputAction.newline,
+                      style: theme.textTheme.bodyMedium?.copyWith(height: 1.35),
+                      decoration: InputDecoration(
+                        hintText: tr('Ask about your data'),
+                        hintMaxLines: 1,
+                        counterText: '',
+                        filled: false,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 13),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                      ),
+                    ),
+                  ),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: controller,
+                    builder: (context, value, _) => IconButton.filled(
+                      key: const Key('ai-send'),
+                      tooltip: tr('Send'),
+                      style: IconButton.styleFrom(
+                        backgroundColor: brand.accent,
+                        foregroundColor: AppTheme.ink,
+                        disabledBackgroundColor: scheme.onSurface.withValues(alpha: .08),
+                        minimumSize: const Size.square(44),
+                      ),
+                      onPressed: !busy && (value.text.trim().isNotEmpty || files.isNotEmpty) ? onSend : null,
+                      icon: busy
+                          ? const SizedBox.square(dimension: 17, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Iconsax.send_1, size: 20),
+                    ),
+                  ),
+                ]),
+              ]),
+            ),
+          ),
+          if (usage case final text?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+              child: Text(text, style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
+            ),
+        ],
       ),
     );
   }

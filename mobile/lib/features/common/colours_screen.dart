@@ -291,8 +291,8 @@ class _Preview extends ConsumerWidget {
       ),
       const SizedBox(height: 10),
       KpiGrid(columns: 2, height: 120, children: [
-        KpiTile(label: tr('No refuel plan'), value: 22, icon: Iconsax.gas_station, color: Accents.amber, highlight: true, badge: tr('Act now')),
-        KpiTile(label: tr('Approvals'), value: 3, icon: Iconsax.task_square, color: Accents.violet),
+        KpiTile(label: tr('No refuel plan'), value: 22, icon: Iconsax.gas_station, color: Accents.amber, highlight: true, badge: tr('Act now'), showValueDetails: false),
+        KpiTile(label: tr('Approvals'), value: 3, icon: Iconsax.task_square, color: Accents.violet, showValueDetails: false),
       ]),
       const SizedBox(height: 12),
       Row(children: [

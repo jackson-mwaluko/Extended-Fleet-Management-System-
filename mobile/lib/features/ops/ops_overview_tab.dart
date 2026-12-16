@@ -16,6 +16,7 @@ import '../compliance/compliance_data.dart';
 import '../compliance/compliance_home_tab.dart';
 import '../issues/issues_tab.dart';
 import 'fleet_status_board.dart';
+import 'approvals_tab.dart';
 import 'handover_screen.dart';
 import 'logbook_screen.dart';
 import 'ops_data.dart';
@@ -46,6 +47,8 @@ class OpsOverviewTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
+    final canSeeTrips = ref.watch(sessionProvider).can('fleet.trip.view');
+    void openTrips(TripFilter filter) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TripsTab(initialFilter: filter)));
     final tower = ref.watch(controlTowerProvider).value;
     final brief = ref.watch(morningBriefProvider).value;
     final pendingApprovals = ref.watch(approvalsCountProvider);
@@ -91,7 +94,13 @@ class OpsOverviewTab extends ConsumerWidget {
                 title: '$pendingApprovals ${tr('approvals waiting')}',
                 subtitle: tr('Trips, fuel, expenses, fines and delay explanations'),
                 trailing: Icon(Iconsax.arrow_right_3, color: Theme.of(context).colorScheme.outline),
-                onTap: onOpenApprovals ?? () => RoleShell.goTo(context, tr('Approvals')),
+                onTap: onOpenApprovals ?? () {
+                  if (RoleShell.hasTab(context, (tab) => tab.label == tr('Approvals'))) {
+                    RoleShell.goTo(context, tr('Approvals'));
+                  } else {
+                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ApprovalsTab()));
+                  }
+                },
               ).animateIn(i++),
             ],
             const SizedBox(height: 14),
@@ -108,8 +117,8 @@ class OpsOverviewTab extends ConsumerWidget {
             ],
             SectionHeader(tr('Trips & drivers')),
             KpiGrid(children: [
-              KpiTile(label: tr('Delayed trips'), value: t.number('delayed'), icon: Iconsax.timer_1, color: Accents.red),
-              KpiTile(label: tr('Offers pending'), value: t.number('offered'), icon: Iconsax.send_2, color: Accents.violet),
+              KpiTile(label: tr('Delayed trips'), value: t.number('delayed'), icon: Iconsax.timer_1, color: Accents.red, onTap: canSeeTrips ? () => openTrips(TripFilter.delayed) : null),
+              KpiTile(label: tr('Offers pending'), value: t.number('offered'), icon: Iconsax.send_2, color: Accents.violet, onTap: canSeeTrips ? () => openTrips(TripFilter.offered) : null),
               KpiTile(
                 label: tr('Drivers on trip'),
                 value: fleet == null ? null : driversOnTrip,
@@ -118,7 +127,7 @@ class OpsOverviewTab extends ConsumerWidget {
                 caption: tr('On open trips'),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DriversScreen())),
               ),
-              KpiTile(label: tr('Completed trips'), value: t.number('completed'), icon: Iconsax.tick_square, color: Accents.green),
+              KpiTile(label: tr('Completed trips'), value: t.number('completed'), icon: Iconsax.tick_square, color: Accents.green, onTap: canSeeTrips ? () => openTrips(TripFilter.completed) : null),
             ]),
             if ((a.number('emergenciesNew') ?? 0) > 0 || (a.number('safetyBlocked') ?? 0) > 0 || (a.number('expiringDocs') ?? 0) > 0) ...[
               SectionHeader(tr('Alerts')),

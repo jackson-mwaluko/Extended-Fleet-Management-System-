@@ -13,6 +13,7 @@ import '../common/sync_status.dart';
 import '../leave/leave_data.dart';
 import '../shell/role_shell.dart';
 import 'hr_data.dart';
+import 'hr_people_tab.dart';
 
 /// HR Manager home (GET /hr/dashboard), the phone version of the web HR
 /// dashboard: headcount, who is on duty / on leave / absent today, the
@@ -59,6 +60,14 @@ class _HrBody extends ConsumerWidget {
     var i = 0;
 
     String pct(String key) => '${fmtNum(today.number(key) ?? 0, decimals: 1)}% ${tr('of workforce')}';
+    void attendance() => showActionSheet<void>(context, title: tr('Attendance today'), builder: (_) => _AttendanceMix(today: today));
+    void people() {
+      if (RoleShell.hasTab(context, (tab) => tab.label == tr('People'))) {
+        RoleShell.goTo(context, tr('People'));
+      } else {
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HrPeopleTab()));
+      }
+    }
 
     return AuroraListView(children: [
       GreetingHero(
@@ -80,11 +89,11 @@ class _HrBody extends ConsumerWidget {
           icon: Iconsax.people,
           color: Accents.violet,
           caption: '${tr('Drivers')} ${fmtNum(headcount.number('drivers') ?? 0, decimals: 0)} · ${tr('Staff')} ${fmtNum(headcount.number('staff') ?? 0, decimals: 0)}',
-          onTap: session.hrPeople ? () => RoleShell.goTo(context, tr('People')) : null,
+          onTap: session.hrPeople ? people : null,
         ),
-        KpiTile(label: tr('On duty today'), value: today.number('present') ?? 0, icon: Iconsax.user_tick, color: Accents.green, caption: pct('presentPct')),
-        KpiTile(label: tr('On leave'), value: today.number('onLeave') ?? 0, icon: Iconsax.sun_1, color: Accents.amber, caption: pct('onLeavePct')),
-        KpiTile(label: tr('Absent'), value: today.number('absent') ?? 0, icon: Iconsax.user_minus, color: Accents.red, caption: pct('absentPct')),
+        KpiTile(label: tr('On duty today'), value: today.number('present') ?? 0, icon: Iconsax.user_tick, color: Accents.green, caption: pct('presentPct'), onTap: attendance),
+        KpiTile(label: tr('On leave'), value: today.number('onLeave') ?? 0, icon: Iconsax.sun_1, color: Accents.amber, caption: pct('onLeavePct'), onTap: attendance),
+        KpiTile(label: tr('Absent'), value: today.number('absent') ?? 0, icon: Iconsax.user_minus, color: Accents.red, caption: pct('absentPct'), onTap: attendance),
       ]),
       SectionHeader(tr('Attendance today')),
       _AttendanceMix(today: today).animateIn(i++),

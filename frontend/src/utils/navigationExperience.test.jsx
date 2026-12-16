@@ -94,8 +94,8 @@ describe('driver workspace role matrix', () => {
     const { result } = renderHook(() => useNavigationExperience());
     const workspace = result.current.filteredNav.find((entry) => entry.group === 'My Workspace');
     const paths = workspace.children.flatMap((section) => section.items.map((item) => item.path));
-    expect(paths).toEqual(['/', '/my-desk', '/fleet/driver/trip-history', '/report', '/issues/my', '/assets', '/requests', '/chat', '/notes', '/notifications', '/settings']);
-    for (const path of paths) {
+    expect(paths).toEqual(['/', '/my-desk', '/fleet/driver/trip-history', '/report', '/issues/my', '/assets', '/requests', '/doc-centre', '/notes']);
+    for (const path of [...paths, '/chat', '/notifications', '/settings']) {
       expect(pathBlockedByModulePolicy({ path, user, moduleVisibility: {} })).toBe(false);
     }
   });

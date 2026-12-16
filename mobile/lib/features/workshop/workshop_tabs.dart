@@ -23,6 +23,9 @@ class WorkshopOverviewTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
+    void jobs({String stage = 'ALL', WorkshopJobAlert? alert}) => Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => WorkshopJobsTab(initialStage: stage, alert: alert)),
+    );
     return Scaffold(
       body: AsyncBody<Json>(
         immersive: true,
@@ -50,10 +53,10 @@ class WorkshopOverviewTab extends ConsumerWidget {
             ),
             const SizedBox(height: 14),
             KpiGrid(children: [
-              KpiTile(label: tr('Safety critical'), value: alerts.number('safetyCriticalOpen'), icon: Iconsax.danger, color: Accents.red),
-              KpiTile(label: tr('Grounded trucks'), value: alerts.number('grounded'), icon: Iconsax.truck_remove, color: Accents.red),
-              KpiTile(label: tr('Waiting for parts'), value: alerts.number('waitingParts'), icon: Iconsax.box_time, color: Accents.amber),
-              KpiTile(label: tr('Awaiting release'), value: alerts.number('awaitingRelease'), icon: Iconsax.tick_square, color: Accents.green),
+              KpiTile(label: tr('Safety critical'), value: alerts.number('safetyCriticalOpen'), icon: Iconsax.danger, color: Accents.red, onTap: () => jobs(alert: WorkshopJobAlert.critical)),
+              KpiTile(label: tr('Grounded trucks'), value: alerts.number('grounded'), icon: Iconsax.truck_remove, color: Accents.red, onTap: () => jobs(alert: WorkshopJobAlert.grounded)),
+              KpiTile(label: tr('Waiting for parts'), value: alerts.number('waitingParts'), icon: Iconsax.box_time, color: Accents.amber, onTap: () => jobs(stage: 'WAITING_FOR_PARTS')),
+              KpiTile(label: tr('Awaiting release'), value: alerts.number('awaitingRelease'), icon: Iconsax.tick_square, color: Accents.green, onTap: () => jobs(alert: WorkshopJobAlert.release)),
               KpiTile(label: tr('Service overdue'), value: maintenance.number('overdue'), icon: Iconsax.calendar_remove, color: Accents.violet),
               KpiTile(label: tr('Service due soon'), value: maintenance.number('dueSoon') ?? maintenance.number('due'), icon: Iconsax.calendar_1, color: Accents.teal),
             ]),
@@ -104,25 +107,35 @@ class WorkshopOverviewTab extends ConsumerWidget {
   }
 }
 
+enum WorkshopJobAlert { critical, grounded, release }
+
 /// Job cards (GET /workshop/queue) filtered by stage, plus reports waiting
 /// to become jobs.
 class WorkshopJobsTab extends ConsumerStatefulWidget {
-  const WorkshopJobsTab({super.key});
+  const WorkshopJobsTab({super.key, this.initialStage = 'ALL', this.alert});
+  final String initialStage;
+  final WorkshopJobAlert? alert;
 
   @override
   ConsumerState<WorkshopJobsTab> createState() => _WorkshopJobsTabState();
 }
 
 class _WorkshopJobsTabState extends ConsumerState<WorkshopJobsTab> {
-  String _stage = 'ALL';
+  late String _stage = widget.initialStage;
   String _query = '';
 
   @override
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
+    final alert = widget.alert;
     final canReport = breakdownRoles.contains(ref.watch(sessionProvider).role);
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Job cards'))),
+      appBar: AppBar(title: Text(tr(switch (alert) {
+        WorkshopJobAlert.critical => 'Safety critical',
+        WorkshopJobAlert.grounded => 'Grounded trucks',
+        WorkshopJobAlert.release => 'Awaiting release',
+        null => 'Job cards',
+      }))),
       floatingActionButton: canReport
           ? FloatingActionButton.extended(
               onPressed: () => showActionSheet<void>(context, title: tr('Report a breakdown'), builder: (_) => const BreakdownSheet()),
@@ -137,13 +150,18 @@ class _WorkshopJobsTabState extends ConsumerState<WorkshopJobsTab> {
         skeletonHeader: false,
         onRefresh: () => ref.refresh(workshopQueueProvider.future).then((_) {}),
         builder: (queue) {
-          final jobs = queue.list('jobs');
-          final pending = queue.list('pending');
+          final jobs = queue.list('jobs').where((job) => switch (alert) {
+            WorkshopJobAlert.critical => job.flag('safetyCritical') && job.str('status') != 'RELEASED',
+            WorkshopJobAlert.grounded => job.str('operationalImpact') == 'GROUNDED' && job.str('status') != 'RELEASED',
+            WorkshopJobAlert.release => const {'COMPLETED', 'TESTING'}.contains(job.str('status')),
+            null => true,
+          }).toList();
+          final pending = alert == null ? queue.list('pending') : const <Json>[];
           final counts = <String, int>{'ALL': jobs.length};
           for (final j in jobs) {
             counts[j.str('status') ?? ''] = (counts[j.str('status') ?? ''] ?? 0) + 1;
           }
-          final stages = ['ALL', ...jobStages.where(counts.containsKey)];
+          final stages = ['ALL', ...jobStages.where((stage) => counts.containsKey(stage) || stage == _stage)];
           final q = _query.toLowerCase();
           final visible = jobs.where((j) {
             if (_stage != 'ALL' && j.str('status') != _stage) return false;

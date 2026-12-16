@@ -53,7 +53,8 @@ describe('consolidated navigation', () => {
   it('keeps self-service in My Workspace and Fleet in one collapsible group', () => {
     const workspace = NAV.find((entry) => entry.group === 'My Workspace');
     const workspaceLabels = workspace.children.flatMap((section) => section.items).map((item) => item.label);
-    expect(workspaceLabels).toEqual(expect.arrayContaining(['My Dashboard', 'Report an Issue', 'My Reported Issues']));
+    expect(workspaceLabels).toEqual(expect.arrayContaining(['My Dashboard', 'Report an Issue', 'My Reported Issues', 'My Notes']));
+    for (const label of ['Chats', 'Notifications', 'Settings']) expect(workspaceLabels).not.toContain(label);
     // Own payslips, advances and loans are self-service (the 'hr' module still gates them).
     expect(workspaceLabels).toEqual(expect.arrayContaining(['My Payslips', 'Salary Advances', 'Staff Loans']));
     expect(workspaceLabels.some((label) => /payroll run|salary structure/i.test(label))).toBe(false);
@@ -112,9 +113,7 @@ describe('consolidated navigation', () => {
       .toEqual(expect.arrayContaining(['Audit and Compliance', 'Activity Log', 'Fleet Data Quality', 'Users and Roles', 'Companies', 'Approval Chains']));
     const governed = items.filter((item) => item.module === 'governance').map((item) => item.path);
     expect(governed).toEqual(['/users', '/companies', '/audits', '/activity']);
-    // Settings is everyone's (text size, appearance), so it lives in My Workspace.
-    const workspace = NAV.find((entry) => entry.group === 'My Workspace');
-    expect(flattenNavItems(workspace.children.flatMap((section) => section.items)).map((item) => item.label)).toContain('Settings');
+    expect(settings.children[0].items).toContainEqual(expect.objectContaining({ label: 'General & Appearance', path: '/settings' }));
   });
 
   it('organizes large departments into scannable route categories', () => {

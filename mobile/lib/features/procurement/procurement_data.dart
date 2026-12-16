@@ -66,6 +66,55 @@ const purchaseStageLabels = {
 };
 const _openStages = {'APPROVAL', 'SOURCING', 'DELIVERY', 'HANDOVER'};
 bool purchaseOpen(Json r) => _openStages.contains(r.obj('tracker')?.str('stage'));
+String purchaseDepartmentLabel(Json row) => row.str('departmentLabel') ?? '—';
+
+typedef PurchaseCategory = ({String key, String label});
+
+PurchaseCategory purchaseCategory(Json row) {
+  final code = row.str('category');
+  final label = row.str('categoryLabel') ?? code ?? 'Uncategorised';
+  return (key: code ?? label, label: label);
+}
+
+bool purchaseInValueSummary(Json row) => purchaseOpen(row) || row.obj('tracker')?.str('stage') == 'DONE';
+
+class ProcurementValueTotals {
+  const ProcurementValueTotals({required this.requestCount, required this.estimated, required this.ordered});
+
+  final int requestCount;
+  final Map<String, num> estimated;
+  final Map<String, num> ordered;
+}
+
+/// Totals cover open and finished requests in the queue, per currency.
+ProcurementValueTotals procurementValueTotals(Iterable<Json> rows) {
+  final estimateCents = <String, int>{};
+  final orderCents = <String, int>{};
+  final seenOrders = <String>{};
+  var requestCount = 0;
+
+  void addAmount(Map<String, int> total, num? amount, String? currency) {
+    if (amount == null || !amount.isFinite || currency == null || currency.trim().isEmpty) return;
+    final code = currency.trim().toUpperCase();
+    final cents = (amount * 100).round();
+    total.update(code, (current) => current + cents, ifAbsent: () => cents);
+  }
+
+  for (final row in rows.where(purchaseInValueSummary)) {
+    requestCount++;
+    addAmount(estimateCents, row.number('estimatedTotal'), row.str('currency'));
+    for (final order in row.list('orders')) {
+      final id = order.str('id');
+      if (id == null || order.str('status') == 'CANCELLED' || !seenOrders.add(id)) continue;
+      addAmount(orderCents, order.number('total'), order.str('currency'));
+    }
+  }
+
+  Map<String, num> amounts(Map<String, int> cents) => {
+    for (final code in cents.keys.toList()..sort()) code: cents[code]! / 100,
+  };
+  return ProcurementValueTotals(requestCount: requestCount, estimated: amounts(estimateCents), ordered: amounts(orderCents));
+}
 
 /// Who has the next step.
 const purchaseWho = {
@@ -143,6 +192,25 @@ final openOrdersProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   ref.watch(actingCompanyProvider);
   return asJsonList(await ref.watch(apiProvider).get('/stores/purchase-orders', query: {'status': 'OPEN'}, cache: false));
 });
+
+/// The recent order register includes received and cancelled orders as well.
+final purchaseOrdersProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
+  ref.watch(actingCompanyProvider);
+  return asJsonList(await ref.watch(apiProvider).get('/stores/purchase-orders', cache: false));
+});
+
+final procurementSuppliersProvider = FutureProvider.autoDispose<Json>((ref) async {
+  ref.watch(actingCompanyProvider);
+  return asJson(await ref.watch(apiProvider).get('/stores/suppliers', cache: false));
+});
+
+bool purchaseOrderOpen(Json order) => const {'ISSUED', 'PARTIALLY_RECEIVED'}.contains(order.str('status'));
+
+/// Mirrors the number printed by the server's LPO template.
+String purchaseOrderNumber(Json order, {bool local = false}) {
+  final number = order.str('number') ?? '';
+  return local && number.startsWith('PO-') ? 'LPO-${number.substring(3)}' : number;
+}
 
 /// One order: its lines (with what is still due) and the goods received on it.
 final purchaseOrderProvider = FutureProvider.autoDispose.family<Json, String>((ref, id) async {
@@ -232,7 +300,7 @@ ProcurementSummary procurementSummary(List<Json> rows) {
     byStage[stage!] = byStage[stage]! + 1;
     if (t?['delayed'] == true) late++;
     if (r.str('officerId') == null) unassigned++;
-    final dept = r.str('departmentLabel') ?? '—';
+    final dept = purchaseDepartmentLabel(r);
     departments[dept] = (departments[dept] ?? 0) + 1;
     final cur = r.str('currency') ?? 'TZS';
     values[cur] = (values[cur] ?? 0) + (r.number('estimatedTotal') ?? 0).toDouble();

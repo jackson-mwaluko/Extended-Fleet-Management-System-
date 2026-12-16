@@ -30,7 +30,7 @@ export const ICT_PURCHASE_ROLES = ['ICT_ADMIN', 'ICT_TECHNICIAN'];
 const ictScope = (req) => req.purchaseScope === 'ICT' || ICT_PURCHASE_ROLES.includes(req.user.role);
 const prCategoryWhere = (req) => (ictScope(req) ? { category: 'ICT' } : { category: { not: 'ICT' } });
 const poCategoryWhere = (req) => (ictScope(req) ? { requisition: { category: 'ICT' } } : { OR: [{ requisitionId: null }, { requisition: { category: { not: 'ICT' } } }] });
-function inPurchaseScope(req, category, what) {
+export function inPurchaseScope(req, category, what) {
   if (ictScope(req) !== (category === 'ICT')) throw ApiError.notFound(`${what} not found`);
 }
 async function writeCompany(req) {
@@ -43,7 +43,7 @@ async function keeperOf(user, companyId = null) {
   const rows = await prisma.storeWarehouse.findMany({ where: { keeperId: user.id, isActive: true, ...(companyId ? { companyId } : {}) }, select: { id: true } }).catch(() => []);
   return new Set(rows.map((r) => r.id));
 }
-async function assertView(req) {
+export async function assertView(req) {
   if (STORES_VIEW_ROLES.includes(req.user.role) || ICT_PURCHASE_ROLES.includes(req.user.role)) return;
   if ((await keeperOf(req.user)).size) return;
   throw ApiError.forbidden('Procurement is for Workshop, store keepers, Finance and managers');
@@ -60,7 +60,7 @@ async function assertBuyer(req, companyId, warehouseId = null, category = null) 
   if (category !== 'ICT' && warehouseId && (await keeperOf(req.user, companyId)).has(warehouseId)) return;
   throw ApiError.forbidden(category === 'ICT' ? 'Only an ICT Admin can do this' : 'Only a Workshop Manager (or the store keeper, for their store) can do this');
 }
-async function inScope(req, row, what) {
+export async function inScope(req, row, what) {
   if (!row) throw ApiError.notFound(`${what} not found`);
   if (!(await canAccessCompany(req.user, row.companyId))) throw ApiError.notFound(`${what} not found`);
   return row;

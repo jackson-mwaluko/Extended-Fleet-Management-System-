@@ -235,6 +235,12 @@ void main() {
     expect(find.text('Drivers 80 · Staff 44'), findsOneWidget);
     expect(find.text('On duty today'), findsOneWidget);
     expect(find.text('77.4% of workforce'), findsOneWidget);
+    await tester.tap(find.text('On duty today'));
+    await _settle(tester);
+    final attendanceSheet = find.byType(BottomSheet);
+    expect(find.descendant(of: attendanceSheet, matching: find.text('Workforce today')), findsOneWidget);
+    Navigator.of(tester.element(attendanceSheet)).pop();
+    await _settle(tester);
     expect(find.text('On leave'), findsWidgets);
     expect(find.text('Absent'), findsWidgets);
     // No payroll access: no payroll card.

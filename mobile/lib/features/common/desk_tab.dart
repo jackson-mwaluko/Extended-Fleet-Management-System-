@@ -34,9 +34,16 @@ class DeskTab extends ConsumerWidget {
           final needs = desk.list('needsAction');
           final overdue = desk.list('overdue');
           final next = desk.list('comingNext');
+          final today = desk.obj('timeBuckets')?.list('today') ?? next.where((item) => item.str('timeBucket') == 'TODAY').toList();
           final blocked = desk.list('blockedByMyDepartment');
           var i = 0;
           final waiting = summary.number('needsAction') ?? needs.length;
+          void openItems(String title, List<Json> items) => showActionSheet<void>(context, title: title, builder: (_) => Column(
+            children: [
+              if (items.isEmpty) EmptyView(title: tr('All clear'), icon: Iconsax.tick_circle),
+              for (final item in items) Padding(padding: const EdgeInsets.only(bottom: 8), child: DeskItemCard(item: item)),
+            ],
+          ));
           return AuroraListView(children: [
             GreetingHero(
               page: title ?? tr('My Desk'),
@@ -46,10 +53,10 @@ class DeskTab extends ConsumerWidget {
             ),
             const SizedBox(height: 16),
             KpiGrid(children: [
-              KpiTile(label: tr('Needs action'), value: summary.number('needsAction') ?? needs.length, icon: Iconsax.task_square, color: Accents.blue),
-              KpiTile(label: tr('Overdue'), value: summary.number('overdue') ?? overdue.length, icon: Iconsax.timer_1, color: Accents.red),
-              KpiTile(label: tr('Today'), value: summary.number('today'), icon: Iconsax.calendar_1, color: Accents.teal),
-              KpiTile(label: tr('Blocked by my team'), value: summary.number('blockedByMyDepartment') ?? blocked.length, icon: Iconsax.danger, color: Accents.amber),
+              KpiTile(label: tr('Needs action'), value: waiting, icon: Iconsax.task_square, color: Accents.blue, onTap: () => openItems(tr('Needs action'), needs)),
+              KpiTile(label: tr('Overdue'), value: summary.number('overdue') ?? overdue.length, icon: Iconsax.timer_1, color: Accents.red, onTap: () => openItems(tr('Overdue'), overdue)),
+              KpiTile(label: tr('Today'), value: summary.number('today') ?? today.length, icon: Iconsax.calendar_1, color: Accents.teal, onTap: () => openItems(tr('Today'), today)),
+              KpiTile(label: tr('Blocked by my team'), value: summary.number('blockedByMyDepartment') ?? blocked.length, icon: Iconsax.danger, color: Accents.amber, onTap: () => openItems(tr('Blocked by my team'), blocked)),
             ]),
             // Someone named on an expense approval chain approves from here.
             const Padding(padding: EdgeInsets.only(top: 12), child: PendingApprovalsCard(hideWhenEmpty: true)),

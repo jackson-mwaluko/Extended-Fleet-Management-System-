@@ -86,18 +86,22 @@ class PatrolHomeTab extends ConsumerWidget {
         builder: (d) {
           final s = d.obj('summary') ?? const {};
           final shift = d.obj('shift');
+          void open(Widget screen) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
           var i = 0;
           return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 120), children: [
             _ShiftCard(shift: shift, assignments: d.list('assignments')),
             if (d.obj('meta')?.str('message') != null) ...[const SizedBox(height: 10), AlertStrip(message: d.obj('meta')!.str('message')!)],
             const SizedBox(height: 14),
             KpiGrid(children: [
-              KpiTile(label: tr('On the road'), value: s.number('companyOnRoad'), icon: Iconsax.truck_fast, color: Accents.blue, caption: s.number('inMyArea') == null ? null : '${s.number('inMyArea')!.round()} ${tr('in my area')}'),
-              KpiTile(label: tr('Need attention'), value: s.number('needsAttention'), icon: Iconsax.danger, color: Accents.amber),
-              KpiTile(label: tr('Emergencies'), value: s.number('emergencies'), icon: Iconsax.call_calling, color: Accents.red),
-              KpiTile(label: tr('Open assistance'), value: s.number('assistanceOpen'), icon: Iconsax.support, color: Accents.violet),
+              KpiTile(label: tr('On the road'), value: s.number('companyOnRoad'), icon: Iconsax.truck_fast, color: Accents.blue, caption: s.number('inMyArea') == null ? null : '${s.number('inMyArea')!.round()} ${tr('in my area')}', onTap: () => open(const PatrolTrucksTab())),
+              KpiTile(label: tr('Need attention'), value: s.number('needsAttention'), icon: Iconsax.danger, color: Accents.amber, onTap: () => showActionSheet<void>(context, title: tr('Priority trucks'), builder: (_) => Column(children: [
+                if (d.list('priority').isEmpty) EmptyView(title: tr('All clear'), icon: Iconsax.tick_circle),
+                for (final truck in d.list('priority')) Padding(padding: const EdgeInsets.only(bottom: 8), child: PatrolTruckCard(truck: truck)),
+              ]))),
+              KpiTile(label: tr('Emergencies'), value: s.number('emergencies'), icon: Iconsax.call_calling, color: Accents.red, onTap: () => open(const PatrolCasesTab(section: PatrolCaseSection.emergencies))),
+              KpiTile(label: tr('Open assistance'), value: s.number('assistanceOpen'), icon: Iconsax.support, color: Accents.violet, onTap: () => open(const PatrolCasesTab(section: PatrolCaseSection.assistance))),
               KpiTile(label: tr('Inspections today'), value: s.number('inspectionsToday'), icon: Iconsax.clipboard_tick, color: Accents.teal),
-              KpiTile(label: tr('Follow-ups'), value: s.number('followUps'), icon: Iconsax.repeat_circle, color: Accents.slate),
+              KpiTile(label: tr('Follow-ups'), value: s.number('followUps'), icon: Iconsax.repeat_circle, color: Accents.slate, onTap: () => open(const PatrolCasesTab(section: PatrolCaseSection.followUps))),
             ]),
             if (d.list('emergencies').isNotEmpty) ...[
               SectionHeader(tr('Emergencies'), count: d.list('emergencies').length),
@@ -581,8 +585,11 @@ class _InspectionScreenState extends ConsumerState<InspectionScreen> {
 
 // ── Cases ───────────────────────────────────────────────────────────────────
 
+enum PatrolCaseSection { emergencies, assistance, followUps }
+
 class PatrolCasesTab extends ConsumerWidget {
-  const PatrolCasesTab({super.key});
+  const PatrolCasesTab({super.key, this.section});
+  final PatrolCaseSection? section;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -591,7 +598,12 @@ class PatrolCasesTab extends ConsumerWidget {
     final emergencies = ref.watch(_emergenciesProvider).value ?? const <Json>[];
     final followUps = ref.watch(_followUpsProvider).value ?? const <Json>[];
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Cases'))),
+      appBar: AppBar(title: Text(tr(switch (section) {
+        PatrolCaseSection.emergencies => 'Emergencies',
+        PatrolCaseSection.assistance => 'Open assistance',
+        PatrolCaseSection.followUps => 'Follow-ups',
+        null => 'Cases',
+      }))),
       body: AsyncBody<List<Json>>(
         value: assistance,
         skeletonHeader: false,
@@ -603,15 +615,19 @@ class PatrolCasesTab extends ConsumerWidget {
         builder: (cases) {
           var i = 0;
           return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 120), children: [
-            if (emergencies.isNotEmpty) ...[
+            if (section == PatrolCaseSection.emergencies || (section == null && emergencies.isNotEmpty)) ...[
               SectionHeader(tr('Emergencies'), count: emergencies.length),
+              if (emergencies.isEmpty) EmptyView(title: tr('All clear'), icon: Iconsax.tick_circle),
               for (final e in emergencies) Padding(padding: const EdgeInsets.only(bottom: 10), child: _EmergencyCard(e: e).animateIn(i++)),
             ],
-            SectionHeader(tr('Assistance'), count: cases.length),
-            if (cases.isEmpty) EmptyView(title: tr('No open assistance'), icon: Iconsax.support),
-            for (final c in cases) Padding(padding: const EdgeInsets.only(bottom: 10), child: AssistanceCard(c: c).animateIn(i++)),
-            if (followUps.isNotEmpty) ...[
+            if (section == null || section == PatrolCaseSection.assistance) ...[
+              SectionHeader(tr('Assistance'), count: cases.length),
+              if (cases.isEmpty) EmptyView(title: tr('No open assistance'), icon: Iconsax.support),
+              for (final c in cases) Padding(padding: const EdgeInsets.only(bottom: 10), child: AssistanceCard(c: c).animateIn(i++)),
+            ],
+            if (section == PatrolCaseSection.followUps || (section == null && followUps.isNotEmpty)) ...[
               SectionHeader(tr('Follow-ups'), count: followUps.length),
+              if (followUps.isEmpty) EmptyView(title: tr('All clear'), icon: Iconsax.tick_circle),
               for (final f in followUps) Padding(padding: const EdgeInsets.only(bottom: 10), child: _FollowUpCard(f: f).animateIn(i++)),
             ],
           ]);

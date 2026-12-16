@@ -159,6 +159,8 @@ class _ReceiveOrderScreenState extends ConsumerState<ReceiveOrderScreen> {
       }
       ref.invalidate(purchaseOrderProvider(widget.id));
       ref.invalidate(openOrdersProvider);
+      ref.invalidate(purchaseOrdersProvider);
+      ref.invalidate(procurementSuppliersProvider);
       messenger.showSnackBar(SnackBar(content: Text('${grn.str('number') ?? tr('Goods received')} · ${rejecting ? tr('rejected items wait to go back to the supplier') : tr('goods received')}$photoNote')));
       navigator.pop(true);
     } catch (e) {
@@ -188,7 +190,7 @@ class _ReceiveOrderScreenState extends ConsumerState<ReceiveOrderScreen> {
           final byId = {for (final l in order.list('lines')) l.str('id'): l};
           final scheme = Theme.of(context).colorScheme;
           final muted = TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5);
-          final open = const {'ISSUED', 'PARTIALLY_RECEIVED'}.contains(order.str('status'));
+          final open = purchaseOrderOpen(order);
           final rejecting = lines.any((l) => l.rejected > 0);
           final status = inspectionOf(lines);
           return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 40), children: [

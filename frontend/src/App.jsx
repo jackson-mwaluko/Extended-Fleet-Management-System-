@@ -161,6 +161,20 @@ const FleetSafetyRules = lazyWithRetry(() => import('./pages/fleet/FleetSafetyRu
 const FleetAnalytics = lazyWithRetry(() => import('./pages/fleet/FleetAnalytics.jsx'));
 const FleetMessages = lazyWithRetry(() => import('./pages/fleet/FleetMessages.jsx'));
 const FleetQrPage = lazyWithRetry(() => import('./pages/public/FleetQrPage.jsx'));
+const VerifyDocument = lazyWithRetry(() => import('./pages/public/VerifyDocument.jsx'));
+const ExternalSign = lazyWithRetry(() => import('./pages/public/ExternalSign.jsx'));
+const DocCentreHome = lazyWithRetry(() => import('./pages/docCentre/DocCentreHome.jsx'));
+const DocumentPage = lazyWithRetry(() => import('./pages/docCentre/DocumentPage.jsx'));
+const MySignature = lazyWithRetry(() => import('./pages/docCentre/MySignature.jsx'));
+const CompanyStamps = lazyWithRetry(() => import('./pages/docCentre/CompanyStamps.jsx'));
+const ComposeList = lazyWithRetry(() => import('./pages/docCentre/ComposeList.jsx'));
+const ComposeDocument = lazyWithRetry(() => import('./pages/docCentre/ComposeDocument.jsx'));
+const DocTemplates = lazyWithRetry(() => import('./pages/docCentre/Templates.jsx'));
+const TemplateEditor = lazyWithRetry(() => import('./pages/docCentre/TemplateEditor.jsx'));
+const Letterheads = lazyWithRetry(() => import('./pages/docCentre/Letterheads.jsx'));
+const Correspondence = lazyWithRetry(() => import('./pages/docCentre/Correspondence.jsx'));
+const CorrespondenceDetail = lazyWithRetry(() => import('./pages/docCentre/CorrespondenceDetail.jsx'));
+const DocArchive = lazyWithRetry(() => import('./pages/docCentre/Archive.jsx'));
 const FleetHandovers = lazyWithRetry(() => import('./pages/fleet/FleetHandovers.jsx'));
 const VehicleDetail = lazyWithRetry(() => import('./pages/fleet/VehicleDetail.jsx'));
 const FleetReports = lazyWithRetry(() => import('./pages/fleet/FleetReports.jsx'));
@@ -359,6 +373,10 @@ export default function App() {
       <Route path="/a/:code" element={publicPage(<PublicAsset />)} />
       {/* Public — Fleet vehicle/trailer QR page (opaque token, masked info) */}
       <Route path="/fleet/qr/:token" element={publicPage(<FleetQrPage />)} />
+      {/* Public — check a signed Document Centre document (QR on its certificate page) */}
+      <Route path="/verify/:code" element={publicPage(<VerifyDocument />)} />
+      {/* Public — someone outside the company signs from the link emailed to them */}
+      <Route path="/sign/:token" element={publicPage(<ExternalSign />)} />
 
       <Route element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>}>
         <Route index element={<Dashboard />} />
@@ -503,6 +521,19 @@ export default function App() {
         <Route path="sheq/cases/:id" element={<SheqCaseDetail />} />
         {/* A shared incident report: outside /sheq so the people it was shared with can open it. */}
         <Route path="incident-reports/:id" element={<IncidentReportView />} />
+        {/* Document Centre: everyone signs, so it is open to every signed-in user. */}
+        <Route path="doc-centre" element={<DocCentreHome />} />
+        <Route path="doc-centre/documents/:id" element={<DocumentPage />} />
+        <Route path="doc-centre/signature" element={<MySignature />} />
+        <Route path="doc-centre/stamps" element={<CompanyStamps />} />
+        <Route path="doc-centre/compose" element={<ComposeList />} />
+        <Route path="doc-centre/compose/:id" element={<ComposeDocument />} />
+        <Route path="doc-centre/templates" element={<DocTemplates />} />
+        <Route path="doc-centre/templates/:id" element={<TemplateEditor />} />
+        <Route path="doc-centre/letterheads" element={<Letterheads />} />
+        <Route path="doc-centre/correspondence" element={<Correspondence />} />
+        <Route path="doc-centre/correspondence/:id" element={<CorrespondenceDetail />} />
+        <Route path="doc-centre/archive" element={<DocArchive />} />
         <Route path="sheq/fleet-safety" element={<SheqFleetSafety />} />
         <Route path="sheq/fleet-safety/shipments/:shipmentId" element={<ShipmentPreTripInspection />} />
         <Route path="sheq/checklists" element={<SheqChecklists />} />

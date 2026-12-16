@@ -1,4 +1,5 @@
 import '../finance/finance_reports_screen.dart';
+import '../finance/finance_reports_data.dart';
 import '../finance/invoices_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -16,6 +17,7 @@ import '../ops/fleet_status_board.dart';
 import '../ops/ops_overview_tab.dart' show HoldBars;
 import 'leadership_data.dart';
 import 'module_screens.dart';
+import '../common/currency_setting.dart';
 import '../common/sync_status.dart';
 import '../fuel/fuel_boards.dart';
 
@@ -79,13 +81,17 @@ class _ExecutiveBody extends ConsumerWidget {
       ..sort(
         (a, b) => _rank(a.str('severity')).compareTo(_rank(b.str('severity'))),
       );
-    final priority = attention
+    final priorityItems = attention
         .where(
           (a) =>
               a.str('key') != 'financeApprovals' &&
               {'critical', 'warning'}.contains(a.str('severity')),
         )
-        .length;
+        .toList();
+    final holds = {
+      for (final key in holdKeys)
+        if (headline.number(key) != null) key.replaceAll('Hold', ''): headline.number(key),
+    };
     final management = data.obj('finance')?.obj('management');
     final companies = data.list('companyComparison');
     var i = 0;
@@ -94,7 +100,8 @@ class _ExecutiveBody extends ConsumerWidget {
       children: [
         GreetingHero(
           page: tr('Group pulse'),
-          actions: const [ReportsHeroAction(), InvoicesHeroAction(), FuelHeroAction(), AlertsBell(onHero: true)],
+          scrollActions: true,
+          actions: const [CurrencyHeroAction(), ReportsHeroAction(), InvoicesHeroAction(), FuelHeroAction(), AlertsBell(onHero: true)],
           bottom: Row(
             children: [
               Container(
@@ -153,23 +160,32 @@ class _ExecutiveBody extends ConsumerWidget {
               value: totalHolds,
               icon: Iconsax.lock,
               color: Accents.amber,
+              onTap: () => showActionSheet<void>(context, title: tr('Active holds'), builder: (_) =>
+                totalHolds == 0 ? EmptyView(title: tr('All clear'), icon: Iconsax.tick_circle) : HoldBars(holds: holds, total: headline.number('fleet') ?? 0)),
             ),
             KpiTile(
               label: tr('Priority exceptions'),
-              value: priority,
+              value: priorityItems.length,
               icon: Iconsax.danger,
               color: Accents.red,
+              onTap: () => showActionSheet<void>(context, title: tr('Priority exceptions'), builder: (sheet) => Column(children: [
+                if (priorityItems.isEmpty) EmptyView(title: tr('All clear'), icon: Iconsax.tick_circle),
+                for (final item in priorityItems) ListTile(
+                  title: Text(tr(item.str('label') ?? '')),
+                  trailing: Text(fmtNum(item.number('value'), decimals: 0)),
+                  onTap: () {
+                    Navigator.of(sheet).pop();
+                    openAttention(context, ref, item, modules);
+                  },
+                ),
+              ])),
             ),
           ],
         ),
         if (totalHolds > 0) ...[
           SectionHeader(tr('Hold mix')),
           HoldBars(
-            holds: {
-              for (final k in holdKeys)
-                if (headline.number(k) != null)
-                  k.replaceAll('Hold', ''): headline.number(k),
-            },
+            holds: holds,
             total: headline.number('fleet') ?? 0,
           ).animateIn(i++),
         ],
@@ -525,31 +541,40 @@ class _FinanceStrip extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
     final profit = management.str('resultType') != 'LOSS';
+    final display = DashboardCurrency.watch(ref);
+    final revenueCurrency = management.str('revenueCurrency') ?? 'TZS';
+    final costCurrency = management.str('currency') ?? 'TZS';
+    final report = canSeeBooks(ref.watch(sessionProvider)) ? () => Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => const FinanceReportsScreen(initialTab: FinanceReportTab.statements),
+    )) : null;
     return KpiGrid(
       children: [
         KpiTile(
           label: tr('Revenue'),
-          value: management.number('revenue'),
+          value: display.amount(management.number('revenue'), revenueCurrency),
           compact: true,
-          prefix: '${management.str('revenueCurrency') ?? 'TZS'} ',
+          prefix: '${display.code(revenueCurrency)} ',
           icon: Iconsax.money_recive,
           color: Accents.green,
+          onTap: report,
         ),
         KpiTile(
           label: tr('Operating cost'),
-          value: management.number('directOperatingExpenses'),
+          value: display.amount(management.number('directOperatingExpenses'), costCurrency),
           compact: true,
-          prefix: '${management.str('currency') ?? 'TZS'} ',
+          prefix: '${display.code(costCurrency)} ',
           icon: Iconsax.money_send,
           color: Accents.amber,
+          onTap: report,
         ),
         KpiTile(
           label: tr('Operating result'),
-          value: management.number('operatingResult'),
+          value: display.amount(management.number('operatingResult'), costCurrency),
           compact: true,
-          prefix: '${management.str('currency') ?? 'TZS'} ',
+          prefix: '${display.code(costCurrency)} ',
           icon: profit ? Iconsax.trend_up : Iconsax.trend_down,
           color: profit ? Accents.green : Accents.red,
+          onTap: report,
         ),
         KpiTile(
           label: tr('Margin'),
@@ -558,6 +583,7 @@ class _FinanceStrip extends ConsumerWidget {
           suffix: '%',
           icon: Iconsax.percentage_circle,
           color: Accents.violet,
+          onTap: report,
         ),
       ],
     );

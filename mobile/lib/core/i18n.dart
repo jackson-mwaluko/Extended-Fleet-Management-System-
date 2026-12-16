@@ -15,6 +15,7 @@ import '../features/leave/leave_sw.dart';
 import '../features/procurement/procurement_sw.dart';
 import '../features/ai/ai_sw.dart';
 import '../features/sheq/incident_report_sw.dart';
+import '../features/docs/doc_centre_sw.dart';
 
 /// English/Swahili copy for the driver app.
 ///
@@ -47,6 +48,7 @@ class Strings {
         // The AI assistant and exchange rates.
         ...aiFxSw,
         ...incidentReportSw,
+        ...docCentreSw,
         ...attendanceSw,
         ..._mobileSw,
         ..._staffSw,
@@ -2061,6 +2063,9 @@ const _complianceSw = <String, String>{
   'Agreed rate': 'Bei iliyokubaliwa',
   'Change': 'Badilisha',
   'Currency': 'Sarafu',
+  'Change currency': 'Badili sarafu',
+  'Display currency': 'Sarafu ya kuonyesha',
+  'Company currency': 'Sarafu ya kampuni',
   'Difference': 'Tofauti',
   'Expected revenue': 'Mapato yanayotarajiwa',
   'New rate': 'Bei mpya',

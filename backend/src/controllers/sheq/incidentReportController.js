@@ -28,7 +28,7 @@ async function caseFor(reportId, user) {
 }
 
 /** An issued report the user may open: its preparers, the person who issued it, or someone it was shared with. */
-async function openable(id, user) {
+export async function openable(id, user) {
   const ir = await prisma.sheqIncidentReport.findUnique({ where: { id } });
   if (!ir) throw ApiError.notFound('Incident report not found');
   const shared = ir.sharedWithIds.includes(user.id) || ir.generatedById === user.id;
@@ -91,16 +91,22 @@ export const getIssued = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { ...issuedShape(ir, who), caseNumber: c.report.reportNumber, severity: c.report.severity, eventAt: c.report.eventAt, location: c.report.location, canShare: isPreparer(req.user) } });
 });
 
-// GET /sheq/incident-reports/:irId/file?format=pdf|docx
-export const file = asyncHandler(async (req, res) => {
-  const ir = await openable(req.params.irId, req.user);
+/** An issued incident report as a PDF or Word file (also used to send it for signature). */
+export async function incidentReportFile(ir, format = 'pdf') {
   const c = await gatherCase(ir.reportId);
   const form = reportForm(c, ir);
   const [photos, logoBytes] = await Promise.all([loadPhotos(c, ir.photoIds), c.company?.logoUrl ? photoBytes(c.company.logoUrl) : null]);
   const logoInfo = imageInfo(logoBytes);
   if (logoInfo) form.logo = { ...logoInfo, data: logoBytes };
+  const buf = format === 'docx' ? await incidentDocx(form, photos) : await incidentPdf(form, photos);
+  return { buf, c };
+}
+
+// GET /sheq/incident-reports/:irId/file?format=pdf|docx
+export const file = asyncHandler(async (req, res) => {
+  const ir = await openable(req.params.irId, req.user);
   const word = String(req.query.format || 'pdf').toLowerCase() === 'docx';
-  const buf = word ? await incidentDocx(form, photos) : await incidentPdf(form, photos);
+  const { buf, c } = await incidentReportFile(ir, word ? 'docx' : 'pdf');
   const name = `${ir.number}_${c.report.reportNumber}`.replace(/[^A-Za-z0-9_-]/g, '_');
   res.setHeader('Content-Type', word ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="Incident_Report_${name}.${word ? 'docx' : 'pdf'}"`);

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 
 import '../../core/api_client.dart';
+import '../../core/display_currency.dart';
 import '../../core/format.dart';
 import '../../core/i18n.dart';
 import '../../core/json.dart';
@@ -11,7 +12,77 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/settings.dart';
+import '../../widgets/ui.dart';
 import '../leadership/leadership_data.dart';
+
+class CurrencyHeroAction extends ConsumerWidget {
+  const CurrencyHeroAction({super.key, this.shown});
+  final String? shown;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    final currency = ref.watch(appCurrencyProvider) ?? shown;
+    return HeroAction(
+      icon: Iconsax.dollar_circle,
+      tooltip: currency == null ? tr('Change currency') : '${tr('Change currency')} ($currency)',
+      onPressed: () async {
+        final current = ref.read(appCurrencyProvider);
+        final picked = await showActionSheet<String>(
+          context,
+          title: tr('Display currency'),
+          builder: (ctx) => Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final (value, label) in [('', tr('Company currency')), ('TZS', 'TZS'), ('USD', 'USD')])
+              ListTile(
+                title: Text(label),
+                trailing: (current ?? '') == value ? const Icon(Iconsax.tick_circle) : null,
+                onTap: () => Navigator.of(ctx).pop(value),
+              ),
+          ]),
+        );
+        if (picked != null && context.mounted) await ref.read(appCurrencyProvider.notifier).set(picked.isEmpty ? null : picked);
+      },
+    );
+  }
+}
+
+final _reportingRatesProvider = FutureProvider.autoDispose<Map<String, num>>((ref) async {
+  ref.watch(actingCompanyProvider);
+  final data = asJson(await ref.watch(apiProvider).get('/preferences/fx-rates'));
+  return {
+    'TZS': 1,
+    for (final row in data.list('current'))
+      if (row.str('currency') case final String code)
+        if (row.number('tzsPerUnit') case final num rate when rate > 0) code: rate,
+  };
+});
+
+final _companyReportingCurrencyProvider = FutureProvider.autoDispose<String?>((ref) async {
+  ref.watch(actingCompanyProvider);
+  final data = asJson(await ref.watch(apiProvider).get('/finance/settings'));
+  return data.obj('settings')?.str('reportingCurrency');
+});
+
+/// Executive endpoints return already-aggregated money and its source currency.
+/// Re-express those totals using the available rates for the current company.
+class DashboardCurrency {
+  const DashboardCurrency(this.target, this.rates);
+  final String? target;
+  final Map<String, num> rates;
+
+  factory DashboardCurrency.watch(WidgetRef ref) {
+    final target = ref.watch(appCurrencyProvider) ?? ref.watch(_companyReportingCurrencyProvider).asData?.value;
+    return DashboardCurrency(target, target == null ? const {} : ref.watch(_reportingRatesProvider).asData?.value ?? const {});
+  }
+
+  String code(String source) => target != null && rates[source] != null && rates[target] != null ? target! : source;
+
+  num? amount(num? value, String source) {
+    final destination = code(source);
+    if (value == null || source == destination) return value;
+    return value * rates[source]! / rates[destination]!;
+  }
+}
 
 // Rates are good for the Tanzanian calendar day they were entered on (EAT, UTC+3).
 String _eatDay(DateTime d) => d.toUtc().add(const Duration(hours: 3)).toIso8601String().substring(0, 10);
@@ -70,7 +141,7 @@ class CurrencySettingRow extends ConsumerWidget {
     final tr = ref.watch(trProvider);
     final user = ref.watch(sessionProvider).user ?? const {};
     final company = ref.watch(currencyPrefProvider).value?.number('companyUsdRate');
-    final current = user.str('displayCurrency');
+    final current = ref.watch(appCurrencyProvider);
     final own = user.number('usdTzsRate');
     final ownFresh = own != null && !_ownRateExpired(user);
     final rateText = ownFresh
@@ -124,7 +195,7 @@ class _CurrencySheetState extends ConsumerState<_CurrencySheet> {
   void initState() {
     super.initState();
     final user = ref.read(sessionProvider).user ?? const {};
-    _currency = user.str('displayCurrency') ?? 'USD';
+    _currency = ref.read(appCurrencyProvider) ?? 'USD';
     _ownExpired = _ownRateExpired(user);
     _lastRate = user.number('usdTzsRate');
     // Yesterday's rate has to be re-entered, not carried over.
@@ -168,6 +239,7 @@ class _CurrencySheetState extends ConsumerState<_CurrencySheet> {
         'usdTzsRateUpdatedAt': res.str('usdTzsRateUpdatedAt'),
         'currencyRateExpired': false,
       });
+      await ref.read(appCurrencyProvider.notifier).set(res.str('displayCurrency'));
       _refreshFigures();
       if (!mounted) return;
       Navigator.of(context).pop();

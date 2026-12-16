@@ -29,30 +29,34 @@ import 'route_charges.dart';
 import 'trip_dates.dart';
 import 'shipment_panel.dart';
 
-enum _TripFilter { active, planning, delayed, done, all }
+enum TripFilter { active, planning, delayed, done, all, offered, border, completed }
 
 /// Every trip in scope for Transport and Operations Managers: plan, offer,
 /// follow and close them from the phone.
 class TripsTab extends ConsumerStatefulWidget {
-  const TripsTab({super.key});
+  const TripsTab({super.key, this.initialFilter = TripFilter.active});
+  final TripFilter initialFilter;
 
   @override
   ConsumerState<TripsTab> createState() => _TripsTabState();
 }
 
 class _TripsTabState extends ConsumerState<TripsTab> {
-  _TripFilter _filter = _TripFilter.active;
+  late TripFilter _filter = widget.initialFilter;
   String _query = '';
 
-  bool _match(Json t, _TripFilter f) {
+  bool _match(Json t, TripFilter f) {
     final s = t.str('status') ?? '';
     return switch (f) {
-      _TripFilter.active =>
+      TripFilter.active =>
         !planningTripStatuses.contains(s) && !doneTripStatuses.contains(s),
-      _TripFilter.planning => planningTripStatuses.contains(s),
-      _TripFilter.delayed => s == 'DELAYED' || s == 'SUSPENDED',
-      _TripFilter.done => doneTripStatuses.contains(s),
-      _TripFilter.all => true,
+      TripFilter.planning => planningTripStatuses.contains(s),
+      TripFilter.offered => s == 'OFFERED_TO_DRIVER',
+      TripFilter.delayed => s == 'DELAYED' || s == 'SUSPENDED',
+      TripFilter.border => s == 'AT_BORDER',
+      TripFilter.completed => s == 'COMPLETED',
+      TripFilter.done => doneTripStatuses.contains(s),
+      TripFilter.all => true,
     };
   }
 
@@ -95,7 +99,7 @@ class _TripsTabState extends ConsumerState<TripsTab> {
                     )
                     .toList();
           final counts = {
-            for (final f in _TripFilter.values)
+            for (final f in TripFilter.values)
               f: searched.where((t) => _match(t, f)).length,
           };
           final rows = searched.where((t) => _match(t, _filter)).toList();
@@ -108,16 +112,19 @@ class _TripsTabState extends ConsumerState<TripsTab> {
                 onChanged: (v) => setState(() => _query = v.trim()),
               ),
               const SizedBox(height: 12),
-              FilterPills<_TripFilter>(
-                options: _TripFilter.values,
+              FilterPills<TripFilter>(
+                options: TripFilter.values,
                 value: _filter,
                 counts: counts,
                 label: (f) => tr(switch (f) {
-                  _TripFilter.active => 'Active',
-                  _TripFilter.planning => 'Planning',
-                  _TripFilter.delayed => 'Delayed',
-                  _TripFilter.done => 'Finished',
-                  _TripFilter.all => 'All',
+                  TripFilter.active => 'Active',
+                  TripFilter.planning => 'Planning',
+                  TripFilter.offered => 'Offers pending',
+                  TripFilter.delayed => 'Delayed',
+                  TripFilter.border => 'At border',
+                  TripFilter.completed => 'Completed trips',
+                  TripFilter.done => 'Finished',
+                  TripFilter.all => 'All',
                 }),
                 onChanged: (f) => setState(() => _filter = f),
               ),

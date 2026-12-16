@@ -25,6 +25,7 @@ import PrintIcon from '@mui/icons-material/PrintOutlined';
 import { PaymentPlanEditor, PlanSchedule, planError } from '../procurement/PaymentPlanParts.jsx';
 import { ApprovalButtons, ChainTrail } from '../../components/approvals/ApprovalChain.jsx';
 import { ItemPicker, errText, qty } from './StoresParts.jsx';
+import SendForSignature from '../../components/docCentre/SendForSignature.jsx';
 
 export const PR_STATUS = {
   SUBMITTED: ['Waiting for approval', 'warning'],
@@ -448,6 +449,7 @@ export function PurchaseOrderDrawer({ po, can, onClose, onChanged, base = '/stor
       <Stack direction="row" spacing={1} sx={{ mt: 2.5, flexWrap: 'wrap', rowGap: 1 }}>
         {!recv && <Button variant="outlined" startIcon={<PrintIcon />} onClick={() => openOrderPdf(base, po, 'PO', toast)} sx={btn}>Print PO</Button>}
         {!recv && <Button variant="outlined" startIcon={<PrintIcon />} onClick={() => openOrderPdf(base, po, 'LPO', toast)} sx={btn}>Print LPO</Button>}
+        {!recv && po.status !== 'CANCELLED' && <SendForSignature source="PURCHASE_ORDER" id={po.id} />}
         {open && can.receive && !recv && <Button variant="contained" disableElevation onClick={() => setRecv({ qty: Object.fromEntries(po.lines.map((l) => [l.id, String(l.due)])), supplierRef: '', notes: '' })} sx={btn}>Receive goods</Button>}
         {recv && <Button variant="contained" disableElevation disabled={busy || !recvLines.length || recvBad} onClick={() => run(() => api.post(`${base}/purchase-orders/${po.id}/receive`, { lines: recvLines, supplierRef: recv.supplierRef || null, notes: recv.notes || null, inspectionNotes: recv.inspectionNotes || null }), recvRejecting ? 'Goods received; rejected items wait to go back' : 'Goods received').then((ok) => ok && setRecv(null))} sx={btn}>Record goods received</Button>}
         {recv && <Button onClick={() => setRecv(null)} sx={{ textTransform: 'none' }}>Back</Button>}

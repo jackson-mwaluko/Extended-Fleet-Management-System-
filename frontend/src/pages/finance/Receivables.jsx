@@ -45,6 +45,7 @@ import {
   pctChange,
 } from './modernUi.jsx';
 import { DetailShimmer } from '../../components/common/Shimmer.jsx';
+import SendForSignature from '../../components/docCentre/SendForSignature.jsx';
 
 const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
 const APPROVE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO', 'GCEO'];
@@ -78,6 +79,7 @@ function InvoiceDialog({ id, accounts, onClose, onChanged }) {
             {pdfBusy ? 'Preparing…' : 'Download PDF'}
           </Button>
         )}
+        {inv && !['DRAFT', 'CANCELLED'].includes(inv.status) && <SendForSignature source="INVOICE" id={inv.id} />}
         <IconButton onClick={onClose}><CloseIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers>

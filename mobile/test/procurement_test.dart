@@ -1,4 +1,5 @@
 import 'package:fleetops_mobile/core/api_client.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:fleetops_mobile/core/i18n.dart';
 import 'package:fleetops_mobile/core/session.dart';
 import 'package:fleetops_mobile/core/sync.dart';
@@ -8,6 +9,8 @@ import 'package:fleetops_mobile/features/notifications/notifications.dart';
 import 'package:fleetops_mobile/features/procurement/procurement_data.dart';
 import 'package:fleetops_mobile/features/procurement/procurement_home.dart';
 import 'package:fleetops_mobile/features/procurement/procurement_screens.dart';
+import 'package:fleetops_mobile/features/procurement/procurement_value_screen.dart';
+import 'package:fleetops_mobile/features/procurement/purchasing_registers.dart';
 import 'package:fleetops_mobile/features/procurement/receiving_screens.dart';
 import 'package:fleetops_mobile/features/shell/role_home.dart';
 import 'package:flutter/material.dart';
@@ -47,9 +50,10 @@ Map<String, dynamic> _order({String id = 'po1', String number = 'PO-2026-00001',
 
 /// Server double for /procurement and Stores receiving.
 class _Api extends ApiClient {
-  _Api({this.detail, this.receipts = const []}) : super(TokenStore());
+  _Api({this.detail, this.receipts = const [], this.queue}) : super(TokenStore());
   final Map<String, dynamic>? detail;
   final List<Map<String, dynamic>> receipts;
+  final List<Map<String, dynamic>>? queue;
   final posts = <(String, Map<String, dynamic>)>[];
 
   @override
@@ -68,13 +72,23 @@ class _Api extends ApiClient {
           _request(id: 'pr3', number: 'PRQ-2026-00003', tracker: _tracker(stage: 'DONE')..remove('next')),
         ];
       case '/procurement/queue':
-        return [_request(), _request(id: 'pr4', number: 'PRQ-2026-00004', officerId: 'b1', tracker: _tracker(delayed: true, next: {'action': 'Chase the late delivery', 'who': 'STORES'}))];
+        return queue ?? [_request(), _request(id: 'pr4', number: 'PRQ-2026-00004', officerId: 'b1', tracker: _tracker(delayed: true, next: {'action': 'Chase the late delivery', 'who': 'STORES'}))];
       case '/procurement/requests/pr1':
         return detail ?? _request();
       case '/stores/procurement/overview':
-        return {'can': {'receive': true}, 'rejectReasons': [{'value': 'DAMAGED', 'label': 'Damaged'}, {'value': 'WRONG_ITEM', 'label': 'Wrong item or specification'}]};
+        return {'can': {'receive': true}, 'settings': {'lpoValidDays': 21}, 'rejectReasons': [{'value': 'DAMAGED', 'label': 'Damaged'}, {'value': 'WRONG_ITEM', 'label': 'Wrong item or specification'}]};
       case '/stores/purchase-orders':
-        return [_order(), _order(id: 'po2', number: 'PO-2026-00002', supplier: 'Spares Co', expectedAt: '2099-01-01')];
+        return [
+          _order(),
+          _order(id: 'po2', number: 'PO-2026-00002', supplier: 'Spares Co', expectedAt: '2099-01-01'),
+          if (query?['status'] != 'OPEN')
+            {..._order(id: 'po3', number: 'PO-2026-00003'), 'status': 'RECEIVED'},
+        ];
+      case '/stores/suppliers':
+        return {'suppliers': [
+          {'id': 'v1', 'name': 'Parts Ltd', 'status': 'ACTIVE', 'performance': {'orders': 2, 'onTimePct': 80}},
+          {'id': 'v2', 'name': 'Spares Co', 'status': 'ON_HOLD', 'profile': {'statusReason': 'Terms under review'}},
+        ], 'unregistered': [{'name': 'Counter Sales'}]};
       case '/stores/purchase-orders/po1':
         return _order(receipts: receipts);
     }
@@ -96,11 +110,11 @@ Session _session(ApiClient api, {String role = 'SHEQ_OFFICER', Map<String, dynam
     'modules': modules, 'storeKeeper': storeKeeper,
   };
 
-Future<_Api> _pump(WidgetTester tester, Widget child, {Map<String, dynamic>? detail, List<Map<String, dynamic>> receipts = const [], String role = 'SHEQ_OFFICER'}) async {
+Future<_Api> _pump(WidgetTester tester, Widget child, {Map<String, dynamic>? detail, List<Map<String, dynamic>> receipts = const [], String role = 'SHEQ_OFFICER', List<Map<String, dynamic>>? queue}) async {
   tester.view.physicalSize = const Size(1080, 2340);
   tester.view.devicePixelRatio = 2.75;
   addTearDown(tester.view.reset);
-  final api = _Api(detail: detail, receipts: receipts);
+  final api = _Api(detail: detail, receipts: receipts, queue: queue);
   final session = _session(api, role: role);
   await tester.pumpWidget(ProviderScope(
     key: UniqueKey(),
@@ -345,10 +359,70 @@ void main() {
     expect(procurementSummary(const []).currency, isNull);
   });
 
-  testWidgets('the procurement dashboard shows the stages and what is late', (tester) async {
-    await _pump(tester, const ProcurementHomeTab());
-    expect(find.text('Awaiting approval'), findsOneWidget);
-    expect(find.text('Needs attention'), findsOneWidget);
+  testWidgets('the procurement dashboard charts open requests and opens the matching queue', (tester) async {
+    await _pump(tester, const ProcurementHomeTab(), queue: [
+      _request(),
+      {..._request(id: 'pr4', number: 'PRQ-2026-00004', tracker: _tracker(delayed: true)), 'departmentLabel': 'Workshop'},
+      _request(id: 'pr5', number: 'PRQ-2026-00005', tracker: _tracker(stage: 'APPROVAL')),
+    ]);
+    tester.view.physicalSize = const Size(880, 2200);
+    await _settle(tester);
+    expect(tester.widget<PieChart>(find.byType(PieChart)).data.sections.map((section) => section.value), [1, 2]);
+
+    await tester.tap(find.text('Awaiting approval'));
+    await _settle(tester);
+    expect(tester.widget<PurchaseQueueScreen>(find.byType(PurchaseQueueScreen)).initialFilter, 'APPROVAL');
+    expect(find.textContaining('PRQ-2026-00005'), findsOneWidget);
+    expect(find.textContaining('PRQ-2026-00004'), findsNothing);
+    Navigator.of(tester.element(find.byType(PurchaseQueueScreen))).pop();
+    await _settle(tester);
+
+    await tester.scrollUntilVisible(find.text('Workshop'), 180, scrollable: find.byType(Scrollable).first);
+    await _settle(tester);
+    await tester.tap(find.text('Workshop'));
+    await _settle(tester);
+    expect(find.widgetWithText(InputChip, 'Workshop'), findsOneWidget);
+    expect(find.textContaining('PRQ-2026-00004'), findsOneWidget);
+    expect(find.textContaining('PRQ-2026-00005'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('procurement value separates currencies and opens the ICT category', (tester) async {
+    final order = {'id': 'po-ict', 'status': 'RECEIVED', 'currency': 'USD', 'total': 120.50};
+    final rows = [
+      {
+        ..._request(id: 'ict1', number: 'PRQ-ICT-001', tracker: _tracker(stage: 'DONE')),
+        'category': 'ICT', 'categoryLabel': 'ICT equipment & software',
+        'currency': 'USD', 'estimatedTotal': 150, 'orders': [order],
+      },
+      {
+        ..._request(id: 'ict2', number: 'PRQ-ICT-002'),
+        'category': 'ICT', 'categoryLabel': 'ICT equipment & software',
+        'currency': 'TZS', 'estimatedTotal': 60000,
+        'orders': [order, {'id': 'po-cancelled', 'status': 'CANCELLED', 'currency': 'USD', 'total': 500}],
+      },
+      {..._request(id: 'parts', number: 'PRQ-PARTS-003'), 'category': 'PARTS', 'categoryLabel': 'Spare parts'},
+      {..._request(id: 'cancelled', number: 'PRQ-ICT-004', tracker: _tracker(stage: 'CANCELLED')), 'category': 'ICT', 'estimatedTotal': 999999},
+    ];
+    final totals = procurementValueTotals(rows);
+    expect(totals.requestCount, 3);
+    expect(totals.estimated, {'TZS': 61000, 'USD': 150});
+    expect(totals.ordered, {'USD': 120.50});
+
+    await _pump(tester, const ProcurementHomeTab(), role: 'PROCUREMENT_MANAGER', queue: rows);
+    final card = find.byType(ProcurementValueCard);
+    expect(find.descendant(of: card, matching: find.textContaining('TZS 61,000.00', findRichText: true)), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Total procurement value'), 180, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('Total procurement value'));
+    await _settle(tester);
+    expect(find.byType(ProcurementValueScreen), findsOneWidget);
+    expect(find.text('Spare parts'), findsOneWidget);
+    await tester.tap(find.text('ICT equipment & software'));
+    await _settle(tester);
+    expect(find.textContaining('PRQ-ICT-001'), findsOneWidget);
+    expect(find.textContaining('PRQ-ICT-002'), findsOneWidget);
+    expect(find.textContaining('PRQ-PARTS-003'), findsNothing);
+    expect(find.textContaining('PRQ-ICT-004'), findsNothing);
   });
 
   testWidgets('the queue works as a home tab, with its title and no back bar', (tester) async {
@@ -356,5 +430,39 @@ void main() {
     expect(find.text('Procurement queue'), findsOneWidget);
     expect(find.byType(AppBar), findsNothing);
     expect(find.textContaining('PRQ-2026-00004'), findsOneWidget);
+  });
+
+  testWidgets('purchasing summaries open the PO, LPO and supplier registers', (tester) async {
+    await _pump(tester, const ProcurementHomeTab(), role: 'PROCUREMENT_MANAGER');
+    Future<void> open(String title) async {
+      await tester.scrollUntilVisible(find.text(title), 180, scrollable: find.byType(Scrollable).first);
+      await _settle(tester);
+      await tester.tap(find.text(title));
+      await _settle(tester);
+    }
+
+    await open('Purchase orders (PO)');
+    expect(find.text('PO-2026-00003'), findsOneWidget);
+    await tester.tap(find.text('PO-2026-00001'));
+    await _settle(tester);
+    expect(find.text('Open PO PDF'), findsOneWidget);
+    expect(find.text('Open LPO PDF'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(AppBar))).pop();
+    await _settle(tester);
+    Navigator.of(tester.element(find.byType(PurchaseOrdersScreen))).pop();
+    await _settle(tester);
+
+    await open('Local purchase orders (LPO)');
+    expect(find.text('LPO-2026-00001'), findsOneWidget);
+    expect(find.textContaining('21 days'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(PurchaseOrdersScreen))).pop();
+    await _settle(tester);
+
+    await open('Suppliers');
+    expect(find.text('Parts Ltd'), findsOneWidget);
+    expect(find.text('Counter Sales'), findsOneWidget);
+    await tester.tap(find.text('Parts Ltd'));
+    await _settle(tester);
+    expect(find.text('80%'), findsOneWidget);
   });
 }

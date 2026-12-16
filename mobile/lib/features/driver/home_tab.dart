@@ -257,6 +257,7 @@ class _DriverPayLeaveCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
     final payroll = ref.watch(myPayrollProvider);
+    void openPay() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MyPayScreen()));
     return SectionCard(
       title: tr('Pay, leave and loans'),
       icon: Iconsax.wallet_money,
@@ -275,14 +276,14 @@ class _DriverPayLeaveCard extends ConsumerWidget {
           final debt = loans.where((x) => !['SETTLED', 'REJECTED', 'CANCELLED'].contains(x.str('status'))).fold<double>(0, (sum, x) => sum + (x.number('outstanding') ?? 0));
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Wrap(spacing: 8, runSpacing: 8, children: [
-              _MiniPayMetric(label: tr('Basic salary'), value: salary == null ? tr('Unavailable') : fmtMoney(salary.number('basicSalary'), currency)),
-              _MiniPayMetric(label: tr('Latest net pay'), value: history.isEmpty ? tr('No payslip') : fmtMoney(history.first.number('netPay'), history.first.str('currency'))),
-              _MiniPayMetric(label: tr('Loan balance'), value: fmtMoney(debt, currency)),
-              _MiniPayMetric(label: tr('Leave balance'), value: balances.isEmpty ? tr('No balance on file') : balances.map((b) => '${b.obj('leaveType')?.str('name') ?? ''}: ${fmtNum(b.number('available'), decimals: 1)}').join(' · ')),
+              _MiniPayMetric(label: tr('Basic salary'), value: salary == null ? tr('Unavailable') : fmtMoney(salary.number('basicSalary'), currency), onTap: openPay),
+              _MiniPayMetric(label: tr('Latest net pay'), value: history.isEmpty ? tr('No payslip') : fmtMoney(history.first.number('netPay'), history.first.str('currency')), onTap: openPay),
+              _MiniPayMetric(label: tr('Loan balance'), value: fmtMoney(debt, currency), onTap: openPay),
+              _MiniPayMetric(label: tr('Leave balance'), value: balances.isEmpty ? tr('No balance on file') : balances.map((b) => '${b.obj('leaveType')?.str('name') ?? ''}: ${fmtNum(b.number('available'), decimals: 1)}').join(' · '), onTap: openPay),
             ]),
             const SizedBox(height: 8),
             Align(alignment: Alignment.centerRight, child: TextButton.icon(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MyPayScreen())),
+              onPressed: openPay,
               icon: const Icon(Iconsax.arrow_right_3), label: Text(tr('Open pay and leave')),
             )),
           ]);
@@ -293,19 +294,24 @@ class _DriverPayLeaveCard extends ConsumerWidget {
 }
 
 class _MiniPayMetric extends StatelessWidget {
-  const _MiniPayMetric({required this.label, required this.value});
+  const _MiniPayMetric({required this.label, required this.value, required this.onTap});
   final String label;
   final String value;
+  final VoidCallback onTap;
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => Pressable(onTap: onTap, child: Container(
     constraints: const BoxConstraints(minWidth: 140, maxWidth: 220),
     padding: const EdgeInsets.all(10),
     decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .35), borderRadius: BorderRadius.circular(12)),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: Theme.of(context).textTheme.labelSmall),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(child: Text(label, style: Theme.of(context).textTheme.labelSmall)),
+        const SizedBox(width: 4),
+        const Icon(Iconsax.arrow_right_3, size: 12),
+      ]),
       Text(value, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
     ]),
-  );
+  ));
 }
 
 class _TruckHeader extends ConsumerWidget {

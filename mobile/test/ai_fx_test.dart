@@ -74,7 +74,7 @@ class _Api extends ApiClient {
   }
 }
 
-Future<_Api> _pump(WidgetTester tester, Widget child, {bool aiOn = true, bool canManage = false, String role = 'FUEL_MANAGER'}) async {
+Future<_Api> _pump(WidgetTester tester, Widget child, {bool aiOn = true, bool canManage = false, bool dark = false, String role = 'FUEL_MANAGER'}) async {
   tester.view.physicalSize = const Size(1080, 2340);
   tester.view.devicePixelRatio = 2.75;
   addTearDown(tester.view.reset);
@@ -92,7 +92,7 @@ Future<_Api> _pump(WidgetTester tester, Widget child, {bool aiOn = true, bool ca
       notificationsProvider.overrideWith((ref) async => []),
       syncProvider.overrideWithValue(SyncService(session.api, null)),
     ],
-    child: MaterialApp(theme: ThemeData(useMaterial3: true), home: child),
+    child: MaterialApp(theme: ThemeData(useMaterial3: true, brightness: dark ? Brightness.dark : Brightness.light), home: child),
   ));
   for (var i = 0; i < 15; i++) {
     await tester.pump(const Duration(milliseconds: 150));
@@ -146,6 +146,7 @@ void main() {
     expect(find.text('2 of 20 questions today'), findsOneWidget);
     // A typed question goes to the AI.
     await tester.enterText(find.byKey(const Key('ai-question')), 'Summarise the open fuel losses and what evidence is missing');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('ai-send')));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 150));
@@ -157,6 +158,33 @@ void main() {
     expect(find.textContaining('Two losses are open', findRichText: true), findsOneWidget);
     expect(find.text('One case has no odometer reading.'), findsOneWidget);
     expect(find.text('1. Fuel losses · Dec 2026'), findsOneWidget);
+  });
+
+  testWidgets('the composer stays aligned above the keyboard on a narrow phone', (tester) async {
+    final api = await _pump(tester, const AiAssistantScreen(module: 'workshop'), dark: true);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 270);
+    await tester.pump();
+
+    final composer = find.byKey(const Key('ai-composer'));
+    final question = find.byKey(const Key('ai-question'));
+    final send = find.byKey(const Key('ai-send'));
+    final attach = find.byTooltip('Attach');
+    for (final control in [attach, question, send]) {
+      expect(find.descendant(of: composer, matching: control), findsOneWidget);
+    }
+    expect(tester.getCenter(attach).dy, closeTo(tester.getCenter(send).dy, 1));
+    expect(tester.getTopLeft(find.text('2 of 20 questions today')).dy, greaterThan(tester.getBottomLeft(composer).dy));
+    expect(tester.getBottomLeft(composer).dy, lessThan(370));
+    expect(tester.widget<IconButton>(send).onPressed, isNull);
+
+    await tester.enterText(question, 'Which jobs need attention?\nGroup them by priority.');
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(api.posts.single.$2['question'], 'Which jobs need attention?\nGroup them by priority.');
   });
 
   testWidgets('an instant answer is marked, and the quick questions stay at hand', (tester) async {
@@ -189,6 +217,7 @@ void main() {
     expect(find.text('Answered before · no AI used'), findsOneWidget);
     expect(find.byKey(const Key('ai-again')), findsOneWidget);
     await tester.enterText(find.byKey(const Key('ai-question')), 'And last month?');
+    await tester.pump();
     await tester.tap(find.byKey(const Key('ai-send')));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 150));

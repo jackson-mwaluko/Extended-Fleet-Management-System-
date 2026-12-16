@@ -36,7 +36,7 @@ export const BUCKETS = {
 };
 
 // Confidential uploads are served only through permission-checked endpoints.
-export const PRIVATE_BUCKETS = new Set(['hr-document', 'fuel-contract']);
+export const PRIVATE_BUCKETS = new Set(['hr-document', 'fuel-contract', 'doc-centre']);
 
 const supaEnabled = () => !!(env.supabase?.url && env.supabase?.serviceKey);
 

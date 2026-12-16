@@ -81,8 +81,11 @@ export const resetAttempts = () => attempts.clear();
 
 /* ── Reveal ───────────────────────────────────────────────────────────── */
 
-/** Checks a PIN or the app password and returns a reveal token. */
-export async function reveal(userId, { pin, password }) {
+/**
+ * Checks a PIN or the app password (with the wrong-answer lock) and throws when
+ * it is not right. Also used to confirm a signature in the Document Centre.
+ */
+export async function confirmIdentity(userId, { pin, password }) {
   guardAttempts(userId);
   let ok = false;
   if (pin != null && pin !== '') {
@@ -100,6 +103,11 @@ export async function reveal(userId, { pin, password }) {
     const left = MAX_FAILS - (attempts.get(userId)?.fails || 0);
     throw err(400, left > 0 ? `That is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.` : `Too many wrong tries. Try again in ${LOCK_MINUTES} minutes.`);
   }
+}
+
+/** Checks a PIN or the app password and returns a reveal token. */
+export async function reveal(userId, { pin, password }) {
+  await confirmIdentity(userId, { pin, password });
   const token = jwt.sign({ sub: userId, kind: 'salary-reveal' }, env.jwt.accessSecret, { expiresIn: `${REVEAL_MINUTES}m` });
   return { token, expiresAt: new Date(Date.now() + REVEAL_MINUTES * 60000).toISOString() };
 }

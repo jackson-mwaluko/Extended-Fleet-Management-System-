@@ -12624,3 +12624,371 @@ model AiAnswerCache {
 
   @@index([expiresAt])
 }
+
+// ── Document Centre (phase 1: signing and stamping) ─────────────────────────
+// A person's registered signature. Only its owner can apply it; the image is
+// stored encrypted and never served raw. Replacing it keeps the old versions
+// (historical signing evidence) but makes them inactive.
+model UserSignature {
+  id         String    @id @default(cuid())
+  userId     String
+  version    Int
+  method     String // DRAW | UPLOAD
+  imageKey   String // private, encrypted storage key
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  replacedAt DateTime?
+
+  @@unique([userId, version])
+  @@index([userId, isActive])
+}
+
+// An official company stamp (Super Admin and HR Managers manage them).
+model CompanyStamp {
+  id           String            @id @default(cuid())
+  companyId    String
+  name         String
+  type         String // OFFICIAL | FINANCE | HR | PAID | RECEIVED | DEPARTMENT | OTHER
+  departmentId String?
+  description  String?
+  imageKey     String // private, encrypted storage key
+  version      Int               @default(1)
+  isActive     Boolean           @default(true)
+  createdById  String?
+  updatedById  String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  permissions  StampPermission[]
+
+  @@index([companyId, isActive])
+}
+
+// Who may apply a stamp: a person, a role or a department. Revoking keeps the row (audit).
+model StampPermission {
+  id          String       @id @default(cuid())
+  stampId     String
+  stamp       CompanyStamp @relation(fields: [stampId], references: [id], onDelete: Cascade)
+  companyId   String
+  subjectType String // USER | ROLE | DEPARTMENT
+  subjectId   String
+  grantedById String?
+  createdAt   DateTime     @default(now())
+  revokedAt   DateTime?
+  revokedById String?
+
+  @@index([stampId, revokedAt])
+  @@index([companyId, subjectType, subjectId])
+}
+
+// A document sent for signing and/or stamping.
+model SignDocument {
+  id             String          @id @default(cuid())
+  companyId      String
+  number         String          @unique // DOC-<company code>-2026-000001
+  title          String
+  category       String          @default("OTHER")
+  description    String?
+  instructions   String?
+  priority       String          @default("NORMAL") // LOW | NORMAL | HIGH | URGENT
+  deadline       DateTime?
+  mode           String          @default("SEQUENTIAL") // SEQUENTIAL | PARALLEL
+  status         String          @default("DRAFT") // DRAFT | AWAITING_SIGNATURE | PARTIALLY_SIGNED | AWAITING_STAMP | RETURNED | REJECTED | COMPLETED | CANCELLED
+  confidential   Boolean         @default(false)
+  requesterId    String
+  originalKey    String
+  originalName   String
+  originalHash   String
+  workingKey     String // the PDF as signed so far
+  pageSizes      Json // [{ width, height }] in PDF points
+  attachments    Json? // [{ name, key, type, size }]
+  finalKey       String?
+  finalHash      String?
+  verifyCode     String?         @unique
+  sourceModule   String?
+  sourceId       String?
+  version        Int             @default(1)
+  lastReminderAt DateTime?
+  submittedAt    DateTime?
+  completedAt    DateTime?
+  // Archive and retention (phase 3).
+  legalHold      Boolean         @default(false)
+  disposedAt     DateTime?
+  disposedById   String?
+  disposalReason String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  steps          SignStep[]
+  placements     SignPlacement[]
+  events         SignEvent[]
+
+  @@index([companyId, status])
+  @@index([requesterId, status])
+}
+
+// One signatory's part: sign, stamp, or both, in order (sequential) or together (parallel).
+model SignStep {
+  id          String       @id @default(cuid())
+  documentId  String
+  document    SignDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  order       Int
+  signerId    String? // empty for a signer outside the company (external*)
+  action      String // SIGN | STAMP | SIGN_AND_STAMP
+  stampId     String? // a required stamp, when the requester chose one
+  status      String       @default("WAITING") // WAITING | PENDING | DONE | RETURNED | REJECTED
+  signatureId String?
+  usedStampId String?
+  designation String?
+  comment     String?
+  actedAt     DateTime?
+  actedById   String? // who acted: the signer, or someone signing for them (delegation)
+
+  // A signer outside the company: a link by email, and a one-time code to confirm.
+  externalName         String?
+  externalEmail        String?
+  externalTokenHash    String?   @unique
+  externalExpiresAt    DateTime?
+  externalOtpHash      String?
+  externalOtpExpiresAt DateTime?
+  externalOtpTries     Int       @default(0)
+  externalCodeSentAt   DateTime?
+  externalSignatureKey String?
+
+  @@index([documentId, order])
+  @@index([signerId, status])
+}
+
+// Where on the document a step's signature or stamp goes (fractions of the page, top-left origin).
+model SignPlacement {
+  id         String       @id @default(cuid())
+  documentId String
+  document   SignDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  stepId     String
+  kind       String // SIGNATURE | STAMP
+  page       Int // 1-based
+  x          Float
+  y          Float
+  width      Float
+  height     Float
+
+  @@index([documentId])
+}
+
+// The document's audit trail: each event carries the hash of the one before (tamper-evident).
+model SignEvent {
+  id         String       @id @default(cuid())
+  documentId String
+  document   SignDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  at         DateTime     @default(now())
+  userId     String?
+  action     String
+  detail     Json?
+  prevHash   String?
+  hash       String
+
+  @@index([documentId, at])
+}
+
+// ── Document Centre phase 2: letterheads, templates, document builder ──
+
+// A company letterhead. GENERATED draws it from the company's logo, address
+// and colours; UPLOADED uses a page the company supplies (PDF or Word, first
+// page and optionally a continuation page) behind every page.
+model Letterhead {
+  id             String   @id @default(cuid())
+  companyId      String
+  name           String
+  kind           String   @default("GENERATED") // GENERATED | UPLOADED
+  style          String   @default("CLASSIC") // CLASSIC | MODERN | MINIMAL (GENERATED)
+  primaryColour  String?
+  accentColour   String?
+  showLogo       Boolean  @default(true)
+  showAddress    Boolean  @default(true)
+  footerText     String?
+  backgroundKey  String? // UPLOADED: the letterhead PDF (encrypted)
+  backgroundName String?
+  topMargin      Int      @default(40) // UPLOADED: space kept clear at the top, mm
+  bottomMargin   Int      @default(30) // mm
+  isDefault      Boolean  @default(false)
+  isActive       Boolean  @default(true)
+  version        Int      @default(1)
+  createdById    String?
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([companyId, isActive])
+}
+
+// A reusable document: blocks (headings, paragraphs, lists, tables, signature
+// blocks) with {{placeholders}}, and the fields people fill in. companyId null:
+// for every company. Each save keeps a version.
+model DocTemplate {
+  id           String               @id @default(cuid())
+  companyId    String?
+  name         String
+  category     String               @default("LETTER")
+  description  String?
+  letterheadId String?
+  status       String               @default("ACTIVE") // ACTIVE | ARCHIVED
+  version      Int                  @default(1)
+  blocks       Json
+  fields       Json
+  createdById  String?
+  updatedById  String?
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+  versions     DocTemplateVersion[]
+
+  @@index([companyId, status])
+}
+
+model DocTemplateVersion {
+  id           String      @id @default(cuid())
+  templateId   String
+  template     DocTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  version      Int
+  name         String
+  blocks       Json
+  fields       Json
+  letterheadId String?
+  note         String?
+  createdById  String?
+  createdAt    DateTime    @default(now())
+
+  @@unique([templateId, version])
+}
+
+// A document written in the builder: from a template (or blank), on a
+// letterhead, with its own reference number. SENT once it went for signature.
+model ComposedDocument {
+  id              String   @id @default(cuid())
+  companyId       String
+  reference       String   @unique // e.g. SCG/HR/2026/0007
+  title           String
+  category        String   @default("LETTER")
+  templateId      String?
+  templateVersion Int?
+  letterheadId    String?
+  blocks          Json
+  fields          Json
+  values          Json
+  confidential    Boolean  @default(false)
+  status          String   @default("DRAFT") // DRAFT | SENT
+  signDocumentId  String?
+  createdById     String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([companyId, createdById])
+}
+
+// ── Document Centre phase 3: correspondence, circulation, archive, retention ──
+
+// A letter received, a letter sent, or an internal memo, in the company's
+// register. Scans are kept encrypted (files: [{ name, key, type, size, hash }]).
+model Correspondence {
+  id             String                @id @default(cuid())
+  companyId      String
+  number         String                @unique // SCG/IN/2026/0001
+  direction      String // INCOMING | OUTGOING | INTERNAL
+  subject        String
+  category       String                @default("LETTER")
+  partyName      String? // sender (incoming) or recipient (outgoing)
+  partyAddress   String?
+  partyReference String? // their reference number
+  letterDate     DateTime?
+  registeredAt   DateTime              @default(now()) // received / sent / issued
+  channel        String? // HAND | POST | EMAIL | COURIER | PORTAL | OTHER
+  summary        String?
+  confidential   Boolean               @default(false)
+  departmentId   String?
+  status         String                @default("OPEN") // OPEN | IN_PROGRESS | ACTIONED | CLOSED
+  replyNeeded    Boolean               @default(false)
+  dueDate        DateTime?
+  ownerId        String? // the action officer
+  files          Json?
+  signDocumentId String? // the signed document this letter is (outgoing)
+  inReplyToId    String?
+  legalHold      Boolean               @default(false)
+  closedAt       DateTime?
+  disposedAt     DateTime?
+  disposedById   String?
+  disposalReason String?
+  createdById    String
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  routes         CorrespondenceRoute[]
+  events         CorrespondenceEvent[]
+
+  @@index([companyId, direction, status])
+  @@index([ownerId, status])
+}
+
+// One person a letter or memo was circulated to: to act on, to read, or to
+// acknowledge.
+model CorrespondenceRoute {
+  id               String         @id @default(cuid())
+  correspondenceId String
+  correspondence   Correspondence @relation(fields: [correspondenceId], references: [id], onDelete: Cascade)
+  userId           String
+  purpose          String // ACTION | INFORMATION | ACKNOWLEDGE
+  instructions     String?
+  dueDate          DateTime?
+  sentById         String
+  sentAt           DateTime       @default(now())
+  readAt           DateTime?
+  acknowledgedAt   DateTime?
+  completedAt      DateTime?
+  note             String?
+
+  @@unique([correspondenceId, userId, purpose])
+  @@index([userId, completedAt])
+}
+
+// The record of a correspondence item, hash-chained like SignEvent.
+model CorrespondenceEvent {
+  id         String         @id @default(cuid())
+  documentId String
+  document   Correspondence @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  at         DateTime       @default(now())
+  userId     String?
+  action     String
+  detail     Json?
+  prevHash   String?
+  hash       String
+
+  @@index([documentId, at])
+}
+
+// How long records are kept before they are due for review and disposal.
+// companyId null: every company. category "*": every category of that kind.
+model RetentionRule {
+  id          String   @id @default(cuid())
+  companyId   String?
+  kind        String // SIGNED | CORRESPONDENCE
+  category    String   @default("*")
+  years       Int
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([companyId, kind, category])
+}
+
+// Someone signs for another person while they are away: from startsAt to
+// endsAt, unless revoked. The delegate uses their own signature, marked "for".
+model SignDelegation {
+  id          String    @id @default(cuid())
+  userId      String // the person away
+  delegateId  String // who signs for them
+  startsAt    DateTime
+  endsAt      DateTime
+  reason      String?
+  createdById String
+  createdAt   DateTime  @default(now())
+  revokedAt   DateTime?
+  revokedById String?
+
+  @@index([delegateId, startsAt, endsAt])
+  @@index([userId, startsAt, endsAt])
+}

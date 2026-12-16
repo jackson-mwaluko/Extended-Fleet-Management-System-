@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/display_currency.dart';
 import '../../core/json.dart';
 import '../../core/resource.dart';
 import '../../core/session.dart';
@@ -58,10 +59,10 @@ ReportPeriod periodFor(String key, DateTime now) {
 /// One report request; a record, so equal requests share a provider.
 typedef ReportQuery = ({String path, String from, String to});
 
-Resource reportResource(ReportQuery q) => Resource(q.path, query: {'from': q.from, 'to': q.to});
+Resource reportResource(ReportQuery q, String? currency) => Resource(q.path, query: {'from': q.from, 'to': q.to, 'currency': ?currency});
 
 final financeReportProvider = FutureProvider.autoDispose.family<Json, ReportQuery>(
-  (ref, q) async => asJson(await loadResource(ref, reportResource(q))),
+  (ref, q) async => asJson(await loadResource(ref, reportResource(q, ref.watch(appCurrencyProvider)))),
 );
 
 /// Percentage change; null when there is nothing to compare with.

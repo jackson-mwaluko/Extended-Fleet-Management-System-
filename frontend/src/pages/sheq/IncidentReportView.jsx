@@ -11,6 +11,7 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { TYPE } from '../../theme/typeScale.js';
 import { ShareIncidentReport, downloadIncidentReport } from '../../components/sheq/IncidentReportDialog.jsx';
+import SendForSignature from '../../components/docCentre/SendForSignature.jsx';
 
 const pretty = (s) => (s ? String(s).replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()) : '—');
 
@@ -49,6 +50,7 @@ export default function IncidentReportView() {
       <Stack direction="row" spacing={1}>
         <Button variant="contained" disableElevation startIcon={<PictureAsPdfIcon />} onClick={() => downloadIncidentReport(ir, 'pdf', toast)} sx={{ textTransform: 'none', fontWeight: 800 }}>Download PDF</Button>
         <Button variant="outlined" startIcon={<DescriptionIcon />} onClick={() => downloadIncidentReport(ir, 'docx', toast)} sx={{ textTransform: 'none', fontWeight: 800 }}>Download Word</Button>
+        <SendForSignature source="INCIDENT_REPORT" id={ir.id} />
         {ir.canShare && <Button onClick={() => navigate(`/sheq/cases/${ir.reportId}`)} sx={{ textTransform: 'none' }}>Open the case</Button>}
       </Stack>
       <Card variant="outlined"><CardContent>

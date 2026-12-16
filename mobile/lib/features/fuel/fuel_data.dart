@@ -44,16 +44,6 @@ extension FuelAccess on Session {
 const fuelOverviewResource = Resource('$_base/overview');
 final fuelOverviewProvider = FutureProvider.autoDispose<Json>((ref) async => asJson(await loadResource(ref, fuelOverviewResource)));
 
-/// Currency the Fuel dashboard shows money in: null = the company's reporting
-/// currency (as on the web, where the Currency box starts empty).
-class FuelCurrencyNotifier extends Notifier<String?> {
-  @override
-  String? build() => null;
-  void set(String? currency) => state = currency;
-}
-
-final fuelCurrencyProvider = NotifierProvider<FuelCurrencyNotifier, String?>(FuelCurrencyNotifier.new);
-
 /// The Fuel dashboard: this month against the same days of last month, the
 /// daily trend over [days] (7, 30 or 90), fuel by route and the latest
 /// requests, with money in [currency] (null = company currency).

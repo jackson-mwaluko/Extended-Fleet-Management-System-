@@ -21,8 +21,12 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=4000
 
+# LibreOffice (writer only, no GUI) turns Word uploads into PDF in the Document
+# Centre. Liberation and Carlito/Caladea fonts keep Arial/Times/Calibri/Cambria
+# documents laid out as they were in Word.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssl ca-certificates tini \
+       libreoffice-writer-nogui fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=deps /app/node_modules ./node_modules
