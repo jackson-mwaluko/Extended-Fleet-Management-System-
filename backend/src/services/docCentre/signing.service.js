@@ -20,6 +20,7 @@ import { env } from '../../config/env.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAccessCompany, companyScopeWhere, resolveWriteCompanyId } from '../../utils/companyScope.js';
 import { notify } from '../notification.service.js';
+import { moduleEnabledResolver } from '../moduleVisibility.service.js';
 import { sendEmail } from '../email.service.js';
 import { confirmIdentity } from '../advance/salaryPrivacy.service.js';
 import { putSecret, getSecret, dropSecret, sha256 } from './vault.js';
@@ -585,11 +586,13 @@ export async function remind(req, id) {
 
 /** Daily: remind people of documents still waiting for them; warn on overdue ones. */
 export async function runSigningReminders(now = new Date()) {
-  const docs = await prisma.signDocument.findMany({
+  const { isEnabled, any } = await moduleEnabledResolver('documents');
+  if (!any) return { documents: 0, sent: 0 };
+  const docs = (await prisma.signDocument.findMany({
     where: { status: { in: ACTIVE } },
     include: { steps: { where: { status: 'PENDING' } } },
     take: 2000,
-  });
+  })).filter((d) => isEnabled(d.companyId));
   const since = new Date(now.getTime() - 20 * 60 * 60 * 1000);
   let sent = 0;
   for (const d of docs) {

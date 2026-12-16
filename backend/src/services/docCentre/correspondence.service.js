@@ -18,6 +18,7 @@ import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { canAccessCompany, companyScopeWhere, resolveWriteCompanyId } from '../../utils/companyScope.js';
 import { notify } from '../notification.service.js';
+import { moduleEnabledResolver } from '../moduleVisibility.service.js';
 import { putSecret, getSecret, sha256 } from './vault.js';
 import { addEvent, verifyChain, origin } from './events.js';
 import { ownRole, personName } from './stamps.service.js';
@@ -447,11 +448,13 @@ export async function counts(user) {
 export async function runCorrespondenceReminders(now = new Date()) {
   const since = new Date(now.getTime() - 20 * 3600 * 1000);
   const ackBefore = new Date(now.getTime() - 3 * 24 * 3600 * 1000);
-  const routes = await prisma.correspondenceRoute.findMany({
+  const { isEnabled, any } = await moduleEnabledResolver('documents');
+  if (!any) return { routes: 0, replies: 0, sent: 0 };
+  const routes = (await prisma.correspondenceRoute.findMany({
     where: { completedAt: null, correspondence: { status: { not: 'CLOSED' }, disposedAt: null }, OR: [{ dueDate: { lt: now } }, { purpose: 'ACKNOWLEDGE', sentAt: { lt: ackBefore } }] },
-    include: { correspondence: { select: { id: true, number: true, subject: true } } },
+    include: { correspondence: { select: { id: true, number: true, subject: true, companyId: true } } },
     take: 3000,
-  });
+  })).filter((r) => isEnabled(r.correspondence.companyId));
   let sent = 0;
   for (const r of routes) {
     const overdue = r.dueDate && r.dueDate < now;
@@ -462,7 +465,7 @@ export async function runCorrespondenceReminders(now = new Date()) {
     }).catch(() => null);
     if (n) sent += 1;
   }
-  const replies = await prisma.correspondence.findMany({ where: { replyNeeded: true, dueDate: { lt: now }, status: { in: ['OPEN', 'IN_PROGRESS'] }, ownerId: { not: null }, disposedAt: null }, take: 2000 });
+  const replies = (await prisma.correspondence.findMany({ where: { replyNeeded: true, dueDate: { lt: now }, status: { in: ['OPEN', 'IN_PROGRESS'] }, ownerId: { not: null }, disposedAt: null }, take: 2000 })).filter((c) => isEnabled(c.companyId));
   for (const c of replies) {
     const n = await notify({ userId: c.ownerId, type: 'DOCUMENT', link: LINK(c.id), onceSince: since, severity: 'WARNING', email: true, title: 'Reply overdue', message: `${c.number}: ${c.subject} needed a reply by ${c.dueDate.toLocaleDateString('en-GB')}.` }).catch(() => null);
     if (n) sent += 1;

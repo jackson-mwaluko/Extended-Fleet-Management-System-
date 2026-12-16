@@ -14,6 +14,7 @@ import 'history_tab.dart';
 import 'home_tab.dart';
 import 'me_tab.dart';
 import 'post_trip_inspection_screen.dart';
+import '../../core/session.dart';
 
 class DriverShell extends ConsumerStatefulWidget {
   const DriverShell({super.key});
@@ -41,6 +42,7 @@ class _DriverShellState extends ConsumerState<DriverShell> with WidgetsBindingOb
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      ref.read(sessionProvider).refreshMe();
       ref.invalidate(driverHomeProvider);
       ref.invalidate(notificationsProvider);
     }

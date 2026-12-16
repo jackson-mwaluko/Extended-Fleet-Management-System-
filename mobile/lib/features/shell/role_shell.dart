@@ -10,6 +10,7 @@ import '../../core/theme.dart';
 import '../common/currency_setting.dart';
 import '../common/sync_status.dart';
 import '../notifications/notifications.dart';
+import '../../core/session.dart';
 
 /// One bottom-nav destination of a role's app.
 class RoleTab {
@@ -75,6 +76,8 @@ class _RoleShellState extends ConsumerState<RoleShell> with WidgetsBindingObserv
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // Modules switched on or off in Settings, new permissions: without signing out.
+      ref.read(sessionProvider).refreshMe();
       ref.invalidate(notificationsProvider);
       widget.onResume?.call(ref);
       maybePromptDailyRate(context, ref);

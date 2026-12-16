@@ -1,11 +1,14 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/auth.js';
+import { requireSubscribedModule } from '../middleware/moduleSubscription.js';
 import * as dc from '../controllers/docCentreController.js';
 
-// Document Centre: every signed-in user. Each document and stamp checks who
-// may see or use it (services/docCentre/*).
+// Document Centre: its own module ('documents'), switched on or off per company
+// in Settings. Inside it, every signed-in user; each document and stamp checks
+// who may see or use it (services/docCentre/*). The public verify and
+// outside-signer pages (routes/index.js) stay open: their links are already out.
 const router = Router();
-router.use(authenticate);
+router.use(authenticate, requireSubscribedModule('documents'));
 
 router.get('/options', dc.options);
 router.get('/dashboard', dc.dashboard);

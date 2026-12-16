@@ -28,6 +28,58 @@ const docNeeded = {'SIGN': 'Your signature is needed', 'STAMP': 'Your stamp is n
 bool docSigns(String? a) => a == 'SIGN' || a == 'SIGN_AND_STAMP';
 bool docStamps(String? a) => a == 'STAMP' || a == 'SIGN_AND_STAMP';
 
+extension DocCentreAccess on Session {
+  /// The Document Centre module is switched on for the company (Settings).
+  bool get documentsOn => moduleOn('documents');
+}
+
+/// What is waiting for me in the Document Centre: to sign or stamp, and circulated to me.
+final docCountsProvider = FutureProvider.autoDispose<({int sign, int stamp, int circulated})>((ref) async {
+  ref.watch(actingCompanyProvider);
+  final api = ref.watch(apiProvider);
+  final dash = asJson(await api.get('/doc-centre/dashboard', cache: false)).obj('counts') ?? const <String, dynamic>{};
+  var circulated = 0;
+  try {
+    circulated = (asJson(await api.get('/doc-centre/correspondence/options', cache: false)).obj('counts')?.number('routed') ?? 0).toInt();
+  } catch (_) {}
+  return (sign: (dash.number('awaiting') ?? 0).toInt(), stamp: (dash.number('stamping') ?? 0).toInt(), circulated: circulated);
+});
+
+/// The way into the Document Centre from a home or Me tab; nothing when the module is off.
+/// hideWhenEmpty: only when something is waiting (for busy home screens).
+class DocCentreCard extends ConsumerWidget {
+  const DocCentreCard({super.key, this.hideWhenEmpty = false});
+  final bool hideWhenEmpty;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(sessionRevisionProvider);
+    if (!ref.watch(sessionProvider).documentsOn) return const SizedBox.shrink();
+    final tr = ref.watch(trProvider);
+    final counts = ref.watch(docCountsProvider).value;
+    final waiting = (counts?.sign ?? 0) + (counts?.circulated ?? 0);
+    if (hideWhenEmpty && waiting == 0) return const SizedBox.shrink();
+    final parts = [
+      if ((counts?.sign ?? 0) > 0) '${counts!.sign} ${tr('to sign')}',
+      if ((counts?.circulated ?? 0) > 0) '${counts!.circulated} ${tr('circulated to you')}',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TileCard(
+        icon: Iconsax.edit_2,
+        iconColor: Accents.blue,
+        title: tr('Document Centre'),
+        subtitle: parts.isEmpty ? tr('Nothing waiting for you') : parts.join(' · '),
+        trailing: waiting > 0 ? Tag('$waiting', color: Accents.amber) : const Icon(Iconsax.arrow_right_3, size: 18),
+        onTap: () async {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DocCentreScreen()));
+          ref.invalidate(docCountsProvider);
+        },
+      ),
+    );
+  }
+}
+
 /// A Document Centre status as people say it (pure).
 String docStatusLabel(String? s) => const {
       'DRAFT': 'Draft',

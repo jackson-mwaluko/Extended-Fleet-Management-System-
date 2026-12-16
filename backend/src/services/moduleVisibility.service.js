@@ -4,7 +4,7 @@ import { cached, invalidate } from '../utils/ttlCache.js';
 // Retired product modules — kept for route/API guards but never enabled in UI.
 export const RETIRED_MODULE_KEYS = ['treasury'];
 
-export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'stores', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr'];
+export const MODULE_KEYS = ['fleet', 'fuel', 'compliance', 'workshop', 'stores', 'sheq', 'ict', 'governance', 'finance', 'fx', 'hr', 'documents'];
 
 // Stores & Procurement used to be part of Workshop: until a company (or the product
 // default) sets it, it follows Workshop, so nobody loses Stores when it became a module.

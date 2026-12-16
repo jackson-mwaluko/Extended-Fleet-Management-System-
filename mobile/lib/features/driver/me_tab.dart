@@ -23,6 +23,7 @@ import '../sheq/driver_tests.dart';
 import '../fuel/fuel_loss.dart';
 import '../attendance/attendance_screens.dart';
 import '../leave/leave_screens.dart';
+import '../docs/doc_centre.dart';
 
 final _truckHistoryProvider = FutureProvider.autoDispose<List<Json>>((ref) async {
   final api = ref.watch(apiProvider);
@@ -180,6 +181,7 @@ class DriverMeTab extends ConsumerWidget {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DriverTestsScreen())),
         ),
         const SizedBox(height: 12),
+        const DocCentreCard(),
         TileCard(
           icon: Iconsax.note_2,
           iconColor: Colors.orange.shade700,

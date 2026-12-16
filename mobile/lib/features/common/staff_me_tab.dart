@@ -197,7 +197,8 @@ class StaffMeTab extends ConsumerWidget {
               onTap: () => open(const MySheqScreen()),
             ),
             SettingsRow(icon: Iconsax.note_2, color: Accents.amber, title: tr('Notes & reminders'), subtitle: tr('Your notes, to-dos and reminders'), onTap: () => open(const NotesScreen())),
-            SettingsRow(icon: Iconsax.edit_2, color: Accents.blue, title: tr('Document Centre'), subtitle: tr('Signing requests, your signature and signed copies'), onTap: () => open(const DocCentreScreen())),
+            if (session.documentsOn)
+              SettingsRow(icon: Iconsax.edit_2, color: Accents.blue, title: tr('Document Centre'), subtitle: tr('Signing requests, your signature and signed copies'), onTap: () => open(const DocCentreScreen())),
             if (user['canChooseCurrency'] == true) const CurrencySettingRow(),
             if (session.fxOn)
               SettingsRow(

@@ -43,6 +43,7 @@ import SettingsSuggestIcon from '@mui/icons-material/SettingsSuggestOutlined';
 import MyPreferences from '../components/settings/MyPreferences.jsx';
 import { useI18n } from '../context/I18nContext.jsx';
 import { fleetDriverText } from '../i18n/fleetDriverCopy.js';
+import HistoryEduIcon from '@mui/icons-material/HistoryEduOutlined';
 import {
   SettingsSection, SettingsTabShell, SettingsIconBadge, settingsPageSx, settingsPanelGrey,
 } from './settings/_ui.jsx';
@@ -56,6 +57,7 @@ const MODULE_ICONS = {
   governance: GavelIcon,
   finance: QueryStatsIcon,
   fx: CurrencyExchangeIcon,
+  documents: HistoryEduIcon,
 };
 
 const PRESETS = [
@@ -143,7 +145,7 @@ export default function Settings() {
     const allOff = Object.fromEntries(MODULE_KEYS.map((key) => [key, false]));
     const presets = {
       full: Object.fromEntries(MODULE_KEYS.map((key) => [key, true])),
-      transport: { ...allOff, fleet: true, fuel: true, compliance: true, workshop: true, sheq: true, ict: true, finance: true, fx: true },
+      transport: { ...allOff, fleet: true, fuel: true, compliance: true, workshop: true, sheq: true, ict: true, finance: true, fx: true, documents: true },
       ict: { ...allOff, ict: true, governance: true },
     };
     setModuleFlags(presets[preset] || moduleFlags);

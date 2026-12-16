@@ -1,4 +1,11 @@
 import HistoryEduIcon from '@mui/icons-material/HistoryEduOutlined';
+import DrawDocIcon from '@mui/icons-material/DrawOutlined';
+import ArticleDocIcon from '@mui/icons-material/ArticleOutlined';
+import LibraryDocIcon from '@mui/icons-material/LibraryBooksOutlined';
+import MailDocIcon from '@mui/icons-material/MailOutlined';
+import ArchiveDocIcon from '@mui/icons-material/Inventory2Outlined';
+import StampDocIcon from '@mui/icons-material/ApprovalOutlined';
+import WebDocIcon from '@mui/icons-material/WebOutlined';
 import TransactionsIcon from '@mui/icons-material/HistoryRounded';
 import AutorenewIcon from '@mui/icons-material/AutorenewOutlined';
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCartOutlined';
@@ -124,8 +131,6 @@ export const NAV = [
       { label: 'My Assets', path: '/assets', icon: DevicesIcon, hideForStaff: true },
       { label: 'My Requests', path: '/requests', icon: InboxIcon, hideForStaff: true },
       { label: 'My Purchase Requests', path: '/procurement/requests', icon: ShoppingCartIcon, hideForRoles: ['DRIVER'] },
-      // Document Centre: signing requests, my signature, company stamps (managers).
-      { label: 'Document Centre', path: '/doc-centre', icon: HistoryEduIcon },
       // In-app HR self-service: shown only where the opt-in 'hr' module is on.
       // Here (not in HR & Payroll) so every role reaches its own leave, and line
       // managers reach approvals, whatever their sidebar focus.
@@ -143,6 +148,26 @@ export const NAV = [
     ]},
     { section: 'Personal', items: [
       { label: 'My Notes', path: '/notes', icon: StickyNote2Icon },
+    ]},
+  ]},
+
+  // Document Centre: its own module ('documents'), on or off per company in Settings.
+  { group: 'Document Centre', icon: HistoryEduIcon, defaultOpen: false, children: [
+    { section: 'Signing', items: [
+      { label: 'Signing Dashboard', path: '/doc-centre', icon: HistoryEduIcon, exact: true },
+      { label: 'My Signature', path: '/doc-centre/signature', icon: DrawDocIcon },
+    ]},
+    { section: 'Write', items: [
+      { label: 'Write a Document', path: '/doc-centre/compose', icon: ArticleDocIcon },
+      { label: 'Templates', path: '/doc-centre/templates', icon: LibraryDocIcon },
+    ]},
+    { section: 'Records', items: [
+      { label: 'Correspondence', path: '/doc-centre/correspondence', icon: MailDocIcon },
+      { label: 'Archive', path: '/doc-centre/archive', icon: ArchiveDocIcon },
+    ]},
+    { section: 'Administration', items: [
+      { label: 'Company Stamps', path: '/doc-centre/stamps', icon: StampDocIcon, roles: ['SUPER_ADMIN', 'HR_MANAGER'] },
+      { label: 'Letterheads', path: '/doc-centre/letterheads', icon: WebDocIcon, roles: ['SUPER_ADMIN', 'HR_MANAGER'] },
     ]},
   ]},
 

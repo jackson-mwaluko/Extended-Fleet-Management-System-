@@ -13,6 +13,9 @@ import 'package:intl/date_symbol_data_local.dart';
 class _Api extends ApiClient {
   _Api({this.hasSignature = true}) : super(TokenStore());
   final bool hasSignature;
+  bool documentsOnServer = true;
+  bool offline = false;
+  int meReads = 0;
   final posts = <(String, Map<String, dynamic>)>[];
 
   static const _doc = {
@@ -23,6 +26,14 @@ class _Api extends ApiClient {
   @override
   Future<dynamic> get(String path, {Map<String, dynamic>? query, bool cache = true, Duration? timeout, bool fresh = false, bool fallbackToCache = true}) async {
     switch (path) {
+      case '/auth/me':
+        meReads++;
+        if (offline) throw ApiException('No connection');
+        return {'id': 'u1', 'role': 'FUEL_MANAGER', 'firstName': 'Asha', 'lastName': 'M', 'modules': {'documents': documentsOnServer}};
+      case '/doc-centre/dashboard':
+        return {'counts': {'awaiting': 2, 'stamping': 0}};
+      case '/doc-centre/correspondence/options':
+        return {'counts': {'routed': 1}};
       case '/doc-centre/options':
         return {'hasSignature': hasSignature, 'hasPin': true, 'canManageStamps': false};
       case '/doc-centre/documents':
@@ -62,13 +73,13 @@ class _Api extends ApiClient {
   }
 }
 
-Future<_Api> _pump(WidgetTester tester, Widget child, {bool hasSignature = true}) async {
+Future<_Api> _pump(WidgetTester tester, Widget child, {bool hasSignature = true, bool documentsOn = true}) async {
   tester.view.physicalSize = const Size(1080, 2340);
   tester.view.devicePixelRatio = 2.75;
   addTearDown(tester.view.reset);
   final api = _Api(hasSignature: hasSignature);
   final session = Session(api)
-    ..user = {'role': 'FUEL_MANAGER', 'firstName': 'Asha', 'lastName': 'M', 'fleetPermissions': <String>[], 'permissions': <String>[], 'hrPermissions': <String>[], 'modules': <String, bool>{}};
+    ..user = {'role': 'FUEL_MANAGER', 'firstName': 'Asha', 'lastName': 'M', 'fleetPermissions': <String>[], 'permissions': <String>[], 'hrPermissions': <String>[], 'modules': <String, bool>{'documents': documentsOn}};
   await tester.pumpWidget(ProviderScope(
     key: UniqueKey(),
     overrides: [
@@ -99,6 +110,36 @@ void main() {
     expect(docStatusLabel('SOMETHING_NEW'), 'Something New');
     expect(docSigns('SIGN_AND_STAMP'), isTrue);
     expect(docStamps('SIGN'), isFalse);
+  });
+
+  testWidgets('the Document Centre card shows what waits, and is gone when the module is off', (tester) async {
+    await _pump(tester, const Scaffold(body: DocCentreCard()));
+    expect(find.text('Document Centre'), findsOneWidget);
+    expect(find.text('2 to sign · 1 circulated to you'), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+
+    await _pump(tester, const Scaffold(body: DocCentreCard()), documentsOn: false);
+    expect(find.text('Document Centre'), findsNothing);
+  });
+
+  testWidgets('switching the module off in Settings reaches an open app when it comes back to the front', (tester) async {
+    final api = await _pump(tester, const Scaffold(body: DocCentreCard()));
+    final session = ProviderScope.containerOf(tester.element(find.byType(DocCentreCard))).read(sessionProvider);
+    session.status = SessionStatus.signedIn;
+    expect(find.text('Document Centre'), findsOneWidget);
+
+    api.documentsOnServer = false;
+    await tester.runAsync(() => session.refreshMe());
+    await _settle(tester);
+    expect(api.meReads, 1);
+    expect(find.text('Document Centre'), findsNothing);
+
+    // Not again within 30 seconds; and offline it keeps what it had.
+    await tester.runAsync(() => session.refreshMe());
+    expect(api.meReads, 1);
+    api.offline = true;
+    await tester.runAsync(() => session.refreshMe(minGap: Duration.zero));
+    expect(session.moduleOn('documents'), isFalse);
   });
 
   testWidgets('lists what needs me and opens a document', (tester) async {

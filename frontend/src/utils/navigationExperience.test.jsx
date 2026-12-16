@@ -94,7 +94,7 @@ describe('driver workspace role matrix', () => {
     const { result } = renderHook(() => useNavigationExperience());
     const workspace = result.current.filteredNav.find((entry) => entry.group === 'My Workspace');
     const paths = workspace.children.flatMap((section) => section.items.map((item) => item.path));
-    expect(paths).toEqual(['/', '/my-desk', '/fleet/driver/trip-history', '/report', '/issues/my', '/assets', '/requests', '/doc-centre', '/notes']);
+    expect(paths).toEqual(['/', '/my-desk', '/fleet/driver/trip-history', '/report', '/issues/my', '/assets', '/requests', '/notes']);
     for (const path of [...paths, '/chat', '/notifications', '/settings']) {
       expect(pathBlockedByModulePolicy({ path, user, moduleVisibility: {} })).toBe(false);
     }
@@ -188,5 +188,29 @@ describe('governance pages under Settings', () => {
     const { result } = renderHook(() => useNavigationExperience());
     const visible = settingsPaths(result.current.filteredNav);
     for (const path of ['/users', '/companies', '/audits', '/activity']) expect(visible).not.toContain(path);
+  });
+});
+
+describe('the Document Centre module', () => {
+  const group = (nav) => nav.find((entry) => entry.group === 'Document Centre');
+  const groupPaths = (nav) => group(nav).children.flatMap((section) => section.items.map((item) => item.path));
+
+  it('is its own group for every role (everyone may be asked to sign); admin pages only for Super Admin and HR Manager', () => {
+    for (const role of ['DRIVER', 'TRANSPORT_COORDINATOR', 'WORKSHOP_MANAGER', 'FINANCE_OFFICER']) {
+      user.role = role;
+      const { result } = renderHook(() => useNavigationExperience());
+      expect(groupPaths(result.current.filteredNav), role).toEqual(['/doc-centre', '/doc-centre/signature', '/doc-centre/compose', '/doc-centre/templates', '/doc-centre/correspondence', '/doc-centre/archive']);
+    }
+    user.role = 'HR_MANAGER';
+    const { result } = renderHook(() => useNavigationExperience());
+    expect(groupPaths(result.current.filteredNav)).toEqual(expect.arrayContaining(['/doc-centre/stamps', '/doc-centre/letterheads']));
+  });
+
+  it('disappears, and its pages are closed, when the module is switched off', () => {
+    modules.documents = false;
+    const { result } = renderHook(() => useNavigationExperience());
+    expect(group(result.current.filteredNav)).toBeUndefined();
+    expect(pathBlockedByModulePolicy({ path: '/doc-centre/compose', user, moduleVisibility: { documents: false } })).toBe(true);
+    expect(pathBlockedByModulePolicy({ path: '/doc-centre/compose', user, moduleVisibility: {} })).toBe(false);
   });
 });

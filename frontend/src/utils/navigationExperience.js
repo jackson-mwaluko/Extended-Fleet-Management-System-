@@ -89,7 +89,7 @@ export function useNavigationExperience() {
     };
 
     const filteredNav = NAV.map((entry) => {
-      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance', 'Fleet and Transport', 'Fuel', 'Settings'].includes(entry.group)) return null;
+      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance', 'Fleet and Transport', 'Fuel', 'Document Centre', 'Settings'].includes(entry.group)) return null;
       // Drivers work from their own workspace (and the mobile app), not the Fleet or Fuel desks.
       if (user?.role === 'DRIVER' && ['Fleet and Transport', 'Fuel'].includes(entry.group)) return null;
       if (!entryEnabled(entry)) return null;

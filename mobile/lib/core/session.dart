@@ -146,7 +146,29 @@ class Session extends ChangeNotifier {
     _reset();
   }
 
+  DateTime? _meReadAt;
+
+  /// Reads /auth/me again (when the app comes back to the front), so a module
+  /// switched on or off in Settings, a new role or new permissions show
+  /// without signing out. At most every [minGap]; offline it keeps what it had.
+  Future<void> refreshMe({Duration minGap = const Duration(seconds: 30)}) async {
+    if (status != SessionStatus.signedIn || user == null) return;
+    final now = DateTime.now();
+    if (_meReadAt != null && now.difference(_meReadAt!) < minGap) return;
+    _meReadAt = now;
+    final before = user;
+    try {
+      await _loadMe();
+    } catch (_) {
+      // No connection, or the server is busy: keep the saved profile.
+    } finally {
+      // Saving the offline copy can fail after the profile was updated: redraw anyway.
+      if (!identical(before, user)) notifyListeners();
+    }
+  }
+
   Future<void> _loadMe() async {
+    _meReadAt = DateTime.now();
     final me = await api.get('/auth/me', cache: false) as Map;
     user = {...?user, ...Map<String, dynamic>.from(me)};
     mustChangePassword = me['mustChangePassword'] == true;
@@ -199,4 +221,20 @@ final actingCompanyProvider = NotifierProvider<ActingCompanyNotifier, String?>(A
 
 /// Created in main() and injected with an override.
 final sessionProvider = Provider<Session>((ref) => throw UnimplementedError('sessionProvider must be overridden'));
+
+/// Changes whenever the session does (signed in, profile re-read, company
+/// switched). Watch it next to [sessionProvider] where what is shown depends on
+/// the user's modules or permissions, so the screen redraws when they change.
+final sessionRevisionProvider = NotifierProvider<SessionRevision, int>(SessionRevision.new);
+
+class SessionRevision extends Notifier<int> {
+  @override
+  int build() {
+    final session = ref.watch(sessionProvider);
+    void bump() => state = state + 1;
+    session.addListener(bump);
+    ref.onDispose(() => session.removeListener(bump));
+    return 0;
+  }
+}
 final apiProvider = Provider<ApiClient>((ref) => ref.watch(sessionProvider).api);
