@@ -48,7 +48,7 @@ beforeEach(() => {
     if (url === '/doc-centre/dashboard') return { data: { data: { counts: { awaiting: 1, stamping: 0, submitted: 3, partial: 0, completed: 5, returned: 0, overdue: 0, drafts: 1 }, canSeeCompany: false, recent: [] } } };
     if (url === '/doc-centre/documents') return { data: { data: { rows: [ROW], total: 1 } } };
     if (url === '/doc-centre/documents/d1') return { data: { data: base } };
-    if (url === '/doc-centre/people') return { data: { data: [{ id: 'u-gm', name: 'Gabe Manager', jobTitle: 'General Manager' }] } };
+    if (url === '/doc-centre/people') return { data: { data: [{ id: 'u-gm', name: 'Gabe Manager', jobTitle: 'General Manager' }, { id: 'u-hr', name: 'Hana HR', jobTitle: 'HR Manager' }] } };
     return { data: { data: [] } };
   });
 });
@@ -73,10 +73,29 @@ describe('Document Centre home', () => {
     const input = dialog.querySelector('input[type="file"]');
     fireEvent.change(input, { target: { files: [new File(['%PDF-1.4'], 'Lease.pdf', { type: 'application/pdf' })] } });
     expect(within(dialog).getByLabelText('Title')).toHaveValue('Lease');
+
+    // Who signs, and who is kept informed.
+    fireEvent.mouseDown(within(dialog).getByLabelText('Add someone to sign'));
+    fireEvent.click(await screen.findByRole('option', { name: /Gabe Manager/ }));
+    expect(within(dialog).getByText('Gabe Manager')).toBeInTheDocument();
+    fireEvent.mouseDown(within(dialog).getByLabelText('Add someone to keep informed'));
+    // Someone already on the request is not offered again.
+    await screen.findByRole('option', { name: /Hana HR/ });
+    expect(screen.queryByRole('option', { name: /Gabe Manager/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: /Hana HR/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Someone outside' }));
+    fireEvent.change(within(dialog).getByLabelText('Their name'), { target: { value: 'Omar Owner' } });
+    fireEvent.change(within(dialog).getByLabelText('Their email'), { target: { value: 'Omar@Example.com' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+
     fireEvent.click(within(dialog).getByRole('button', { name: 'Upload and continue' }));
     await waitFor(() => expect(state.nav).toHaveBeenCalledWith('/doc-centre/documents/d9'));
     expect(state.post.mock.calls[0][0]).toBe('/doc-centre/documents');
-    expect(state.post.mock.calls[0][1]).toBeInstanceOf(FormData);
+    const sent = state.post.mock.calls[0][1];
+    expect(sent).toBeInstanceOf(FormData);
+    expect(JSON.parse(sent.get('steps'))).toEqual([{ signerId: 'u-gm', action: 'SIGN' }, { external: { name: 'Omar Owner', email: 'omar@example.com' }, action: 'SIGN' }]);
+    expect(JSON.parse(sent.get('watchers'))).toEqual(['u-hr']);
+    expect(sent.get('mode')).toBe('SEQUENTIAL');
   });
 
   it('shows the empty signing list and expands recent activity without leaving the dashboard', async () => {

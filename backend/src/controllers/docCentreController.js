@@ -47,7 +47,7 @@ export const options = asyncHandler(async (req, res) => ok(res, {
 }));
 export const dashboard = asyncHandler(async (req, res) => ok(res, await signing.dashboard(req.user)));
 export const list = asyncHandler(async (req, res) => ok(res, await signing.listDocuments(req.user, req.query)));
-export const people = asyncHandler(async (req, res) => ok(res, await signing.people(req.user, req.query)));
+export const people = asyncHandler(async (req, res) => ok(res, await signing.people(req.user, req.query, { actingCompanyId: req.actingCompanyId || null })));
 
 /* Documents */
 export const create = asyncHandler(async (req, res) => {

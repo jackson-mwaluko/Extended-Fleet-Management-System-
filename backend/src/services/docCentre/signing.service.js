@@ -18,7 +18,7 @@ import crypto from 'crypto';
 import prisma from '../../config/prisma.js';
 import { env } from '../../config/env.js';
 import ApiError from '../../utils/ApiError.js';
-import { canAccessCompany, companyScopeWhere, resolveWriteCompanyId } from '../../utils/companyScope.js';
+import { accessibleCompanyIds, canAccessCompany, companyScopeWhere, resolveWriteCompanyId } from '../../utils/companyScope.js';
 import { notify } from '../notification.service.js';
 import { moduleEnabledResolver } from '../moduleVisibility.service.js';
 import { sendEmail } from '../email.service.js';
@@ -137,10 +137,12 @@ export function nextPending(doc, steps) {
 
 /* ── Access ───────────────────────────────────────────────────────────── */
 
-export const involves = (userId) => ({ OR: [{ requesterId: userId }, { steps: { some: { OR: [{ signerId: userId }, { actedById: userId }] } } }] });
+export const involves = (userId) => ({ OR: [{ requesterId: userId }, { watcherIds: { has: userId } }, { steps: { some: { OR: [{ signerId: userId }, { actedById: userId }] } } }] });
 
 export async function canView(user, doc) {
   if (doc.requesterId === user.id) return true;
+  // Kept informed by the sender: they may open it, confidential or not.
+  if ((doc.watcherIds || []).includes(user.id)) return true;
   const steps = doc.steps || await prisma.signStep.findMany({ where: { documentId: doc.id }, select: { signerId: true, actedById: true, status: true } });
   if (steps.some((s) => s.signerId === user.id || s.actedById === user.id)) return true;
   // Someone signing for a signer sees what is waiting for that signer.
@@ -184,6 +186,12 @@ export async function createDraft(req, file, body = {}) {
   if (!file?.buffer?.length) throw ApiError.badRequest('Choose the document to upload.');
   const fields = meta({ ...body, title: String(body.title || '').trim() || String(file.originalname || 'Document').replace(/\.[^.]+$/, '') });
   const companyId = await resolveWriteCompanyId(req.user, { bodyCompanyId: body.companyId, actingCompanyId: req.actingCompanyId, required: true });
+  // Who signs and who is kept informed can be chosen with the upload; the boxes are placed next.
+  const askedSteps = listField(body.steps, 'The signers') || [];
+  if (askedSteps.length > MAX_STEPS) throw ApiError.badRequest(`At most ${MAX_STEPS} signers.`);
+  const steps = [];
+  for (const [i, st] of askedSteps.entries()) steps.push(await checkSigner(companyId, st, i));
+  const watcherIds = await checkWatchers(companyId, listField(body.watchers, 'The people to keep informed'), req.user.id);
   const originalHash = sha256(file.buffer);
   const { bytes, pageSizes } = await prepare(await asPdf(file));
   const originalKey = await putSecret(bytes, 'document.pdf');
@@ -191,11 +199,14 @@ export async function createDraft(req, file, body = {}) {
     try {
       return await prisma.$transaction(async (tx) => {
         const doc = await tx.signDocument.create({ data: {
-          ...fields, companyId, number: await nextNumber(tx, companyId), requesterId: req.user.id,
+          ...fields, companyId, number: await nextNumber(tx, companyId), requesterId: req.user.id, watcherIds,
           originalKey, workingKey: originalKey, originalName: String(file.originalname || 'document.pdf').slice(0, 200), originalHash, pageSizes,
           sourceModule: text(body.sourceModule, 40, 'Source'), sourceId: text(body.sourceId, 64, 'Source record'),
         } });
-        await addEvent(tx, doc.id, { userId: req.user.id, action: 'CREATED', detail: { file: doc.originalName, pages: pageSizes.length, hash: originalHash, ...origin(req) } });
+        for (const [i, st] of steps.entries()) {
+          await tx.signStep.create({ data: { documentId: doc.id, order: i + 1, signerId: st.signer?.id || null, externalName: st.external?.name || null, externalEmail: st.external?.email || null, action: st.action, stampId: st.stampId, designation: st.designation } });
+        }
+        await addEvent(tx, doc.id, { userId: req.user.id, action: 'CREATED', detail: { file: doc.originalName, pages: pageSizes.length, hash: originalHash, signers: steps.length || undefined, informed: watcherIds.length || undefined, ...origin(req) } });
         return doc;
       });
     } catch (e) {
@@ -229,6 +240,34 @@ export async function replaceFile(req, id, file) {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const MAX_WATCHERS = 20;
+
+/** A list sent as JSON (an upload's form fields are text) or as an array. */
+function listField(v, what) {
+  if (v == null || v === '') return null;
+  if (Array.isArray(v)) return v;
+  try { const out = JSON.parse(String(v)); if (Array.isArray(out)) return out; } catch { /* not JSON */ }
+  throw ApiError.badRequest(`${what} could not be read.`);
+}
+
+/** The people to keep informed: active, working for the company, not the sender. */
+async function checkWatchers(companyId, ids, requesterId) {
+  const wanted = [...new Set((ids || []).map((x) => String(x?.id || x || '')).filter(Boolean))].filter((id) => id !== requesterId);
+  if (wanted.length > MAX_WATCHERS) throw ApiError.badRequest(`Keep at most ${MAX_WATCHERS} people informed.`);
+  const users = wanted.length ? await prisma.user.findMany({ where: { id: { in: wanted } }, select: USER_SELECT }) : [];
+  for (const id of wanted) {
+    const u = users.find((x) => x.id === id);
+    if (!u?.isActive) throw ApiError.badRequest('Someone to keep informed is no longer an active user.');
+    if (!(await canAccessCompany(u, companyId))) throw ApiError.badRequest(`${personName(u)} does not work for this document's company.`);
+  }
+  return wanted;
+}
+
+/** Tells the people kept informed (never the one who did it). */
+async function tellWatchers(doc, title, message, { except = null, severity = 'INFO' } = {}) {
+  const ids = (doc.watcherIds || []).filter((id) => id && id !== except);
+  await Promise.all(ids.map((userId) => notify({ userId, type: 'DOCUMENT', title, message, link: LINK(doc.id), email: true, severity }).catch(() => null)));
+}
 
 async function checkSigner(companyId, step, i) {
   if (step.external) {
@@ -271,6 +310,7 @@ export async function updateDraft(req, id, body = {}) {
   requireRequester(req.user, current);
   if (!EDITABLE.includes(current.status)) throw ApiError.badRequest('This document can no longer be changed.');
   const fields = meta({ ...current, ...body });
+  if (body.watchers !== undefined) fields.watcherIds = await checkWatchers(current.companyId, listField(body.watchers, 'The people to keep informed') || [], current.requesterId);
   let steps = null;
   let boxes = null;
   if (Array.isArray(body.steps)) {
@@ -332,7 +372,9 @@ export async function submit(req, id) {
     await addEvent(tx, d.id, { userId: req.user.id, action: resubmit ? 'RESUBMITTED' : 'SUBMITTED', detail: { signers: d.steps.length, mode: d.mode, ...origin(req) } });
     return { doc: d, pending, links: await issueLinks(tx, pending) };
   });
-  await tellSigners(activated.doc, activated.pending, await prisma.user.findUnique({ where: { id: req.user.id }, select: USER_SELECT }), activated.links);
+  const sender = await prisma.user.findUnique({ where: { id: req.user.id }, select: USER_SELECT });
+  await tellSigners(activated.doc, activated.pending, sender, activated.links);
+  await tellWatchers(activated.doc, 'Sent for signing', `${personName(sender)} sent ${activated.doc.title} (${activated.doc.number}) to ${activated.doc.steps.length} ${activated.doc.steps.length === 1 ? 'person' : 'people'} to sign. You are kept informed.`);
   return prisma.signDocument.findUnique({ where: { id } });
 }
 
@@ -418,7 +460,7 @@ async function stopAt(tx, d, step, { actorId, decision, comment, now, detail }) 
   await tx.signStep.updateMany({ where: { documentId: d.id, status: 'PENDING', id: { not: step.id } }, data: { status: 'WAITING' } });
   await tx.signDocument.update({ where: { id: d.id }, data: { status } });
   await addEvent(tx, d.id, { userId: actorId, action: status, detail: { comment, step: step.order, ...detail }, at: now });
-  return { status };
+  return { status, comment };
 }
 
 /**
@@ -536,15 +578,58 @@ async function completion(tx, d, bytes, steps, now) {
   return { finalKey, finalHash, verifyCode, completedAt: now };
 }
 
-async function afterDecision({ doc, status, step, pending = [], links = [] }, who, me) {
+/** An email to the outside signers on a document (they have no account to be notified in). */
+async function emailOutside(doc, steps, subject, line) {
+  const company = await prisma.company.findUnique({ where: { id: doc.companyId }, select: { name: true } }).catch(() => null);
+  await Promise.all(steps.filter((s) => !s.signerId && s.externalEmail).map((s) => sendEmail({
+    to: s.externalEmail,
+    subject: `${company?.name || 'Document'}: ${subject}`,
+    text: `Dear ${s.externalName},\n\n${line}`,
+    html: `<p>Dear ${esc(s.externalName)},</p><p>${esc(line)}</p>`,
+  }).catch(() => null)));
+}
+
+/**
+ * After a signer acts, everyone on the document hears about it:
+ *   signed / stamped  the sender and the people kept informed (with how many are done),
+ *                     a confirmation to whoever acted, and the next signers
+ *   returned          the sender (to fix it), the people kept informed and the other signers, with the reason
+ *   rejected          the same, and outside signers by email: it no longer needs them
+ *   completed         everyone on it; outside signers by email, with the link to check the signed copy
+ */
+async function afterDecision({ doc, status, step, pending = [], links = [], comment = null }, who, me) {
   const tell = (userId, title, message, severity = 'INFO') => notify({ userId, type: 'DOCUMENT', title, message, link: LINK(doc.id), email: true, severity }).catch(() => null);
-  if (status === 'RETURNED') await tell(doc.requesterId, 'Document returned to you', `${who} returned ${doc.title} (${doc.number}). Make the changes and send it again.`, 'WARNING');
-  else if (status === 'REJECTED') await tell(doc.requesterId, 'Document rejected', `${who} rejected ${doc.title} (${doc.number}).`, 'WARNING');
-  else if (status === 'COMPLETED') {
-    const everyone = [...new Set([doc.requesterId, ...doc.steps.map((s) => s.signerId)].filter(Boolean))];
-    await Promise.all(everyone.map((u) => tell(u, 'Document fully signed', `${doc.title} (${doc.number}) is complete. The signed copy is ready to download.`)));
+  const name = `${doc.title} (${doc.number})`;
+  const why = comment ? `: “${comment}”` : '.';
+  const actor = me?.id || null;
+  // Signers other than the sender and whoever acted (the sender and the actor hear separately).
+  const otherSigners = [...new Set(doc.steps.map((s) => s.signerId).filter((id) => id && id !== actor && id !== doc.requesterId))];
+  const otherOutside = doc.steps.filter((s) => !s.signerId && s.externalEmail && s.id !== step?.id);
+  const done = doc.steps.filter((s) => s.status === 'DONE' || s.id === step?.id).length;
+  const total = doc.steps.length;
+
+  if (status === 'RETURNED') {
+    await tell(doc.requesterId, 'Document returned to you', `${who} returned ${name}${why} Make the changes and send it again.`, 'WARNING');
+    await tellWatchers(doc, 'Document returned', `${who} returned ${name} to the sender for changes${why}`, { except: actor });
+    await Promise.all(otherSigners.map((u) => tell(u, 'Signing paused: document returned', `${who} returned ${name} to the sender for changes${why} You will be asked again when it is sent back.`)));
+    if (actor && actor !== doc.requesterId) await tell(actor, 'You returned a document', `${name} went back to the sender with your comment.`);
+  } else if (status === 'REJECTED') {
+    await tell(doc.requesterId, 'Document rejected', `${who} rejected ${name}${why}`, 'WARNING');
+    await tellWatchers(doc, 'Document rejected', `${who} rejected ${name}${why}`, { except: actor, severity: 'WARNING' });
+    await Promise.all(otherSigners.map((u) => tell(u, 'Document rejected', `${who} rejected ${name}${why} It no longer needs you.`, 'WARNING')));
+    await emailOutside(doc, otherOutside, `"${doc.title}" was rejected`, `${who} rejected "${doc.title}" (${doc.number}). It no longer needs your signature.`);
+    if (actor && actor !== doc.requesterId) await tell(actor, 'You rejected a document', `${name} was rejected and the sender has been told.`);
+  } else if (status === 'COMPLETED') {
+    const everyone = [...new Set([doc.requesterId, ...doc.steps.map((s) => s.signerId), ...(doc.watcherIds || [])].filter(Boolean))];
+    await Promise.all(everyone.map((u) => tell(u, 'Document fully signed', `${name} is complete${who ? ` (last: ${who})` : ''}. The signed copy is ready to download.`)));
+    const sealed = await prisma.signDocument.findUnique({ where: { id: doc.id }, select: { verifyCode: true } }).catch(() => null);
+    const check = sealed?.verifyCode ? ` You can check the signed copy at ${verifyUrl(sealed.verifyCode)}` : '';
+    await emailOutside(doc, doc.steps, `"${doc.title}" is fully signed`, `"${doc.title}" (${doc.number}) has been signed by everyone.${check}`);
   } else {
-    if (doc.requesterId !== me?.id) await tell(doc.requesterId, `Document ${ACTION_WORD[step.action]}`, `${who} ${ACTION_WORD[step.action]} ${doc.title} (${doc.number}).`);
+    const progress = `${who} ${ACTION_WORD[step.action]} ${name} (${done} of ${total} done).`;
+    if (doc.requesterId !== actor) await tell(doc.requesterId, `Document ${ACTION_WORD[step.action]}`, progress);
+    await tellWatchers(doc, `Document ${ACTION_WORD[step.action]}`, progress, { except: actor });
+    if (actor && actor !== doc.requesterId) await tell(actor, `You ${ACTION_WORD[step.action]} a document`, `${name} is recorded as ${ACTION_WORD[step.action]} by you (${done} of ${total} done).`);
     await tellSigners(doc, pending, me, links);
   }
 }
@@ -563,6 +648,7 @@ export async function cancel(req, id, { reason } = {}) {
   });
   const pending = out.steps.filter((s) => s.status === 'PENDING');
   await Promise.all(pending.filter((s) => s.signerId).map((s) => notify({ userId: s.signerId, type: 'DOCUMENT', title: 'Signing request cancelled', message: `${out.title} (${out.number}) no longer needs you.`, link: LINK(out.id) }).catch(() => null)));
+  if (out.status !== 'DRAFT') await tellWatchers(out, 'Signing request cancelled', `${out.title} (${out.number}) was cancelled${why ? `: ${why}` : ''}.`, { except: req.user.id });
   return prisma.signDocument.findUnique({ where: { id } });
 }
 
@@ -694,7 +780,7 @@ export async function dashboard(user) {
 export async function detail(user, id) {
   const doc = await viewable(user, id);
   const events = await prisma.signEvent.findMany({ where: { documentId: id }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
-  const people = await namesFor([doc.requesterId, ...doc.steps.flatMap((s) => [s.signerId, s.actedById]), ...events.map((e) => e.userId)]);
+  const people = await namesFor([doc.requesterId, ...(doc.watcherIds || []), ...doc.steps.flatMap((s) => [s.signerId, s.actedById]), ...events.map((e) => e.userId)]);
   const stampIds = [...new Set(doc.steps.flatMap((s) => [s.stampId, s.usedStampId]).filter(Boolean))];
   const stampRows = stampIds.length ? await prisma.companyStamp.findMany({ where: { id: { in: stampIds } }, select: { id: true, name: true } }) : [];
   const stampName = Object.fromEntries(stampRows.map((s) => [s.id, s.name]));
@@ -717,11 +803,13 @@ export async function detail(user, id) {
       stampId: s.stampId, stampName: stampName[s.stampId] || null, usedStamp: stampName[s.usedStampId] || null,
       designation: s.designation, comment: s.comment, actedAt: s.actedAt,
     })),
+    watchers: (doc.watcherIds || []).map((wid) => ({ id: wid, name: personName(people[wid]) })),
     placements: doc.placements.map(({ id: pid, stepId, kind, page, x, y, width, height }) => ({ id: pid, stepId, kind, page, x, y, width, height })),
     events: events.map((e) => ({ id: e.id, at: e.at, action: e.action, by: e.userId ? personName(people[e.userId]) : 'FleetOps', detail: e.detail })),
     recordIntact: verifyChain(events),
     me: {
       isRequester,
+      isWatcher: (doc.watcherIds || []).includes(user.id),
       canEdit: isRequester && EDITABLE.includes(doc.status),
       canCancel: isRequester && !['COMPLETED', 'CANCELLED', 'REJECTED'].includes(doc.status),
       canRemind: isRequester && ACTIVE.includes(doc.status),
@@ -789,14 +877,27 @@ export async function checkCopy(code, buffer) {
 }
 
 /** People of the document's company who can be asked to sign, for the picker. */
-export async function people(user, { q = '', companyId } = {}) {
-  const company = companyId || user.companyId;
-  if (!company || !(await canAccessCompany(user, company))) return [];
+/**
+ * People who can sign or be kept informed. The company: the one asked for, else
+ * the company being worked in (the top bar), else the person's own; with none
+ * (a group-wide account), everyone in the companies they can reach.
+ */
+export async function people(user, { q = '', companyId } = {}, { actingCompanyId = null } = {}) {
+  const company = companyId || actingCompanyId || user.companyId || null;
+  let where;
+  if (company) {
+    if (!(await canAccessCompany(user, company))) return [];
+    where = { OR: [{ companyId: company }, { allCompanies: true }, { companies: { some: { id: company } } }] };
+  } else {
+    const ids = await accessibleCompanyIds(user);
+    if (ids !== 'ALL' && !ids.length) return [];
+    where = ids === 'ALL' ? {} : { OR: [{ companyId: { in: ids } }, { allCompanies: true }, { companies: { some: { id: { in: ids } } } }] };
+  }
   const search = String(q || '').trim();
   const rows = await prisma.user.findMany({
     where: {
       isActive: true,
-      OR: [{ companyId: company }, { allCompanies: true }, { companies: { some: { id: company } } }],
+      ...where,
       ...(search ? { AND: [{ OR: [{ firstName: { contains: search, mode: 'insensitive' } }, { lastName: { contains: search, mode: 'insensitive' } }, { email: { contains: search, mode: 'insensitive' } }, { jobTitle: { contains: search, mode: 'insensitive' } }] }] } : {}),
     },
     select: { ...USER_SELECT, department: { select: { name: true } } },

@@ -15,6 +15,7 @@ import { sendEmail, buildEmail, expiryText } from '../services/email.service.js'
 import { canReceiveEmail, askForPasswordReset } from '../services/passwordHelp.service.js';
 import logger from '../config/logger.js';
 import { env } from '../config/env.js';
+import { appLink } from '../utils/appLink.js';
 import { permissionsForRole } from '../config/permissions.js';
 import { fleetPermissionsForUser } from '../utils/fleetAccess.js';
 import { resolveUserPermissions, resolveCompanyAccess } from '../services/access/permissions.service.js';
@@ -125,7 +126,7 @@ export const register = asyncHandler(async (req, res) => {
   let invitationError = null;
   if (sendInvitation && !password) {
     const token = signInviteToken({ sub: user.id });
-    const link = `${env.appUrl}/reset-password?token=${token}&mode=invite`;
+    const link = `${appLink(req)}/reset-password?token=${token}&mode=invite`;
     try {
       const delivery = await sendEmail({
         to: user.email,
@@ -365,7 +366,7 @@ export const forgotPassword = asyncHandler(async (req, res) => {
 
   if (user) {
     const token = signResetToken({ sub: user.id, pwv: passwordFingerprint(user.passwordHash) });
-    const link = `${env.appUrl}/reset-password?token=${encodeURIComponent(token)}`;
+    const link = `${appLink(req)}/reset-password?token=${encodeURIComponent(token)}`;
     try {
       const sent = await sendEmail({
         to: user.email,
@@ -468,7 +469,7 @@ export const resendInvitation = asyncHandler(async (req, res) => {
   if (user.invitationAcceptedAt) throw ApiError.badRequest('This user has already accepted their invitation and set a password.');
 
   const token = signInviteToken({ sub: user.id });
-  const link = `${env.appUrl}/reset-password?token=${token}&mode=invite`;
+  const link = `${appLink(req)}/reset-password?token=${token}&mode=invite`;
   const delivery = await sendEmail({
     to: user.email,
     subject: 'Reminder: your FleetOps invitation is waiting',

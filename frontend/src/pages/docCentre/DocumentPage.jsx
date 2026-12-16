@@ -183,6 +183,16 @@ function ProgressCard({ doc }) {
             </Stack>
           ))}
         </Stack>
+        {!!doc.watchers?.length && (
+          <>
+            <Divider sx={{ my: 1.5 }} />
+            <Typography variant="body2" fontWeight={800}>Kept informed</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>Notified as it moves; they do not sign.</Typography>
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+              {doc.watchers.map((w) => <Chip key={w.id} size="small" label={w.name} variant="outlined" />)}
+            </Stack>
+          </>
+        )}
         {doc.description && <><Divider sx={{ my: 1.5 }} /><Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{doc.description}</Typography></>}
       </CardContent>
     </Card>
@@ -341,6 +351,7 @@ function SetupView({ doc, options, fileBase, pdfVersion, onSaved }) {
   }));
   const [signers, setSigners] = useState(() => doc.steps.map((s) => ({ key: nextKey++, signerId: s.signerId, name: s.signer, action: s.action, designation: s.designation || '', external: s.external ? { name: s.external.name, email: s.external.email } : null })));
   const [outside, setOutside] = useState(null); // { name, email } while adding someone outside the company
+  const [watchers, setWatchers] = useState(() => (doc.watchers || []).map((w) => ({ id: w.id, name: w.name })));
   const [boxes, setBoxes] = useState(() => {
     const index = Object.fromEntries(doc.steps.map((s, i) => [s.id, i]));
     return doc.placements.map((p) => ({ key: nextKey++, step: index[p.stepId], kind: p.kind, page: p.page, x: p.x, y: p.y, width: p.width, height: p.height }));
@@ -399,6 +410,7 @@ function SetupView({ doc, options, fileBase, pdfVersion, onSaved }) {
     ...form, deadline: form.deadline ? new Date(form.deadline).toISOString() : null,
     steps: signers.map((s) => (s.external ? { external: s.external, action: 'SIGN', designation: s.designation } : { signerId: s.signerId, action: s.action, designation: s.designation })),
     placements: boxes.map(({ step, kind, page, x, y, width, height }) => ({ step, kind, page, x, y, width, height })),
+    watchers: watchers.map((w) => w.id),
   });
   const save = async (thenSend) => {
     setBusy(true); setError('');
@@ -507,6 +519,17 @@ function SetupView({ doc, options, fileBase, pdfVersion, onSaved }) {
                 <TextField size="small" label="Instructions for signers" multiline minRows={2} value={form.instructions} onChange={(e) => change(setForm)({ ...form, instructions: e.target.value })} inputProps={{ maxLength: 2000 }} />
                 <TextField size="small" label="Description" multiline minRows={2} value={form.description} onChange={(e) => change(setForm)({ ...form, description: e.target.value })} inputProps={{ maxLength: 2000 }} />
                 <FormControlLabel control={<Checkbox checked={form.confidential} onChange={(e) => change(setForm)({ ...form, confidential: e.target.checked })} />} label="Confidential" />
+                <Box>
+                  <Typography variant="body2" fontWeight={800}>Keep informed</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>Notified when it is sent, signed, returned or cancelled; they do not sign.</Typography>
+                  {!!watchers.length && (
+                    <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+                      {watchers.map((w) => <Chip key={w.id} size="small" label={w.name} onDelete={() => change(setWatchers)((list) => list.filter((x) => x.id !== w.id))} />)}
+                    </Stack>
+                  )}
+                  <PersonPicker companyId={doc.company?.id} label="Add someone to keep informed" exclude={[...watchers.map((w) => w.id), ...signers.map((x) => x.signerId).filter(Boolean)]}
+                    onPick={(person) => change(setWatchers)((list) => [...list, { id: person.id, name: person.name }])} />
+                </Box>
               </Stack>
             </CardContent>
           </Card>

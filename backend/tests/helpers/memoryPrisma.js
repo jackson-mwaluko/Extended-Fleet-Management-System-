@@ -48,6 +48,8 @@ export function memoryPrisma({ relations = {}, defaults = {} } = {}) {
         if ('contains' in v && !String(val ?? '').toLowerCase().includes(String(v.contains).toLowerCase())) return false;
         if ('startsWith' in v && !String(val ?? '').startsWith(v.startsWith)) return false;
         if ('equals' in v && val !== v.equals) return false;
+        // Scalar lists (String[]): has.
+        if ('has' in v && !(Array.isArray(val) && val.includes(v.has))) return false;
         return true;
       }
       return val === v;

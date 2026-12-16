@@ -124,6 +124,28 @@ class StaffMeTab extends ConsumerWidget {
 
           if (session.isMultiCompany) const _CompanyGroup(index: 2),
 
+          // Money and documents first: easy to find for everyone who uses them.
+          if (session.role != 'DRIVER' || session.documentsOn || session.treasuryOn)
+            SettingsGroup(title: tr('Requests & documents'), index: g++, children: [
+              if (session.role != 'DRIVER')
+                SettingsRow(key: const Key('me-payment-requests'), icon: Iconsax.receipt_2, color: Accents.amber, title: tr('Payment requests'), subtitle: tr('Follow your requests and approve the ones waiting for you'), onTap: () => open(const PaymentRequestsScreen())),
+              if (session.documentsOn)
+                SettingsRow(
+                  key: const Key('me-doc-centre'),
+                  icon: Iconsax.edit_2, color: Accents.blue,
+                  title: tr('Document Centre'),
+                  subtitle: tr('Signing requests, your signature and signed copies'),
+                  trailing: Builder(builder: (_) {
+                    final c = ref.watch(docCountsProvider).value;
+                    final n = (c?.sign ?? 0) + (c?.stamp ?? 0);
+                    return n > 0 ? Tag('$n', color: Accents.amber) : const Icon(Iconsax.arrow_right_3, size: 18);
+                  }),
+                  onTap: () => open(const DocCentreScreen()),
+                ),
+              if (session.treasuryOn)
+                SettingsRow(icon: Iconsax.bank, color: Accents.green, title: tr('Treasury'), subtitle: tr('Cash, alerts, releases, payments and reports'), onTap: () => open(const TreasuryScreen())),
+            ]),
+
           // Procurement: every department asks for purchases and follows them; buyers and Stores work the queue.
           if (session.procurementOn)
             SettingsGroup(title: tr('Procurement'), index: g++, children: [
@@ -199,12 +221,6 @@ class StaffMeTab extends ConsumerWidget {
               onTap: () => open(const MySheqScreen()),
             ),
             SettingsRow(icon: Iconsax.note_2, color: Accents.amber, title: tr('Notes & reminders'), subtitle: tr('Your notes, to-dos and reminders'), onTap: () => open(const NotesScreen())),
-            if (session.treasuryOn)
-              SettingsRow(icon: Iconsax.bank, color: Accents.green, title: tr('Treasury'), subtitle: tr('Cash, alerts, releases and payments under way'), onTap: () => open(const TreasuryScreen())),
-            if (session.role != 'DRIVER')
-              SettingsRow(icon: Iconsax.receipt_2, color: Accents.amber, title: tr('Payment requests'), subtitle: tr('Follow your requests and approve the ones waiting for you'), onTap: () => open(const PaymentRequestsScreen())),
-            if (session.documentsOn)
-              SettingsRow(icon: Iconsax.edit_2, color: Accents.blue, title: tr('Document Centre'), subtitle: tr('Signing requests, your signature and signed copies'), onTap: () => open(const DocCentreScreen())),
             if (user['canChooseCurrency'] == true) const CurrencySettingRow(),
             if (session.fxOn)
               SettingsRow(

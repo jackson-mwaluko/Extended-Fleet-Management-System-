@@ -5,8 +5,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Card, CardActionArea, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, Grid, InputAdornment, LinearProgress, MenuItem, Stack, Tab, Tabs, TextField, Typography,
+  Alert, Avatar, Box, Button, Card, CardActionArea, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  FormControlLabel, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography, useMediaQuery,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
@@ -29,7 +29,14 @@ import ArrowIcon from '@mui/icons-material/ArrowForwardRounded';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { TYPE } from '../../theme/typeScale.js';
-import { EVENT_LABEL, IdentityFields, StatusChip, errorText, identityReady, pretty } from '../../components/docCentre/docUi.jsx';
+import { EVENT_LABEL, IdentityFields, PersonPicker, SIGNER_COLOURS, StatusChip, errorText, identityReady, pretty } from '../../components/docCentre/docUi.jsx';
+import CloseIcon from '@mui/icons-material/Close';
+import LockIcon from '@mui/icons-material/LockOutlined';
+import UpIcon from '@mui/icons-material/KeyboardArrowUp';
+import DownIcon from '@mui/icons-material/KeyboardArrowDown';
+import NotifyIcon from '@mui/icons-material/NotificationsActiveOutlined';
+
+const roundedField = { '& .MuiOutlinedInput-root': { borderRadius: '12px' } };
 
 const TILES = [
   { key: 'awaiting', label: 'Awaiting my signature', tone: 'warning', icon: DrawIcon },
@@ -282,56 +289,202 @@ export default function DocCentreHome() {
   );
 }
 
+const SIGN_ACTIONS = { SIGN: 'Sign', STAMP: 'Stamp', SIGN_AND_STAMP: 'Sign & stamp' };
+
+/** A section card of the new-request dialog. */
+function DialogSection({ icon: Icon, title, subtitle, action, children }) {
+  return (
+    <Box component="section" aria-label={title} sx={{ p: { xs: 1.75, sm: 2 }, borderRadius: '16px', bgcolor: 'background.paper', border: 1, borderColor: 'divider' }}>
+      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 1.5 }}>
+        <Box sx={{ width: 34, height: 34, borderRadius: '10px', display: 'grid', placeItems: 'center', flexShrink: 0, bgcolor: (t) => alpha(t.palette.primary.main, 0.12), color: 'primary.main' }}><Icon sx={{ fontSize: 19 }} /></Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography fontWeight={900} sx={{ fontSize: 15 }}>{title}</Typography>
+          {subtitle && <Typography variant="caption" color="text.secondary">{subtitle}</Typography>}
+        </Box>
+        {action}
+      </Stack>
+      {children}
+    </Box>
+  );
+}
+
+const initials = (name) => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+
 function NewRequestDialog({ open, onClose, onCreated, options }) {
   const { toast } = useToast();
+  const small = useMediaQuery((t) => t.breakpoints.down('sm'));
+  const blank = { title: '', category: 'LETTER', priority: 'NORMAL', confidential: false, mode: 'SEQUENTIAL' };
   const [file, setFile] = useState(null);
-  const [form, setForm] = useState({ title: '', category: 'LETTER', priority: 'NORMAL', confidential: false });
+  const [form, setForm] = useState(blank);
+  const [signers, setSigners] = useState([]);
+  const [watchers, setWatchers] = useState([]);
+  const [outside, setOutside] = useState(null);
+  const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { if (open) { setFile(null); setForm({ title: '', category: 'LETTER', priority: 'NORMAL', confidential: false }); setError(''); } }, [open]);
+  useEffect(() => { if (open) { setFile(null); setForm(blank); setSigners([]); setWatchers([]); setOutside(null); setError(''); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pickFile = (f) => {
+    if (!f) return;
+    if (f.size > 25 * 1024 * 1024) { setError('That file is over 25 MB.'); return; }
+    setError('');
+    setFile(f);
+    if (!form.title) setForm((x) => ({ ...x, title: f.name.replace(/\.[^.]+$/, '') }));
+  };
+  const taken = [...signers.map((x) => x.id), ...watchers.map((x) => x.id)].filter(Boolean);
+  const move = (i, d) => setSigners((list) => { const j = i + d; if (j < 0 || j >= list.length) return list; const next = [...list]; [next[i], next[j]] = [next[j], next[i]]; return next; });
 
   const send = async () => {
     setBusy(true); setError('');
     const body = new FormData();
     body.append('file', file);
     Object.entries(form).forEach(([k, v]) => body.append(k, String(v)));
+    body.append('steps', JSON.stringify(signers.map((x) => (x.external ? { external: x.external, action: 'SIGN' } : { signerId: x.id, action: x.action }))));
+    body.append('watchers', JSON.stringify(watchers.map((x) => x.id)));
     try {
       const r = await api.post('/doc-centre/documents', body, { _silent: true, timeout: 180000 });
-      toast.success('Uploaded. Now add the signers and place their boxes.');
+      toast.success(signers.length ? 'Uploaded. Now place each signer’s box on the page, then send it.' : 'Uploaded. Now add the signers and place their boxes.');
       onCreated(r.data.data);
     } catch (e) { setError(errorText(e, 'The document could not be uploaded.')); } finally { setBusy(false); }
   };
 
+  const outsideOk = outside && outside.name.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(outside.email.trim());
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
-      <DialogTitle sx={{ fontWeight: 900 }}>New signing request</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ pt: 0.5 }}>
-          {error && <Alert severity="error">{error}</Alert>}
-          <Button component="label" variant="outlined" startIcon={<UploadIcon />} sx={{ textTransform: 'none', py: 2, borderStyle: 'dashed' }}>
-            {file ? file.name : 'Choose a PDF or Word document (25 MB at most)'}
-            <input hidden type="file" accept=".pdf,.doc,.docx,.odt,.rtf,application/pdf" onChange={(e) => {
-              const f = e.target.files?.[0]; setFile(f || null);
-              if (f && !form.title) setForm((x) => ({ ...x, title: f.name.replace(/\.[^.]+$/, '') }));
-            }} />
-          </Button>
-          {file && /\.(docx?|odt|rtf)$/i.test(file.name) && <Typography variant="caption" color="text.secondary">Word files are turned into PDF on the server; check the pages look right before sending.</Typography>}
-          <TextField label="Title" size="small" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} inputProps={{ maxLength: 200 }} />
-          <Stack direction="row" spacing={1.5}>
-            <TextField select fullWidth size="small" label="Category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-              {(options?.categories || ['LETTER', 'OTHER']).map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}
-            </TextField>
-            <TextField select fullWidth size="small" label="Priority" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
-              {(options?.priorities || ['NORMAL']).map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}
-            </TextField>
-          </Stack>
-          <FormControlLabel control={<Checkbox checked={form.confidential} onChange={(e) => setForm({ ...form, confidential: e.target.checked })} />}
-            label={<Typography variant="body2">Confidential: only the people on it can open it, and the public check page hides the title and names.</Typography>} />
+    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="md" fullWidth fullScreen={small} aria-labelledby="new-request-title"
+      PaperProps={{ sx: { borderRadius: small ? 0 : '24px', overflow: 'hidden', bgcolor: 'background.default' } }}>
+      <Box sx={{ px: { xs: 2, sm: 3 }, pt: 2.5, pb: 2, borderBottom: 1, borderColor: 'divider', background: (t) => `linear-gradient(110deg, ${alpha(t.palette.primary.main, t.palette.mode === 'dark' ? 0.22 : 0.12)} 0%, ${alpha(t.palette.primary.main, 0.03)} 70%)` }}>
+        <Stack direction="row" spacing={2} alignItems="center">
+          <Box sx={{ width: 52, height: 52, borderRadius: '16px', display: 'grid', placeItems: 'center', color: '#fff', flexShrink: 0, background: (t) => `linear-gradient(135deg, ${t.palette.primary.light}, ${t.palette.primary.dark})`, boxShadow: (t) => `0 8px 20px ${alpha(t.palette.primary.main, 0.3)}` }}><DrawIcon /></Box>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography id="new-request-title" component="h2" sx={{ fontWeight: 900, fontSize: { xs: 19, sm: 22 } }}>New signing request</Typography>
+            <Typography variant="body2" color="text.secondary" noWrap>Upload it, choose who signs and who is kept informed, then place the boxes.</Typography>
+          </Box>
+          <IconButton aria-label="Close" onClick={onClose} disabled={busy} sx={{ bgcolor: 'background.paper', '&:hover': { bgcolor: 'background.paper' } }}><CloseIcon /></IconButton>
+        </Stack>
+      </Box>
+
+      <DialogContent sx={{ px: { xs: 2, sm: 3 }, py: 2.5 }}>
+        <Stack spacing={2}>
+          {error && <Alert severity="error" sx={{ borderRadius: '12px' }}>{error}</Alert>}
+
+          {/* The file: drop it or choose it. */}
+          <Box component="label" onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); pickFile(e.dataTransfer.files?.[0]); }}
+            sx={{
+              display: 'flex', alignItems: 'center', gap: 2, p: 2.25, cursor: 'pointer', borderRadius: '18px', border: 2, borderStyle: 'dashed', transition: 'all .15s',
+              borderColor: (t) => (dragging || file ? t.palette.primary.main : alpha(t.palette.primary.main, 0.35)),
+              bgcolor: (t) => alpha(t.palette.primary.main, dragging ? 0.1 : 0.04), '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.08) },
+            }}>
+            <Box sx={{ width: 48, height: 48, borderRadius: '14px', display: 'grid', placeItems: 'center', flexShrink: 0, bgcolor: 'background.paper', color: 'primary.main', boxShadow: 1 }}>
+              {file ? <ArticleIcon /> : <UploadIcon />}
+            </Box>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography fontWeight={800} noWrap>{file ? file.name : 'Choose a PDF or Word document (25 MB at most)'}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {file ? `${(file.size / 1048576).toFixed(1)} MB · click to choose another` : 'Or drop it here. Word files are turned into PDF.'}
+              </Typography>
+            </Box>
+            {file && <CheckIcon color="success" />}
+            <input hidden type="file" accept=".pdf,.doc,.docx,.odt,.rtf,application/pdf" onChange={(e) => pickFile(e.target.files?.[0])} />
+          </Box>
+          {file && /\.(docx?|odt|rtf)$/i.test(file.name) && <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>Word files are turned into PDF on the server; check the pages look right before sending.</Typography>}
+
+          <DialogSection icon={ArticleIcon} title="Details">
+            <Stack spacing={1.5}>
+              <TextField label="Title" size="small" fullWidth value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} inputProps={{ maxLength: 200 }} sx={roundedField} />
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <TextField select fullWidth size="small" label="Category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} sx={roundedField}>
+                  {(options?.categories || ['LETTER', 'OTHER']).map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}
+                </TextField>
+                <TextField select fullWidth size="small" label="Priority" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} sx={roundedField}>
+                  {(options?.priorities || ['NORMAL']).map((c) => <MenuItem key={c} value={c}>{pretty(c)}</MenuItem>)}
+                </TextField>
+              </Stack>
+              <Box sx={{ px: 1.5, py: 0.75, borderRadius: '12px', border: 1, borderColor: form.confidential ? 'primary.main' : 'divider', bgcolor: (t) => (form.confidential ? alpha(t.palette.primary.main, 0.05) : 'transparent') }}>
+                <FormControlLabel sx={{ m: 0, width: '100%', alignItems: 'flex-start' }}
+                  control={<Checkbox checked={form.confidential} onChange={(e) => setForm({ ...form, confidential: e.target.checked })} sx={{ mt: -0.5 }} />}
+                  label={<Box><Stack direction="row" spacing={0.75} alignItems="center"><LockIcon sx={{ fontSize: 16 }} /><Typography variant="body2" fontWeight={800}>Confidential</Typography></Stack>
+                    <Typography variant="caption" color="text.secondary">Only the people on it can open it, and the public check page hides the title and names.</Typography></Box>} />
+              </Box>
+            </Stack>
+          </DialogSection>
+
+          <DialogSection icon={DrawIcon} title="Who signs" subtitle={signers.length ? `${signers.length} ${signers.length === 1 ? 'person' : 'people'} · each is told when it is their turn` : 'Optional now: you can also add them on the next step'}
+            action={signers.length > 1 && (
+              <ToggleButtonGroup exclusive size="small" value={form.mode} onChange={(_e, v) => v && setForm({ ...form, mode: v })} aria-label="Signing order">
+                <ToggleButton value="SEQUENTIAL" sx={{ textTransform: 'none', fontWeight: 800, px: 1.25 }}>In order</ToggleButton>
+                <ToggleButton value="PARALLEL" sx={{ textTransform: 'none', fontWeight: 800, px: 1.25 }}>Any order</ToggleButton>
+              </ToggleButtonGroup>
+            )}>
+            <Stack spacing={1}>
+              {signers.map((x, i) => (
+                <Stack key={x.id || x.external.email} direction="row" spacing={1.25} alignItems="center" sx={{ p: 1, pl: 1.25, borderRadius: '12px', border: 1, borderColor: 'divider' }}>
+                  <Box sx={{ width: 30, height: 30, borderRadius: '50%', display: 'grid', placeItems: 'center', flexShrink: 0, color: '#fff', fontSize: 12, fontWeight: 900, bgcolor: SIGNER_COLOURS[i % SIGNER_COLOURS.length] }}>
+                    {form.mode === 'SEQUENTIAL' ? i + 1 : initials(x.name)}
+                  </Box>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={800} noWrap>{x.name}</Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{x.external ? `Outside the company · ${x.external.email}` : x.detail}</Typography>
+                  </Box>
+                  {x.external ? <Chip size="small" label="Signs by email" sx={{ fontWeight: 700 }} /> : (
+                    <TextField select size="small" value={x.action} onChange={(e) => setSigners((list) => list.map((y, j) => (j === i ? { ...y, action: e.target.value } : y)))}
+                      inputProps={{ 'aria-label': `What ${x.name} does` }} sx={{ width: 140, ...roundedField }}>
+                      {Object.entries(SIGN_ACTIONS).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+                    </TextField>
+                  )}
+                  {form.mode === 'SEQUENTIAL' && signers.length > 1 && (
+                    <Stack>
+                      <IconButton size="small" aria-label={`Move ${x.name} up`} disabled={i === 0} onClick={() => move(i, -1)} sx={{ p: 0.25 }}><UpIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" aria-label={`Move ${x.name} down`} disabled={i === signers.length - 1} onClick={() => move(i, 1)} sx={{ p: 0.25 }}><DownIcon fontSize="small" /></IconButton>
+                    </Stack>
+                  )}
+                  <IconButton size="small" aria-label={`Remove ${x.name}`} onClick={() => setSigners((list) => list.filter((_, j) => j !== i))}><CloseIcon fontSize="small" /></IconButton>
+                </Stack>
+              ))}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+                <Box sx={{ flex: 1 }}>
+                  <PersonPicker label="Add someone to sign" exclude={taken}
+                    onPick={(person) => setSigners((list) => [...list, { id: person.id, name: person.name, detail: [person.jobTitle, person.department].filter(Boolean).join(' · ') || pretty(person.role), action: 'SIGN' }])} />
+                </Box>
+                {!outside && <Button size="small" startIcon={<MailIcon />} onClick={() => setOutside({ name: '', email: '' })} sx={{ textTransform: 'none', fontWeight: 800, whiteSpace: 'nowrap' }}>Someone outside</Button>}
+              </Stack>
+              {outside && (
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ p: 1.25, borderRadius: '12px', bgcolor: 'action.hover' }}>
+                  <TextField size="small" label="Their name" value={outside.name} onChange={(e) => setOutside({ ...outside, name: e.target.value })} sx={{ flex: 1, ...roundedField }} />
+                  <TextField size="small" label="Their email" type="email" value={outside.email} onChange={(e) => setOutside({ ...outside, email: e.target.value })} sx={{ flex: 1, ...roundedField }} />
+                  <Button variant="contained" disableElevation disabled={!outsideOk || signers.some((x) => x.external?.email === outside.email.trim().toLowerCase())}
+                    onClick={() => { setSigners((list) => [...list, { name: outside.name.trim(), external: { name: outside.name.trim(), email: outside.email.trim().toLowerCase() }, action: 'SIGN' }]); setOutside(null); }}
+                    sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px' }}>Add</Button>
+                  <Button onClick={() => setOutside(null)} sx={{ textTransform: 'none' }}>Cancel</Button>
+                </Stack>
+              )}
+            </Stack>
+          </DialogSection>
+
+          <DialogSection icon={NotifyIcon} title="Keep informed" subtitle="They do not sign. They are notified when it is sent, signed, returned or cancelled, and can open it.">
+            <Stack spacing={1}>
+              {!!watchers.length && (
+                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                  {watchers.map((x) => (
+                    <Chip key={x.id} avatar={<Avatar sx={{ fontSize: 11, fontWeight: 900 }}>{initials(x.name)}</Avatar>} label={x.name}
+                      onDelete={() => setWatchers((list) => list.filter((y) => y.id !== x.id))} sx={{ fontWeight: 700 }} />
+                  ))}
+                </Stack>
+              )}
+              <PersonPicker label="Add someone to keep informed" exclude={taken} onPick={(person) => setWatchers((list) => [...list, { id: person.id, name: person.name }])} />
+            </Stack>
+          </DialogSection>
         </Stack>
       </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2 }}>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button variant="contained" disableElevation onClick={send} disabled={!file || !form.title.trim() || busy} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : null}>
+
+      <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 1.75, gap: 1, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider', flexWrap: 'wrap' }}>
+        <Typography variant="caption" color="text.secondary" sx={{ flex: 1, minWidth: 200 }}>
+          {signers.length ? `Next: place ${signers.length === 1 ? 'the signature box' : 'each signer’s box'} on the page, then send.` : 'Next: add the signers and place their boxes.'}
+          {watchers.length ? ` ${watchers.length} ${watchers.length === 1 ? 'person' : 'people'} kept informed.` : ''}
+        </Typography>
+        <Button onClick={onClose} disabled={busy} sx={{ textTransform: 'none', fontWeight: 700 }}>Cancel</Button>
+        <Button variant="contained" disableElevation onClick={send} disabled={!file || !form.title.trim() || busy} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <UploadIcon />}
+          sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '12px', px: 2.5 }}>
           {busy ? 'Uploading…' : 'Upload and continue'}
         </Button>
       </DialogActions>

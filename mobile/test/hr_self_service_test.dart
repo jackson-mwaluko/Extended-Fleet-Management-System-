@@ -203,6 +203,12 @@ void main() {
     await _pump(tester, _session('ACCOUNTANT', _allSelf), const StaffMeTab());
     expect(find.text('My payslips'), findsOneWidget);
     expect(find.text('My advances & loans'), findsOneWidget);
+    // Payment requests and the Document Centre are near the top, in their own group.
+    expect(find.text('REQUESTS & DOCUMENTS', skipOffstage: false), findsOneWidget);
+    expect(find.byKey(const Key('me-payment-requests'), skipOffstage: false), findsOneWidget);
+    expect(find.byKey(const Key('me-doc-centre'), skipOffstage: false), findsOneWidget);
+    final requestsY = tester.getTopLeft(find.byKey(const Key('me-payment-requests'), skipOffstage: false)).dy;
+    expect(requestsY, lessThan(tester.getTopLeft(find.text('My payslips', skipOffstage: false)).dy));
 
     await _pump(tester, _session('ACCOUNTANT', const []), const StaffMeTab());
     expect(find.text('My payslips'), findsOneWidget);

@@ -265,18 +265,23 @@ export function PersonPicker({ companyId, exclude = [], onPick, label = 'Add a p
   const [q, setQ] = useState('');
   const [options, setOptions] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
     setLoading(true);
     const t = setTimeout(() => {
-      api.get('/doc-centre/people', { params: { q: q || undefined, companyId }, _silent: true })
-        .then((r) => live && setOptions(r.data.data)).catch(() => live && setOptions([])).finally(() => live && setLoading(false));
+      api.get('/doc-centre/people', { params: { q: q || undefined, companyId: companyId || undefined }, _silent: true })
+        .then((r) => { if (live) { setOptions(r.data.data || []); setFailed(false); } })
+        .catch(() => { if (live) { setOptions([]); setFailed(true); } })
+        .finally(() => live && setLoading(false));
     }, 250);
     return () => { live = false; clearTimeout(t); };
   }, [q, companyId]);
   const shown = useMemo(() => options.filter((o) => !exclude.includes(o.id)), [options, exclude]);
   return (
-    <Autocomplete size="small" options={shown} loading={loading} value={null} inputValue={q} onInputChange={(_e, v) => setQ(v)} filterOptions={(x) => x}
+    <Autocomplete size="small" options={shown} loading={loading} value={null} inputValue={q} onInputChange={(_e, v, reason) => reason !== 'reset' && setQ(v)} filterOptions={(x) => x}
+      openOnFocus loadingText="Searching…"
+      noOptionsText={failed ? 'Could not load people. Check your connection and try again.' : q ? `No one found for “${q}”` : 'No people found in this company.'}
       getOptionLabel={(o) => o.name} isOptionEqualToValue={(a, b) => a.id === b.id}
       onChange={(_e, v) => { if (v) { onPick(v); setQ(''); } }}
       renderOption={(props, o) => (

@@ -15,18 +15,27 @@ for (const key of required) {
 }
 
 /*
- * Links in emails need one website address. APP_URL wins. Without it,
+ * Links in emails need one website address: APP_URL, when it is a real one. Else
  * CLIENT_URL (which may list several origins for CORS, often localhost first)
  * and PUBLIC_APP_URL are searched for a real, non-local address, so a live
  * server never mails out a localhost link; localhost is used only when it is
  * the only address there is (local development).
  */
+// The live website, used when a deployed server has no real address configured.
+export const LIVE_SITE = 'https://fleetops.africa';
+
+/** True on a deployed server (production, or a host such as Render that says so). */
+export const isDeployed = (e = process.env) => e.NODE_ENV === 'production' || !!e.RENDER || !!e.RENDER_EXTERNAL_URL;
+
 export function emailAppUrl(e = process.env) {
   const clean = (u) => String(u || '').trim().replace(/\/+$/, '');
-  if (clean(e.APP_URL)) return clean(e.APP_URL);
-  const candidates = [...String(e.CLIENT_URL || '').split(','), e.PUBLIC_APP_URL].map(clean).filter(Boolean);
-  const local = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u);
-  return candidates.find((u) => !local(u)) || candidates[0] || 'http://localhost:5173';
+  const local = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u);
+  const candidates = [e.APP_URL, ...String(e.CLIENT_URLS || '').split(','), ...String(e.CLIENT_URL || '').split(','), e.PUBLIC_APP_URL].map(clean).filter(Boolean);
+  const real = candidates.find((u) => !local(u));
+  if (real) return real;
+  // A deployed server never mails a localhost link, whatever was configured.
+  if (isDeployed(e)) return LIVE_SITE;
+  return candidates[0] || 'http://localhost:5173';
 }
 
 export const env = {

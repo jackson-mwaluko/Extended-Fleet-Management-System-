@@ -21,6 +21,7 @@ vi.mock('../src/utils/companyScope.js', () => ({
   canAccessCompany: vi.fn(async (u, companyId) => (u?.companyId || 'co1') === companyId),
   companyScopeWhere: vi.fn(async () => ({ companyId: { in: ['co1'] } })),
   resolveWriteCompanyId: vi.fn(async () => 'co1'),
+  accessibleCompanyIds: vi.fn(async () => 'ALL'),
 }));
 
 function matches(row, where = {}) {
@@ -34,6 +35,7 @@ function matches(row, where = {}) {
       if ('gt' in v) return row[k] > v.gt;
       if ('lt' in v) return row[k] < v.lt;
       if ('startsWith' in v) return String(row[k] || '').startsWith(v.startsWith);
+      if ('has' in v) return (row[k] || []).includes(v.has);
       return true;
     }
     return (row[k] ?? null) === v;
@@ -92,6 +94,7 @@ const users = {
   gm: { id: 'u-gm', firstName: 'Gabe', lastName: 'Manager', role: 'GENERAL_MANAGER', companyId: 'co1', isActive: true, jobTitle: 'General Manager' },
   hr: { id: 'u-hr', firstName: 'Hana', lastName: 'HR', role: 'HR_MANAGER', companyId: 'co1', isActive: true, departmentId: 'd-hr', jobTitle: 'HR Manager' },
   out: { id: 'u-out', firstName: 'Olga', lastName: 'Outsider', role: 'EMPLOYEE', companyId: 'co2', isActive: true },
+  ops: { id: 'u-ops', firstName: 'Omari', lastName: 'Ops', role: 'OPERATIONS_MANAGER', companyId: 'co1', isActive: true },
 };
 const reqOf = (u) => ({ user: { ...u }, headers: {}, get: () => 'vitest', ip: '1.2.3.4' });
 
@@ -229,5 +232,89 @@ describe('a sequential signing request', () => {
     const pub = await signing.verifyInfo(done.verifyCode);
     expect(pub.title).toBeNull();
     expect(pub.signatures).toBe(2);
+  });
+});
+
+describe('choosing signers and people to keep informed with the upload', () => {
+  it('saves the signers (form fields arrive as JSON text) and the people kept informed, who can open it and hear how it goes', async () => {
+    const doc = await signing.createDraft(reqOf(users.req), await pdfFile(), {
+      title: 'Lease', steps: JSON.stringify([{ signerId: 'u-gm', action: 'SIGN' }]), watchers: JSON.stringify(['u-hr', 'u-req']),
+    });
+    // The sender is never on their own list.
+    expect(doc.watcherIds).toEqual(['u-hr']);
+    expect(db.tables.signStep.filter((s) => s.documentId === doc.id).map((s) => [s.signerId, s.action, s.order])).toEqual([['u-gm', 'SIGN', 1]]);
+
+    // The one kept informed may open it (even confidential), and sees it in their list.
+    await signing.updateDraft(reqOf(users.req), doc.id, { confidential: true, steps: [{ signerId: 'u-gm', action: 'SIGN' }], placements: [{ step: 0, kind: 'SIGNATURE', page: 1, x: 0.1, y: 0.8, width: 0.3, height: 0.1 }] });
+    const seen = await signing.detail({ ...users.hr }, doc.id);
+    expect(seen.me.isWatcher).toBe(true);
+    expect(seen.watchers).toEqual([{ id: 'u-hr', name: 'Hana HR' }]);
+    expect(signing.involves('u-hr').OR).toContainEqual({ watcherIds: { has: 'u-hr' } });
+
+    vi.mocked(notify).mockClear();
+    await signing.submit(reqOf(users.req), doc.id);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u-hr', title: 'Sent for signing' }));
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u-gm', title: expect.stringMatching(/signature is needed/) }));
+
+    await stamps.saveSignature('u-gm', { dataUrl: `data:image/png;base64,${(await ink()).toString('base64')}`, pin: '1357' });
+    vi.mocked(notify).mockClear();
+    await signing.act(reqOf(users.gm), doc.id, { decision: 'COMPLETE', pin: '1357' });
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u-hr', title: 'Document fully signed' }));
+  });
+
+  it('refuses people to keep informed from another company, and changes the list on a draft', async () => {
+    await expect(signing.createDraft(reqOf(users.req), await pdfFile(), { title: 'X', watchers: JSON.stringify(['u-out']) })).rejects.toThrow(/does not work for/);
+    await expect(signing.createDraft(reqOf(users.req), await pdfFile(), { title: 'X', steps: 'not json' })).rejects.toThrow(/could not be read/);
+    const doc = await signing.createDraft(reqOf(users.req), await pdfFile(), { title: 'Y' });
+    expect(doc.watcherIds).toEqual([]);
+    const after = await signing.updateDraft(reqOf(users.req), doc.id, { watchers: ['u-gm'] });
+    expect(after.watcherIds).toEqual(['u-gm']);
+  });
+});
+
+describe('finding people to sign or keep informed', () => {
+  it('lists people for an account with no company of its own (a group-wide admin), and in the company being worked in', async () => {
+    const admin = { id: 'u-sa', role: 'SUPER_ADMIN', companyId: null, isActive: true };
+    const all = await signing.people(admin, {});
+    expect(all.map((p) => p.name)).toEqual(expect.arrayContaining(['Gabe Manager', 'Hana HR']));
+    const inCompany = await signing.people(admin, { q: 'gabe' }, { actingCompanyId: 'co1' });
+    expect(inCompany.map((p) => p.id)).toContain('u-gm');
+  });
+});
+
+describe('everyone on a document hears how it goes', () => {
+  const told = (userId) => vi.mocked(notify).mock.calls.map(([n]) => n).filter((n) => n.userId === userId);
+
+  it('a signature: the sender and the people kept informed see the progress, and the signer gets a confirmation', async () => {
+    const { doc } = await setUp();
+    await signing.updateDraft(reqOf(users.req), doc.id, { watchers: ['u-ops'] });
+    await signing.submit(reqOf(users.req), doc.id);
+    vi.mocked(notify).mockClear();
+    await signing.act(reqOf(users.gm), doc.id, { decision: 'COMPLETE', pin: '1357' });
+    expect(told('u-req')).toEqual([expect.objectContaining({ title: 'Document signed', message: expect.stringContaining('(1 of 2 done)') })]);
+    expect(told('u-ops')).toEqual([expect.objectContaining({ title: 'Document signed', message: expect.stringContaining('Gabe Manager signed') })]);
+    expect(told('u-gm')).toEqual([expect.objectContaining({ title: 'You signed a document' })]);
+    expect(told('u-hr')).toEqual([expect.objectContaining({ title: expect.stringMatching(/stamp is needed/) })]);
+  });
+
+  it('a rejection: the sender, the other signers and the people kept informed are told, with the reason', async () => {
+    const { doc } = await setUp();
+    await signing.updateDraft(reqOf(users.req), doc.id, { watchers: ['u-ops'] });
+    await signing.submit(reqOf(users.req), doc.id);
+    vi.mocked(notify).mockClear();
+    await signing.act(reqOf(users.gm), doc.id, { decision: 'REJECT', comment: 'Wrong supplier', pin: '1357' });
+    for (const id of ['u-req', 'u-ops', 'u-hr']) {
+      expect(told(id)).toEqual([expect.objectContaining({ title: 'Document rejected', message: expect.stringContaining('“Wrong supplier”') })]);
+    }
+    expect(told('u-gm')).toEqual([expect.objectContaining({ title: 'You rejected a document' })]);
+  });
+
+  it('a return: the other signers know it is paused until it comes back', async () => {
+    const { doc } = await setUp();
+    await signing.submit(reqOf(users.req), doc.id);
+    vi.mocked(notify).mockClear();
+    await signing.act(reqOf(users.gm), doc.id, { decision: 'RETURN', comment: 'Fix the date', pin: '1357' });
+    expect(told('u-req')).toEqual([expect.objectContaining({ title: 'Document returned to you', message: expect.stringContaining('“Fix the date”') })]);
+    expect(told('u-hr')).toEqual([expect.objectContaining({ title: 'Signing paused: document returned' })]);
   });
 });

@@ -12813,6 +12813,7 @@ model SignDocument {
   mode           String          @default("SEQUENTIAL") // SEQUENTIAL | PARALLEL
   status         String          @default("DRAFT") // DRAFT | AWAITING_SIGNATURE | PARTIALLY_SIGNED | AWAITING_STAMP | RETURNED | REJECTED | COMPLETED | CANCELLED
   confidential   Boolean         @default(false)
+  watcherIds     String[]        @default([]) // people kept informed (notified, may open it), not signing
   requesterId    String
   originalKey    String
   originalName   String
