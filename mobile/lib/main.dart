@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +9,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'app.dart';
 import 'firebase_options.dart';
 import 'core/api_client.dart';
+import 'core/app_update.dart';
 import 'core/appearance.dart';
 import 'core/device_identity.dart';
 import 'core/i18n.dart';
@@ -40,6 +43,8 @@ Future<void> main() async {
   final checkin = DeviceCheckin(api, device, pushEnabled: () => push.registered)..start();
   final sync = SyncService(api, db)..start();
   final live = LiveEvents(api);
+  // Offers a newer app from the server and installs it (see core/app_update.dart).
+  final updater = AppUpdater();
 
   // The live link (instant chat and alerts) runs while someone is signed in
   // and the app is on screen; in the background FCM pushes take over.
@@ -123,6 +128,7 @@ Future<void> main() async {
       stringsProvider.overrideWithValue(strings),
       syncProvider.overrideWithValue(sync),
       liveProvider.overrideWithValue(live),
+      appUpdaterProvider.overrideWithValue(updater),
     ],
     // Screens offer their own Retry; silent automatic retries would hide
     // "no network" from a driver who needs to know an update did not send.
@@ -135,5 +141,6 @@ Future<void> main() async {
   await container.read(themeModeProvider.notifier).restore();
   await session.restore();
   await push.handleLaunch();
+  unawaited(updater.start());
   await container.read(languageProvider.notifier).restore(serverDefault: session.user?['language'] as String?);
 }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'app_update.dart';
 import 'role_ladder.dart';
 
 import 'package:flutter/services.dart';
@@ -53,6 +54,7 @@ class Strings {
         ..._mobileSw,
         ..._staffSw,
         ..._syncSw,
+        ...appUpdateSw,
         ..._fieldSw,
         ..._complianceSw,
         ...fuelSw,

@@ -1,18 +1,25 @@
 package africa.sixcontinentalgroup.fleetops_mobile
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.location.LocationCompat
 import androidx.core.location.LocationManagerCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -29,6 +36,32 @@ class MainActivity : FlutterActivity() {
                 }
                 else result.notImplemented()
             }
+        // App updates downloaded by core/app_update.dart.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fleetops/app_update")
+            .setMethodCallHandler { call, result ->
+                val path = call.argument<String>("path")
+                if (call.method == "install" && path != null) result.success(installUpdate(File(path)))
+                else result.notImplemented()
+            }
+    }
+
+    /** Opens Android's installer on [apk]; first sends the person to allow installs from FleetOps if needed. */
+    private fun installUpdate(apk: File): String {
+        if (!apk.isFile) return "missing"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return "needs_permission"
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.updates", apk)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            startActivity(intent)
+            "started"
+        } catch (_: ActivityNotFoundException) {
+            "no_installer"
+        }
     }
 
     private fun currentGpsPosition(result: MethodChannel.Result, provider: String, timeoutMillis: Long) {
