@@ -130,6 +130,12 @@ class ApiClient {
   /// Called when the refresh token is rejected, so the app can return to login.
   void Function()? onSessionExpired;
 
+  /// Which app and phone this is (see DeviceIdentity) and where it is (see
+  /// SessionLocation), read on every call so the server's activity log can
+  /// name the device and place.
+  Map<String, String> Function() clientHeaders = _noHeaders;
+  static Map<String, String> _noHeaders() => const {};
+
   /// Local database for the read cache; set once at startup.
   Isar? db;
 
@@ -366,6 +372,7 @@ class ApiClient {
     final company = tokens.actingCompanyId;
     if (company != null && company != 'ALL') options.headers['X-Acting-Company'] = company;
     options.headers['X-Request-ID'] ??= _uuid.v4();
+    clientHeaders().forEach((k, v) => options.headers[k] ??= v);
     handler.next(options);
   }
 

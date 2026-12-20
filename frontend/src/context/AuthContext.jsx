@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { startSessionLocation } from '../utils/sessionGeo.js';
 import { uiUser } from '../utils/roleLadder.js';
 import { api, setAccessToken, requestRefresh, saveRefreshToken, clearRefreshToken, applyDefaultActingCompany, setActingCompany, syncActingCompanyFocus } from '../api/client.js';
 import { clearFleetPermissionCache } from '../utils/fleetPermissions.js';
@@ -35,6 +36,9 @@ export function AuthProvider({ children }) {
   // False while only the short /login profile is known: it has the role but not
   // the permission lists, so route guards wait instead of showing "no permission".
   const [profileReady, setProfileReady] = useState(true);
+
+  // Signed in (or restored): read where the browser is for the activity log.
+  useEffect(() => { if (user) startSessionLocation(); }, [user]);
 
   const refreshModuleVisibility = useCallback(async () => {
     try {

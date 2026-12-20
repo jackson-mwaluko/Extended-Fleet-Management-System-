@@ -76,10 +76,16 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// True when this session began with a password sign-in rather than a
+  /// restored one, so the device check-in is not logged twice (the server
+  /// already logged the sign-in).
+  bool signedInNow = false;
+
   /// Restores the previous session from the stored refresh token. With no
   /// connection, the last signed-in profile saved on the phone is used so a
   /// driver on the road can still open the app and queue updates.
   Future<void> restore() async {
+    signedInNow = false;
     await api.tokens.loadActingCompany();
     final lastUser = await api.tokens.readLastUser();
     api.userId = lastUser;
@@ -110,6 +116,7 @@ class Session extends ChangeNotifier {
     await api.tokens.saveRefreshToken(data['refreshToken'] as String?);
     user = Map<String, dynamic>.from(data['user'] as Map);
     api.userId = user!.str('id');
+    signedInNow = true;
     await _pinCompany();
     await _loadMe();
     status = SessionStatus.signedIn;

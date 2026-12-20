@@ -273,7 +273,11 @@ export const refresh = asyncHandler(async (req, res) => {
 export const logout = asyncHandler(async (req, res) => {
   const token = req.cookies?.refreshToken || req.body?.refreshToken;
   if (token) {
-    await prisma.refreshToken.updateMany({ where: { token }, data: { revoked: true } });
+    const [stored] = await Promise.all([
+      prisma.refreshToken.findUnique({ where: { token }, select: { userId: true } }).catch(() => null),
+      prisma.refreshToken.updateMany({ where: { token }, data: { revoked: true } }),
+    ]);
+    if (stored?.userId) void logActivity({ userId: stored.userId, action: 'LOGOUT', entity: 'Auth' });
   }
   res.clearCookie('refreshToken', refreshCookieOptions(req));
   res.json({ success: true, message: 'Logged out' });

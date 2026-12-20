@@ -26,6 +26,8 @@ export const PERMISSIONS = [
   ['ict.knowledge.manage', 'ict', 'manage'], ['ict.subscription.manage', 'ict', 'manage'], ['ict.vendor.manage', 'ict', 'manage'],
   ['ict.project.manage', 'ict', 'manage'], ['ict.purchase.request', 'ict', 'request'], ['ict.purchase.order', 'ict', 'manage', 'SENSITIVE'],
   ['ict.renewal.view', 'ict', 'view'], ['ict.renewal.manage', 'ict', 'manage'], ['ict.report.view', 'ict', 'view'],
+  // The mobile app register: every phone the app is on, who uses it and when.
+  ['ict.device.view', 'ict', 'view'],
   // Finance / Treasury
   ['finance.dashboard.view', 'finance', 'view'], ['finance.payment.review', 'finance', 'review'],
   ['treasury.dashboard.view', 'treasury', 'view'], ['treasury.payment.prepare', 'treasury', 'prepare'],

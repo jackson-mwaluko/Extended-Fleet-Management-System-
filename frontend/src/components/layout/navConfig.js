@@ -95,6 +95,7 @@ import TreasuryLiquidityIcon from '@mui/icons-material/WaterDropOutlined';
 import TreasuryTransferIcon from '@mui/icons-material/SwapHorizOutlined';
 import TreasuryFinancingIcon from '@mui/icons-material/RequestQuoteOutlined';
 import TreasuryReportsIcon from '@mui/icons-material/AssessmentOutlined';
+import MobileDevicesIcon from '@mui/icons-material/PhoneAndroidOutlined';
 
 // One navigation definition for the consolidated FleetOps app. General employees use
 // My Workspace and one Report an Issue flow. Departmental tools live inside
@@ -213,6 +214,7 @@ export const NAV = [
       { label: 'Inventory', path: '/inventory', icon: Inventory2Icon, permission: 'ict.inventory.manage' },
       { label: 'Printers and Toners', path: '/printers', icon: PrintIcon, anyPermission: ['ict.asset.manage', 'ict.inventory.manage'] },
       { label: 'Preventive Maintenance', path: '/maintenance', icon: BuildIcon, anyPermission: ['ict.asset.manage', 'ict.dashboard.view'] },
+      { label: 'Mobile Devices', path: '/ict/mobile-devices', icon: MobileDevicesIcon, permission: 'ict.device.view' },
     ]},
     { section: 'Services & Knowledge', items: [
       { label: 'Subscriptions and Licences', path: '/subscriptions', icon: CardMembershipIcon, permission: 'ict.dashboard.view' },

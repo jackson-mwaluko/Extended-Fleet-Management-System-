@@ -32,6 +32,7 @@ const IctIssueDetail = lazyWithRetry(() => import('./pages/IctIssueDetail.jsx'))
 const MyIctQueue = lazyWithRetry(() => import('./pages/MyIctQueue.jsx'));
 const IctPurchasing = lazyWithRetry(() => import('./pages/ict/IctPurchasing.jsx'));
 const IctRenewals = lazyWithRetry(() => import('./pages/ict/IctRenewals.jsx'));
+const IctMobileDevices = lazyWithRetry(() => import('./pages/ict/IctMobileDevices.jsx'));
 const Settings = lazyWithRetry(() => import('./pages/Settings.jsx'));
 const Companies = lazyWithRetry(() => import('./pages/Companies.jsx'));
 const AssetCategories = lazyWithRetry(() => import('./pages/AssetCategories.jsx'));
@@ -441,6 +442,7 @@ export default function App() {
         <Route path="ict/my-queue" element={guardPermission('ict.ticket.view', <MyIctQueue />)} />
         <Route path="ict/purchasing" element={guardPermission('ict.asset.view', <IctPurchasing />)} />
         <Route path="ict/renewals" element={guardPermission('ict.dashboard.view', <IctRenewals />)} />
+        <Route path="ict/mobile-devices" element={guardAnyPermission(['ict.device.view', 'system.audit.view'], <IctMobileDevices />)} />
         <Route path="knowledge" element={<Knowledge />} />
         <Route path="assets" element={<Assets />} />
         <Route path="requests" element={<Requests />} />

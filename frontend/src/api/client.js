@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { geoHeaders } from '../utils/sessionGeo.js';
 
 /**
  * Every backend route lives under /api. A VITE_API_URL given as just the
@@ -128,6 +129,8 @@ api.interceptors.request.use((config) => {
   }
   if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
   if (!config.headers['X-Request-ID'] && globalThis.crypto?.randomUUID) config.headers['X-Request-ID'] = globalThis.crypto.randomUUID();
+  // Where the browser is, for the activity log (utils/sessionGeo.js).
+  for (const [k, v] of Object.entries(geoHeaders())) if (!config.headers[k]) config.headers[k] = v;
   try {
     const acting = localStorage.getItem(ACTING_COMPANY_KEY);
     if (acting && acting !== 'ALL') config.headers['X-Acting-Company'] = acting;

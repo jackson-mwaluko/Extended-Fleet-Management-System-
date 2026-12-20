@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import * as mobileApp from '../controllers/mobileAppController.js';
+import * as mobileDevices from '../controllers/mobileDeviceController.js';
 import { authenticate } from '../middleware/auth.js';
 import { authorize, minRole } from '../middleware/rbac.js';
 import { executiveModuleAccess } from '../middleware/executiveAccess.js';
@@ -917,11 +918,21 @@ chatRouter.post('/threads/:id/read', chat.readThread);
 router.use('/chat', chatRouter);
 
 /* Activity log */
-const activityCrud = crudController('activityLog', { searchFields: ['action', 'entity'], include: { user: { select: { firstName: true, lastName: true } } }, entity: 'activity' });
+const activityCrud = crudController('activityLog', { searchFields: ['action', 'entity'], include: { user: { select: { firstName: true, lastName: true, email: true, username: true, role: true } } }, entity: 'activity' });
 const activityRouter = Router();
 activityRouter.use(authenticate, requireSubscribedModule('governance'), executiveModuleAccess('governance'));
 activityRouter.get('/', activityCrud.list);
 router.use('/activity', activityRouter);
+
+/* Mobile app installs: the app checks in; ICT (ict.device.view, which the ICT
+   Admin holds) or the audit audience sees the register. */
+const mobileDeviceRouter = Router();
+mobileDeviceRouter.post('/checkin', authenticate, mobileDevices.checkin);
+mobileDeviceRouter.get('/', authenticate, mobileDevices.registerAccess({
+  ict: [requireSubscribedModule('ict')],
+  audit: [requireSubscribedModule('governance'), executiveModuleAccess('governance')],
+}), mobileDevices.listDevices);
+router.use('/mobile/devices', mobileDeviceRouter);
 
 router.use('/fleet', fleetRoutes);
 // Financial Management & Trip Costing (the "finance" module).

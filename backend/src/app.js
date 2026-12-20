@@ -12,6 +12,7 @@ import logger from './config/logger.js';
 import routes from './routes/index.js';
 import { ASK_BODY_LIMIT } from './services/ai/attachments.js';
 import { actingCompany } from './middleware/actingCompany.js';
+import { clientContext } from './middleware/clientContext.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
 
 const app = express();
@@ -103,6 +104,8 @@ app.use(
       'Authorization',
       'X-Acting-Company',
       'X-Request-ID',
+      'X-Geo',
+      'X-Geo-Status',
       'X-Salary-Reveal',
       'Cache-Control', // an explicit refresh asks server-side caches for a rebuild
     ],
@@ -192,6 +195,8 @@ app.use(
 // ─────────────────────────────────────────────
 
 app.use(actingCompany);
+// Web or mobile app (and which phone), for the activity log.
+app.use(clientContext);
 
 // ─────────────────────────────────────────────
 // Authentication rate limiting

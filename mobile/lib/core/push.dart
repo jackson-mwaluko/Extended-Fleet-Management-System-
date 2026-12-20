@@ -32,6 +32,9 @@ class PushService {
   StreamSubscription<String>? _refreshSub;
   String? _registered;
 
+  /// Whether this phone's push token is on the server for the signed-in user.
+  bool get registered => _registered != null;
+
   /// The user tapped a push (or its in-app banner); receives its data.
   void Function(Map<String, dynamic> data)? onOpen;
 

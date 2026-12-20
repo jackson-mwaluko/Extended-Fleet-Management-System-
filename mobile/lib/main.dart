@@ -8,10 +8,12 @@ import 'app.dart';
 import 'firebase_options.dart';
 import 'core/api_client.dart';
 import 'core/appearance.dart';
+import 'core/device_identity.dart';
 import 'core/i18n.dart';
 import 'core/live.dart';
 import 'core/local_db.dart';
 import 'core/push.dart';
+import 'core/session_location.dart';
 import 'core/session.dart';
 import 'core/sync.dart';
 import 'features/chat/chat_data.dart';
@@ -25,10 +27,17 @@ Future<void> main() async {
   await initializeDateFormatting();
   final strings = await Strings.load();
   final db = await openLocalDb();
-  final api = ApiClient(TokenStore())..db = db;
+  final device = await DeviceIdentity.load();
+  // Read from launch (asking permission once), so the sign-in itself carries the place.
+  final location = SessionLocation()..start();
+  final api = ApiClient(TokenStore())
+    ..db = db
+    ..clientHeaders = () => {...device.headers, ...location.headers};
   final push = PushService(api);
   await push.init();
   final session = Session(api)..onSigningOut = push.unregister;
+  // Records this phone in the server's device register on sign-in and on each open.
+  final checkin = DeviceCheckin(api, device, pushEnabled: () => push.registered)..start();
   final sync = SyncService(api, db)..start();
   final live = LiveEvents(api);
 
@@ -99,7 +108,11 @@ Future<void> main() async {
   session.addListener(() {
     if (api.userId == lastUser) return;
     lastUser = api.userId;
-    if (lastUser != null) push.register();
+    if (lastUser != null) {
+      final login = session.signedInNow;
+      // A fresh fix first, so the check-in carries the place.
+      location.refresh().whenComplete(() => push.register().whenComplete(() => checkin.send(login: login)));
+    }
     sync.refreshForUser().then((_) => sync.sync());
     container.read(paletteProvider.notifier).restore(api.userId);
   });

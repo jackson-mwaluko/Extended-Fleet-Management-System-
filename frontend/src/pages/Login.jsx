@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { startSessionLocation } from '../utils/sessionGeo.js';
 import { Navigate, useNavigate, useLocation } from 'react-router-dom';
 import MailOutlineIcon from '@mui/icons-material/MailOutline';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
@@ -66,6 +67,8 @@ export default function Login() {
     document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
     prefetchHome();
+    // So the sign-in itself is logged with where it happened.
+    startSessionLocation();
     return () => {
       document.documentElement.style.overflow = '';
       document.body.style.overflow = '';

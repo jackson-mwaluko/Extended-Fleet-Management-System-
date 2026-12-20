@@ -315,6 +315,7 @@ model User {
   // Notifications & activity
   notifications         Notification[]
   deviceTokens          DeviceToken[]
+  mobileDevices         MobileDevice[]
   activityLogs          ActivityLog[]
   assetRequestsMade     AssetRequest[] @relation("RequestRequester")
   assetRequestsReviewed AssetRequest[] @relation("RequestReviewer")
@@ -911,6 +912,39 @@ model DeviceToken {
   lastSeenAt DateTime @default(now())
 
   @@index([userId])
+}
+
+// One install of the mobile app on one phone. The app makes up installId the
+// first time it runs and keeps it until it is uninstalled, so a reinstall is a
+// new row. Updated each time the app is signed into or opened.
+model MobileDevice {
+  id           String    @id @default(cuid())
+  installId    String    @unique
+  platform     String? // android, ios
+  osVersion    String?
+  manufacturer String?
+  model        String?
+  appVersion   String?
+  appBuild     String?
+  pushEnabled  Boolean   @default(false)
+  // Who last used the app on this phone.
+  userId       String?
+  user         User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  lastIp       String?
+  // Where the phone last was while the app was in use (never in the background).
+  lastLatitude         Float?
+  lastLongitude        Float?
+  lastLocationAccuracy Float? // metres
+  lastLocationAt       DateTime?
+  // Why there is no fresh fix: denied, off, unavailable, stale.
+  locationStatus       String?
+  opens        Int       @default(0)
+  firstSeenAt  DateTime  @default(now())
+  lastSeenAt   DateTime  @default(now())
+  lastOpenedAt DateTime?
+
+  @@index([userId])
+  @@index([lastSeenAt])
 }
 
 // ----------------------------------------------------------------------------
