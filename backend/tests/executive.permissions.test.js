@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/config/prisma.js', () => ({ default: {
-  employee: { groupBy: vi.fn() }, trip: { groupBy: vi.fn() }, workshopJob: { groupBy: vi.fn() }, serviceReport: { groupBy: vi.fn() },
+  employee: { groupBy: vi.fn() }, trip: { groupBy: vi.fn(), findMany: vi.fn() }, workshopJob: { groupBy: vi.fn() }, serviceReport: { groupBy: vi.fn() },
   user: { findUnique: vi.fn() }, userRole: { findMany: vi.fn() }, rolePermission: { findMany: vi.fn() },
   accessRole: { findMany: vi.fn() }, userPermissionOverride: { findMany: vi.fn() }, permission: { findMany: vi.fn() },
   fleetRolePermissionOverride: { findMany: vi.fn() }, userCompanyAccess: { findMany: vi.fn() },
@@ -127,6 +127,12 @@ describe('executive dashboard grouped comparison counts', () => {
       { companyId: 'a', status: 'IN_TRANSIT', _count: { _all: 3 } },
       { companyId: 'a', status: 'DELAYED', _count: { _all: 1 } },
       { companyId: 'b', status: 'ACCEPTED', _count: { _all: 2 } },
+    ]);
+    // Late trips come from the shared rule (lateTrips.service.js): company a's
+    // DELAYED trip is late; b's trip has no route limit and is not.
+    prisma.trip.findMany.mockResolvedValue([
+      { id: 't1', companyId: 'a', status: 'DELAYED', routeId: null, createdAt: new Date() },
+      { id: 't2', companyId: 'b', status: 'ACCEPTED', routeId: null, createdAt: new Date() },
     ]);
     prisma.workshopJob.groupBy.mockResolvedValue([
       { companyId: 'a', safetyCritical: true, _count: { _all: 2 } },

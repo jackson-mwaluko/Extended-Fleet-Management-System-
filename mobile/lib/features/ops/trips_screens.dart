@@ -52,7 +52,8 @@ class _TripsTabState extends ConsumerState<TripsTab> {
         !planningTripStatuses.contains(s) && !doneTripStatuses.contains(s),
       TripFilter.planning => planningTripStatuses.contains(s),
       TripFilter.offered => s == 'OFFERED_TO_DRIVER',
-      TripFilter.delayed => s == 'DELAYED' || s == 'SUSPENDED',
+      // The server marks trips past a leg allowance or their route's overstay limit as late.
+      TripFilter.delayed => s == 'DELAYED' || s == 'SUSPENDED' || t['late'] == true,
       TripFilter.border => s == 'AT_BORDER',
       TripFilter.completed => s == 'COMPLETED',
       TripFilter.done => doneTripStatuses.contains(s),
@@ -164,6 +165,9 @@ class TripCard extends ConsumerWidget {
         eta != null &&
         eta.isBefore(DateTime.now()) &&
         !doneTripStatuses.contains(status);
+    // Past the route's overall limit (the server works this out; see the overstay alert).
+    final overstay = trip['overstay'] is Map ? Map<String, dynamic>.from(trip['overstay'] as Map) : null;
+    final daysOver = overstay?['status'] == 'OVERSTAY' ? (overstay?['daysOver'] as num?)?.toInt() : null;
     return TileCard(
       icon: Iconsax.routing,
       iconColor: statusColor(context, status),
@@ -185,12 +189,18 @@ class TripCard extends ConsumerWidget {
       onTap: trip.str('id') == null
           ? null
           : () => openTrip(context, trip.str('id')!),
-      footer: eta == null && trip.str('priority') == null
+      footer: eta == null && trip.str('priority') == null && daysOver == null
           ? null
           : Wrap(
               spacing: 6,
               runSpacing: 6,
               children: [
+                if (daysOver != null)
+                  Tag(
+                    '${tr('Overstay')}: $daysOver ${tr('days over')}',
+                    color: Accents.red,
+                    icon: Iconsax.timer_1,
+                  ),
                 if (eta != null)
                   Tag(
                     'ETA ${fmtDateTime(eta, lang: tr.lang)}',

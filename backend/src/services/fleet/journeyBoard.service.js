@@ -62,10 +62,14 @@ export function phaseOf(trip, timeline) {
  * One row of the board.
  *
  * `late` is deliberately generous: a trip a coordinator has marked DELAYED is
- * losing days whether or not its route has leg allowances configured, and a
- * trip past a leg allowance is losing days whether or not anyone has marked it.
+ * losing days whether or not its route has leg allowances configured, a trip
+ * past a leg allowance is losing days whether or not anyone has marked it, and
+ * so is a trip past its route's (or trip plan's) overall overstay limit — the
+ * same check that sends the "Trip overstay" alert, so the two never disagree.
+ * `overstay` is computeTripOverstay(trip, route) from overstay.service.js.
  */
-export function shapeJourney(trip, timeline, { route, truck, trailer, driver } = {}) {
+export function shapeJourney(trip, timeline, { route, truck, trailer, driver, overstay } = {}) {
+  const overstayed = overstay?.status === 'OVERSTAY';
   const planned = timeline.plannedTatDays;
   const elapsed = timeline.actualTatDays;
 
@@ -74,7 +78,10 @@ export function shapeJourney(trip, timeline, { route, truck, trailer, driver } =
     number: trip.number,
     status: trip.status,
     phase: phaseOf(trip, timeline),
-    late: String(trip.status || '').toUpperCase() === 'DELAYED' || timeline.breachedStages.length > 0,
+    late: String(trip.status || '').toUpperCase() === 'DELAYED' || timeline.breachedStages.length > 0 || overstayed,
+    overstay: overstay?.configured
+      ? { status: overstay.status, limitDays: overstay.overstayDays, daysOver: overstay.daysOverstay, deadline: overstay.overstayDeadline || null }
+      : null,
     truck: truck || null,
     trailer: trailer || null,
     driver: driver || null,
@@ -92,7 +99,7 @@ export function shapeJourney(trip, timeline, { route, truck, trailer, driver } =
     varianceDays: timeline.varianceDays,
     etaAt: planned != null && timeline.startedAt
       ? new Date(new Date(timeline.startedAt).getTime() + planned * DAY_MS).toISOString()
-      : (trip.expectedArrival ? new Date(trip.expectedArrival).toISOString() : null),
+      : (trip.expectedArrival ? new Date(trip.expectedArrival).toISOString() : (overstay?.overstayDeadline || null)),
     progressPct: planned && elapsed != null ? Math.min(100, Math.round((elapsed / planned) * 100)) : null,
     currentStage: timeline.currentStage,
     currentStatus: timeline.currentStatus,
@@ -152,9 +159,10 @@ export function pickFeatured(journeys) {
 /**
  * A period's turnaround.
  *
- * Only a trip whose route has configured legs can be called late, so the
- * on-time rate is quoted over `measuredTrips` rather than over everything —
- * a fleet that has configured one route out of ten should not read 90% on time.
+ * Only a trip whose route has configured legs or an overall overstay limit
+ * can be called late, so the on-time rate is quoted over `measuredTrips`
+ * rather than over everything — a fleet that has configured one route out of
+ * ten should not read 90% on time.
  */
 export function performance(entries) {
   const tats = []; const variances = [];
@@ -162,15 +170,16 @@ export function performance(entries) {
   let legs = 0; let legsKept = 0;
   const byRoute = new Map();
 
-  for (const { trip, timeline, route } of entries) {
+  for (const { trip, timeline, route, overstay } of entries) {
     const key = route?.id || 'UNROUTED';
     if (!byRoute.has(key)) byRoute.set(key, { id: route?.id || null, name: route?.name || 'Unrouted', trips: 0 });
     byRoute.get(key).trips++;
     if (timeline.actualTatDays != null) tats.push(timeline.actualTatDays);
     if (timeline.varianceDays != null) variances.push(timeline.varianceDays);
-    if (timeline.configuredStages > 0) {
+    const limited = Boolean(overstay?.configured && overstay.status !== 'NOT_STARTED');
+    if (timeline.configuredStages > 0 || limited) {
       measuredTrips++;
-      if (timeline.breachedStages.length) late++;
+      if (timeline.breachedStages.length || overstay?.status === 'OVERSTAY') late++;
     }
     // Route compliance is counted per leg: a trip that kept three legs and
     // lost one followed its route three-quarters of the way.

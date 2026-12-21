@@ -175,3 +175,45 @@ describe('the month beside last month', () => {
     )).toEqual({ onTimeRate: null, routeCompliance: null, avgTatDays: null, avgVarianceDays: null, trips: 24 });
   });
 });
+
+// A route with only an overall overstay limit (no leg allowances): the
+// "Trip overstay" alert and the dashboard's Delayed tile must agree.
+describe('a journey past its route overstay limit', async () => {
+  const { computeTripOverstay } = await import('../src/services/fleet/overstay.service.js');
+  const at = day(7);
+  const r = route({ overstayDays: 2 });
+  const shape = (tripOver = {}) => {
+    const t = trip({ status: 'OFFLOADING', ...tripOver });
+    return shapeJourney(t, buildTripTimeline(t, r, {}, at), { route: r, overstay: computeTripOverstay(t, r, at) });
+  };
+
+  it('counts as delayed even with no leg allowances', () => {
+    const journey = shape();
+    expect(journey.configured).toBe(false);
+    expect(journey.late).toBe(true);
+    expect(journey.overstay).toMatchObject({ status: 'OVERSTAY', limitDays: 2, daysOver: 5 });
+    expect(journey.etaAt).toBe(day(2).toISOString());
+    expect(summariseCounts([journey])).toMatchObject({ delayed: 1, onTime: 0, delayedPct: 100 });
+  });
+
+  it('stays on time inside the limit', () => {
+    const t = trip({ status: 'IN_TRANSIT' });
+    const early = day(1);
+    const journey = shapeJourney(t, buildTripTimeline(t, r, {}, early), { route: r, overstay: computeTripOverstay(t, r, early) });
+    expect(journey.late).toBe(false);
+  });
+
+  it('a route with no limit at all is not delayed and carries no overstay', () => {
+    const t = trip({ status: 'IN_TRANSIT' });
+    const plain = route();
+    const journey = shapeJourney(t, buildTripTimeline(t, plain, {}, at), { route: plain, overstay: computeTripOverstay(t, plain, at) });
+    expect(journey.late).toBe(false);
+    expect(journey.overstay).toBeNull();
+  });
+
+  it('counts the month: an overstayed trip is measured and late', () => {
+    const t = trip({ status: 'COMPLETED', actualArrival: day(6) });
+    const month = performance([{ trip: t, timeline: buildTripTimeline(t, r, {}, at), route: r, overstay: computeTripOverstay(t, r, at) }]);
+    expect(month).toMatchObject({ measuredTrips: 1, lateTrips: 1, onTimeRate: 0 });
+  });
+});

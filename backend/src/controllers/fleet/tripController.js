@@ -1,4 +1,5 @@
 import { OPEN_TRIP_STATUSES, ALLOCATABLE_TRIP_STATUSES, CLOSED_TRIP_STATUSES, assertTruckAvailable } from '../../services/fleet/tripAvailability.service.js';
+import { lateness } from '../../services/fleet/lateTrips.service.js';
 import { finishEndedBookings, linkBookingToTrip, startWaitingBookings } from '../../services/fleet/booking.service.js';
 import { teamCoordinatorIds } from '../../services/fleet/responsibility.service.js';
 import prisma from '../../config/prisma.js';
@@ -251,9 +252,11 @@ export const listTrips = asyncHandler(async (req, res) => {
   const clientIds = [...new Set(rows.map((row) => row.clientId).filter(Boolean))];
   const vehicleIds = [...new Set(rows.map((row) => row.vehicleId).filter(Boolean))];
   // One batch each: the client's name and the truck's registration, for the list.
-  const [clients, vehicles] = await Promise.all([
+  const [clients, vehicles, marks] = await Promise.all([
     clientIds.length ? prisma.client.findMany({ where: { id: { in: clientIds } }, select: { id: true, name: true } }) : [],
     vehicleIds.length ? prisma.vehicle.findMany({ where: { id: { in: vehicleIds } }, select: { id: true, registrationNumber: true, make: true, model: true } }).catch(() => []) : [],
+    // Which open trips are running late (the dashboard's Delayed rule), for the Delayed filter.
+    lateness(rows).catch(() => new Map()),
   ]);
   const clientNames = new Map(clients.map((client) => [client.id, client.name]));
   const trucks = new Map(vehicles.map((v) => [v.id, v]));
@@ -261,7 +264,8 @@ export const listTrips = asyncHandler(async (req, res) => {
     success: true,
     data: rows.map((row) => {
       const truck = trucks.get(row.vehicleId);
-      return { ...row, clientName: clientNames.get(row.clientId) || null, truckNumber: truck?.registrationNumber || null, truckModel: [truck?.make, truck?.model].filter(Boolean).join(' ') || null };
+      const mark = marks.get(row.id);
+      return { ...row, clientName: clientNames.get(row.clientId) || null, truckNumber: truck?.registrationNumber || null, truckModel: [truck?.make, truck?.model].filter(Boolean).join(' ') || null, late: Boolean(mark?.late), overstay: mark?.overstay || null };
     }),
   });
 });

@@ -15,6 +15,7 @@ import { mergeTargets, tripTargetsByTrip } from '../services/fleet/tripPlan.serv
 import asyncHandler from '../utils/asyncHandler.js';
 import { cached, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 import { buildTripTimeline } from '../services/fleet/tripStages.service.js';
+import { computeTripOverstay } from '../services/fleet/overstay.service.js';
 import { ACTIVE_STATUSES, compare, performance, shapeJourney } from '../services/fleet/journeyBoard.service.js';
 import {
   dailyActivity, describeUptime, fleetStatusMix, journeyBreakdown, moduleUsage, tenantRows,
@@ -91,9 +92,11 @@ export async function buildOverview() {
   for (const t of targets) targetsByRoute.set(t.routeId, [...(targetsByRoute.get(t.routeId) || []), t]);
   const routeOf = (trip) => (trip.routeId ? routeById.get(trip.routeId) || null : null);
   const measure = (trip) => buildTripTimeline(trip, routeOf(trip), mergeTargets(targetsByRoute.get(trip.routeId), ownTargets.get(trip.id)), now);
-  const entries = (trips) => trips.map((trip) => ({ trip, timeline: measure(trip), route: routeOf(trip) }));
+  // The route's overall limit, the same check that sends the overstay alert.
+  const overstayOf = (trip) => computeTripOverstay(trip, routeOf(trip), now);
+  const entries = (trips) => trips.map((trip) => ({ trip, timeline: measure(trip), route: routeOf(trip), overstay: overstayOf(trip) }));
 
-  const journeys = active.map((trip) => shapeJourney(trip, measure(trip), { route: routeOf(trip) }));
+  const journeys = active.map((trip) => shapeJourney(trip, measure(trip), { route: routeOf(trip), overstay: overstayOf(trip) }));
   const current = performance(entries(thisMonthTrips));
   const previous = performance(entries(lastMonthTrips));
   const delayed = journeys.filter((j) => j.late).length;

@@ -12,6 +12,7 @@ import { filterExecutiveDashboard } from '../utils/executiveDashboardAccess.js';
 import { periodsFrom, periodFigures } from './workshop/analyticsController.js';
 import { tripFigures, utilisation, completedSeries, fuelPer100, safetyScore, regionsFrom, change, DONE_TRIPS } from '../services/executivePeriod.service.js';
 import { fuelCostPer100, deliveredTrips, topClients, billingStatus, pctChange, ppChange } from '../services/cfoPeriod.service.js';
+import { findLateTrips } from '../services/fleet/lateTrips.service.js';
 
 async function safe(fn, fallback = null) {
   try { return await fn(); } catch { return fallback; }
@@ -257,11 +258,13 @@ async function readinessRowsByCompany(companyIds) {
 export async function companyPulseCounts(companyIds) {
   if (!companyIds.length) return new Map();
   const scope = { companyId: { in: companyIds } };
-  const [employees, trips, workshop, sheq] = await Promise.all([
+  const [employees, trips, workshop, sheq, lateTrips] = await Promise.all([
     safe(() => prisma.employee.groupBy({ by: ['companyId'], where: { ...scope, status: 'ACTIVE' }, _count: { _all: true } }), []),
     safe(() => prisma.trip.groupBy({ by: ['companyId', 'status'], where: { ...scope, deletedAt: null, status: { in: ACTIVE_TRIPS } }, _count: { _all: true } }), []),
     safe(() => prisma.workshopJob.groupBy({ by: ['companyId', 'status', 'safetyCritical'], where: { ...scope, status: { in: OPEN_WORKSHOP } }, _count: { _all: true } }), []),
     safe(() => prisma.serviceReport.groupBy({ by: ['companyId', 'status', 'severity'], where: { ...scope, status: { notIn: CLOSED_SHEQ } }, _count: { _all: true } }), []),
+    // Marked delayed, past a leg allowance or past the route's overstay limit.
+    safe(() => findLateTrips(scope), []),
   ]);
   const counts = new Map(companyIds.map((id) => [id, { employees: 0, activeTrips: 0, delayedTrips: 0, workshopOpen: 0, workshopCritical: 0, sheqOpen: 0, sheqCritical: 0 }]));
   const countOf = (row) => row._count?._all || 0;
@@ -269,7 +272,10 @@ export async function companyPulseCounts(companyIds) {
   for (const row of trips) {
     const target = counts.get(row.companyId);
     target.activeTrips += countOf(row);
-    if (row.status === 'DELAYED') target.delayedTrips += countOf(row);
+  }
+  for (const row of lateTrips) {
+    const target = counts.get(row.companyId);
+    if (target) target.delayedTrips++;
   }
   for (const row of workshop) {
     const target = counts.get(row.companyId);
@@ -450,7 +456,7 @@ async function buildExecutiveDashboard({ user, actingCompanyId, flags, display =
     safe(() => prisma.correctiveAction.count({ where: { ...scope, status: { notIn: OPEN_CAPA_CLOSED }, dueDate: { lt: now } } }), 0),
     safe(() => prisma.operationalActionRequest.count({ where: { ...scope, status: { in: OPEN_ACTIONS } } }), 0),
     safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: { in: ACTIVE_TRIPS } } }), 0),
-    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'DELAYED' } }), 0),
+    safe(() => findLateTrips(scope).then((rows) => rows.length), 0),
     safe(() => prisma.driverProfile.count({ where: { ...scope, deletedAt: null, isActive: true, opStatus: 'ON_TRIP' } }), 0),
     safe(() => prisma.vehicle.count({ where: { ...scope, deletedAt: null, isActive: true } }), 0),
     safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'AT_BORDER' } }), 0),
@@ -690,7 +696,7 @@ async function fleetCounts(companyIds) {
   const [byStatus, activeTrips, delayedTrips, atBorder] = await Promise.all([
     safe(() => prisma.vehicle.groupBy({ by: ['status'], where: vWhere, _count: { _all: true } }), []),
     safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: { in: CFO_ACTIVE_TRIPS } } }), 0),
-    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'DELAYED' } }), 0),
+    safe(() => findLateTrips(scope).then((rows) => rows.length), 0),
     safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'AT_BORDER' } }), 0),
   ]);
   const status = Object.fromEntries(byStatus.map((r) => [r.status, r._count?._all || 0]));
@@ -940,7 +946,7 @@ async function buildExecutivePeriod({ user, actingCompanyId, query, display = nu
     safe(() => prisma.vehicle.count({ where: { ...scope, deletedAt: null, isActive: true } }), 0),
     safe(() => prisma.vehicle.count({ where: { ...scope, deletedAt: null, isActive: true, createdAt: { gte: from, lt: to } } }), 0),
     safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: { in: ACTIVE_TRIPS } } }), 0),
-    safe(() => prisma.trip.count({ where: { ...scope, deletedAt: null, status: 'DELAYED' } }), 0),
+    safe(() => findLateTrips(scope).then((rows) => rows.length), 0),
     safe(() => prisma.trip.findMany({
       where: { ...scope, deletedAt: null, status: { notIn: ['DRAFT', 'CANCELLED', 'DECLINED'] }, OR: [finishedInSpan, { AND: [onRoadBefore, { status: { in: ACTIVE_TRIPS } }] }] },
       select: { id: true, status: true, vehicleId: true, expectedArrival: true, actualArrival: true, offloadedAt: true, closedAt: true, actualDeparture: true, inTransitAt: true, loadedAt: true },

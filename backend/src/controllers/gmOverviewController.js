@@ -17,6 +17,7 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { fleetScopeWhere } from '../utils/fleetAccess.js';
 import { cached, scopeKey, TTL, DASHBOARD_CACHE } from '../utils/ttlCache.js';
 import { buildTripTimeline } from '../services/fleet/tripStages.service.js';
+import { computeTripOverstay } from '../services/fleet/overstay.service.js';
 import {
   ACTIVE_STATUSES, compare, performance, shapeJourney, summariseCounts,
 } from '../services/fleet/journeyBoard.service.js';
@@ -131,13 +132,16 @@ export async function buildGmOverview(user, actingCompanyId, resolvedScope = nul
   for (const t of targets) targetsByRoute.set(t.routeId, [...(targetsByRoute.get(t.routeId) || []), t]);
   const routeOf = (trip) => (trip.routeId ? routeById.get(trip.routeId) || null : null);
   const measure = (trip) => buildTripTimeline(trip, routeOf(trip), mergeTargets(targetsByRoute.get(trip.routeId), ownTargets.get(trip.id)), now);
-  const entries = (trips) => trips.map((trip) => ({ trip, timeline: measure(trip), route: routeOf(trip) }));
+  // The route's overall limit, the same check that sends the overstay alert.
+  const overstayOf = (trip) => computeTripOverstay(trip, routeOf(trip), now);
+  const entries = (trips) => trips.map((trip) => ({ trip, timeline: measure(trip), route: routeOf(trip), overstay: overstayOf(trip) }));
 
   const journeys = active.map((trip) => shapeJourney(trip, measure(trip), {
     route: routeOf(trip),
     truck: trip.vehicleId ? vehicleById.get(trip.vehicleId) : null,
     trailer: trip.trailerId ? trailerById.get(trip.trailerId) : null,
     driver: trip.driverId ? driverById.get(trip.driverId) : null,
+    overstay: overstayOf(trip),
   }));
   const maintenanceIds = vehicles.filter((v) => v.status === 'UNDER_MAINTENANCE').map((v) => v.id);
   const counts = summariseCounts(journeys, { trucks: vehicles.length, underMaintenance: maintenanceIds.length });
