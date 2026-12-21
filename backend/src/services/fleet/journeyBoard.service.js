@@ -80,7 +80,11 @@ export function shapeJourney(trip, timeline, { route, truck, trailer, driver, ov
     phase: phaseOf(trip, timeline),
     late: String(trip.status || '').toUpperCase() === 'DELAYED' || timeline.breachedStages.length > 0 || overstayed,
     overstay: overstay?.configured
-      ? { status: overstay.status, limitDays: overstay.overstayDays, daysOver: overstay.daysOverstay, deadline: overstay.overstayDeadline || null }
+      ? {
+        status: overstay.status, limitDays: overstay.overstayDays, daysOver: overstay.daysOverstay, deadline: overstay.overstayDeadline || null,
+        // The driver's delay explanation and the coordinator's review, when there is one.
+        reason: overstay.reason || null, explanation: overstay.explanation || null, reviewStatus: overstay.reviewStatus || null,
+      }
       : null,
     truck: truck || null,
     trailer: trailer || null,

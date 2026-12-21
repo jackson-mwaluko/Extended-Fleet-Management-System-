@@ -39,6 +39,7 @@ import {
 import { prefetchRoute } from '../../utils/prefetchRoute.js';
 import { TripTypeToggle, TruckListDialog, TrucksAndDriversPanel, operationView, useFleetStatus, useReadinessTripType } from '../../components/dashboard/FleetStatusBoard.jsx';
 import JourneyDialog from '../../components/fleet/JourneyDialog.jsx';
+import DelayedJourneysPanel from '../../components/fleet/DelayedJourneysPanel.jsx';
 import MonitorHeartIcon from '@mui/icons-material/MonitorHeartOutlined';
 import { useCanOpenPath } from '../../utils/moduleAccess.js';
 import GroupsIcon from '@mui/icons-material/GroupsOutlined';
@@ -59,6 +60,8 @@ export default function FleetDashboard() {
   const [showAllTcPressure, setShowAllTcPressure] = useState(false);
   const [journeyFilter, setJourneyFilter] = useState('ALL');
   const [openJourney, setOpenJourney] = useState(null);
+  // The Delayed card opens the list of late journeys and why each is late.
+  const [showDelayed, setShowDelayed] = useState(false);
   /*
    * The page paints as soon as ANY of its three reads lands. The readiness
    * scan (/fleet/status) evaluates every truck's documents and can take many
@@ -195,8 +198,8 @@ export default function FleetDashboard() {
             <MetricTile
               icon={WarningIcon} tone={counts.delayed ? 'error' : 'info'} label="Delayed" value={counts.delayed ?? 0}
               chip={counts.delayedPct == null ? null : `${counts.delayedPct}%`}
-              onClick={go('/fleet/turnaround')} loading={board.loading && !board.data}
-              detail={counts.delayedPct == null ? '—' : 'past a leg allowance'}
+              onClick={() => setShowDelayed(true)} loading={board.loading && !board.data}
+              detail={counts.delayedPct == null ? '—' : counts.delayed ? 'tap to see which and why' : 'none running late'}
             />
             <MetricTile
               icon={HourglassIcon} tone={counts.atBorder ? 'warning' : 'info'} label="At Border" value={counts.atBorder ?? 0}
@@ -264,7 +267,7 @@ export default function FleetDashboard() {
                   <SignalButton label="Licences expiring within 30 days" value={Number(a.expiringDocs || 0)} severity={Number(a.expiringDocs || 0) ? 'warning' : 'healthy'} onClick={canOpen('/compliance') ? () => navigate('/compliance') : () => navigate('/fleet/vehicles?notReady=1')} />
                   <SignalButton label="Trucks not ready for a trip" value={Number(fs.notReady || 0)} severity={Number(fs.notReady || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/operations-control-tower')} />
                   <SignalButton label="Trips waiting for a truck" value={Number(fs.tripsWaiting || 0)} severity={Number(fs.tripsWaiting || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/trips')} />
-                  <SignalButton label="Journeys past a leg allowance" value={Number(counts.delayed || 0)} severity={Number(counts.delayed || 0) ? 'warning' : 'healthy'} onClick={() => navigate('/fleet/turnaround')} />
+                  <SignalButton label="Delayed journeys" value={Number(counts.delayed || 0)} severity={Number(counts.delayed || 0) ? 'warning' : 'healthy'} onClick={() => setShowDelayed(true)} />
                 </Stack>
               </Glass>
             </Grid>
@@ -316,7 +319,7 @@ export default function FleetDashboard() {
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5 }}>
               <PulseTile label="Fleet utilisation" value={utilizationPct} detail={`${fs.onTrip || 0} trucks on a trip`} color={!totalFleet ? TONE.info : utilizationPct >= 85 ? TONE.warning : TONE.primary} onClick={() => setTruckList({ kind: 'onTrip', title: 'Trucks currently on trips', rows: onTripRows })} />
               <PulseTile label={view.opData ? `Ready for ${tripWord} trips` : 'Ready for allocation'} value={availabilityPct} detail={`${fs.ready || 0} free with driver, trailer & documents`} color={!totalFleet ? TONE.info : availabilityPct < 20 ? TONE.warning : TONE.success} onClick={() => setTruckList({ kind: 'ready', title: `Ready for ${tripWord} trips`, rows: readyRows })} />
-              <PulseTile label="Trip delay rate" value={delayedPct} detail={`${t.delayed || 0} of ${t.active || 0} active trips delayed`} color={!Number(t.active || 0) ? TONE.info : delayedPct >= 20 ? TONE.error : delayedPct ? TONE.warning : TONE.success} onClick={() => navigate('/fleet/trips?status=DELAYED')} />
+              <PulseTile label="Trip delay rate" value={delayedPct} detail={`${t.delayed || 0} of ${t.active || 0} active trips delayed`} color={!Number(t.active || 0) ? TONE.info : delayedPct >= 20 ? TONE.error : delayedPct ? TONE.warning : TONE.success} onClick={() => setShowDelayed(true)} />
               <PulseTile label="Trucks without a TC" value={totalFleet ? Math.round((unallocatedTrucks / totalFleet) * 100) : 0} big={unallocatedTrucks} of={totalFleet}
                 detail={!totalFleet ? 'No trucks to assign' : unallocatedTrucks ? 'Allocate before dispatch pressure' : 'Every truck has a coordinator'}
                 color={!totalFleet ? TONE.info : unallocatedTrucks ? TONE.warning : TONE.success} onClick={() => navigate('/fleet/vehicles?coordinatorId=UNASSIGNED')} />
@@ -354,6 +357,13 @@ export default function FleetDashboard() {
 
       <TruckListDialog view={truckList} onClose={() => setTruckList(null)} onOpen={(row) => navigate(`/fleet/vehicles/${row.id}`)} />
 
+      <DelayedJourneysPanel
+        open={showDelayed}
+        journeys={journeys}
+        onClose={() => setShowDelayed(false)}
+        onOpenJourney={(journey) => setOpenJourney(journey)}
+        onOverstayBoard={() => navigate('/fleet/overstay')}
+      />
       <JourneyDialog
         journey={openJourney}
         onClose={() => setOpenJourney(null)}

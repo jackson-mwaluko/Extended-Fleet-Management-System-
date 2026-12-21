@@ -5,7 +5,7 @@
  * fleet and still says the true thing, rather than checking pixels.
  */
 import { act } from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -119,6 +119,18 @@ describe('the fleet dashboard', () => {
     // The percentage rides as a chip beside the figure now.
     expect(screen.getAllByText('100%').length).toBeGreaterThan(0);
     expect(screen.getByText('of open journeys')).toBeInTheDocument();
+  });
+
+  it('the Delayed card opens which journeys are late and why, instead of the TAT report', () => {
+    const over = journey({
+      late: true, status: 'OFFLOADING', phase: 'OFFLOADING', configured: false, stages: [],
+      overstay: { status: 'OVERSTAY', limitDays: 2, daysOver: 5, deadline: ago(5) },
+    });
+    paint(board({ journeys: [over], counts: { ...board().counts, delayed: 1, onTime: 0, onTimePct: 0, delayedPct: 100 } }));
+    fireEvent.click(screen.getByText('tap to see which and why'));
+    expect(screen.getByText('1 delayed journey')).toBeInTheDocument();
+    expect(screen.getByText('5 days late')).toBeInTheDocument();
+    expect(screen.getByText(/^Over the route's time limit: allowed 2 days for the whole trip, now 5 days over/)).toBeInTheDocument();
   });
 
   it('reports the month against last month', () => {

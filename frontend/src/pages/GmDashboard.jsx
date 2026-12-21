@@ -27,6 +27,7 @@ import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from 'recharts';
 import { useApiData } from '../api/useApiData.js';
 import { ResponsiveDialog } from '../components/common/ui.jsx';
+import DelayedJourneysPanel from '../components/fleet/DelayedJourneysPanel.jsx';
 import TripTimeline from '../components/fleet/TripTimeline.jsx';
 import { Deck, Glass, SlimHeader, StatusPill, useDeck } from '../components/dashboard/commandUi.jsx';
 import {
@@ -50,6 +51,7 @@ export default function GmDashboard() {
   const { data, loading, refreshing, error, refresh } = useApiData('/dashboard/gm');
   const [spot, setSpot] = useState(null);
   const [openJourney, setOpenJourney] = useState(null);
+  const [showDelayed, setShowDelayed] = useState(false);
   const go = (path) => () => navigate(path);
 
   const counts = data?.counts || {};
@@ -116,7 +118,7 @@ export default function GmDashboard() {
             />
             <MetricTile
               icon={WarningIcon} tone={counts.delayed ? 'error' : 'info'} label="Delayed" value={counts.delayed ?? 0}
-              chip={counts.delayedPct == null ? null : `${counts.delayedPct}%`} detail={counts.delayedPct == null ? 'no open journeys' : 'of open journeys'} onClick={go('/fleet/turnaround')}
+              chip={counts.delayedPct == null ? null : `${counts.delayedPct}%`} detail={counts.delayedPct == null ? 'no open journeys' : 'of open journeys'} onClick={() => setShowDelayed(true)}
             />
             <MetricTile
               icon={BuildIcon} tone={counts.underMaintenance ? 'warning' : 'info'} label="Under Maintenance" value={counts.underMaintenance ?? 0}
@@ -167,7 +169,7 @@ export default function GmDashboard() {
               note={attention ? `(${attention})` : undefined}
               onViewAll={go('/fleet/operations-control-tower')}
               rows={[
-                { key: 'delayed', lead: 'Journeys past a leg allowance', value: alerts.delayedJourneys, tone: 'error', to: '/fleet/turnaround' },
+                { key: 'delayed', lead: 'Delayed journeys', value: alerts.delayedJourneys, tone: 'error', open: () => setShowDelayed(true) },
                 { key: 'approve', lead: 'Trips awaiting approval', value: alerts.awaitingApproval, tone: 'warning', to: '/fleet/trips?status=AWAITING_APPROVAL' },
                 { key: 'safety', lead: 'Safety inspections blocked', value: alerts.safetyBlocked, tone: 'error', to: '/compliance' },
                 { key: 'emergency', lead: 'New emergency reports', value: alerts.emergencies, tone: 'error', to: '/fleet/emergencies' },
@@ -177,7 +179,7 @@ export default function GmDashboard() {
                 key: row.key, lead: row.lead, icon: WarningIcon,
                 iconColor: Number(row.value) > 0 ? `${row.tone}.main` : 'text.disabled',
                 chip: <AlertCount value={row.value} tone={row.tone} />,
-                onClick: go(row.to),
+                onClick: row.open || go(row.to),
               }))}
             />
           </Box>
@@ -200,6 +202,13 @@ export default function GmDashboard() {
         </Stack>
       )}
 
+      <DelayedJourneysPanel
+        open={showDelayed}
+        journeys={(data?.journeys || [])}
+        onClose={() => setShowDelayed(false)}
+        onOpenJourney={(journey) => setOpenJourney(journey)}
+        onOverstayBoard={() => navigate('/fleet/overstay')}
+      />
       {openJourney && (
         <ResponsiveDialog open onClose={() => setOpenJourney(null)} maxWidth="sm" fullWidth>
           <Box sx={{ p: 2.5 }}>

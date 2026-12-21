@@ -35,6 +35,7 @@ import {
 import { operationView, useFleetStatus, useReadinessTripType } from '../components/dashboard/FleetStatusBoard.jsx';
 import { prefetchRoute } from '../utils/prefetchRoute.js';
 import JourneyDialog from '../components/fleet/JourneyDialog.jsx';
+import DelayedJourneysPanel from '../components/fleet/DelayedJourneysPanel.jsx';
 
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 const n = (v) => Number(v || 0);
@@ -108,6 +109,7 @@ export default function TcHomeDashboard() {
   const desk = useApiData('/dashboard/my-desk');
   const status = useFleetStatus();
   const [openJourney, setOpenJourney] = useState(null);
+  const [showDelayed, setShowDelayed] = useState(false);
   const [journeyFilter, setJourneyFilter] = useState('ALL');
   const [spot, setSpot] = useState(null);
 
@@ -195,7 +197,7 @@ export default function TcHomeDashboard() {
           chip={counts.onTimePct == null ? null : `${counts.onTimePct}%`} detail={counts.onTimePct == null ? 'No journeys open' : 'of my open journeys'}
           onClick={() => navigate('/fleet/turnaround')} />
         <MetricTile icon={WarningIcon} tone={counts.delayed ? 'error' : 'info'} label="Delayed" value={counts.delayed ?? 0} loading={loadingBoard}
-          chip={counts.delayedPct == null ? null : `${counts.delayedPct}%`} detail="past a leg allowance" onClick={() => navigate('/fleet/turnaround')} />
+          chip={counts.delayedPct == null ? null : `${counts.delayedPct}%`} detail={counts.delayed ? 'tap to see which and why' : 'none running late'} onClick={() => setShowDelayed(true)} />
         <MetricTile icon={HourglassIcon} tone={counts.atBorder ? 'warning' : 'info'} label="At Border" value={counts.atBorder ?? 0} loading={loadingBoard}
           detail="waiting to clear" onClick={() => navigate('/fleet/trips?status=AT_BORDER')} />
         <MetricTile icon={InventoryIcon} tone="info" label="Offloading" value={counts.offloading ?? 0} loading={loadingBoard}
@@ -267,6 +269,13 @@ export default function TcHomeDashboard() {
         <MyAllocation allocation={allocation} loading={loadingBoard} onOpen={() => navigate('/fleet/my-handovers')} />
       </Box>
 
+      <DelayedJourneysPanel
+        open={showDelayed}
+        journeys={journeys}
+        onClose={() => setShowDelayed(false)}
+        onOpenJourney={(journey) => setOpenJourney(journey)}
+        onOverstayBoard={() => navigate('/fleet/overstay')}
+      />
       <JourneyDialog
         journey={openJourney}
         onClose={() => setOpenJourney(null)}
