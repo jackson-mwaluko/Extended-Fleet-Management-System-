@@ -36,14 +36,14 @@ const run = async (body) => {
 };
 
 describe('paying a planned route charge', () => {
-  it('posts as paid, with no approval, when paid at the planned amount', async () => {
+  it('goes to one approval (not straight to paid) when recorded at the planned amount', async () => {
     db.charge = { id: 'ch1', routeId: 'r1', label: 'Kibaha toll gate', basis: 'PER_TRIP', amount: 20000, currency: 'TZS', isActive: true };
     db.already = null;
     const { status, error } = await run({ routeChargeId: 'ch1', categoryCode: 'TOLL_GATE', amount: 20000, currency: 'TZS', submit: true });
     expect(error).toBeUndefined();
     expect(status).toBe(201);
-    expect(db.created).toMatchObject({ status: 'PAID', routeChargeId: 'ch1', tripId: 't1', vehicleId: 'v1', driverId: 'd1' });
-    expect(db.history.note).toMatch(/posted without approval/);
+    expect(db.created).toMatchObject({ status: 'SUBMITTED', routeChargeId: 'ch1', tripId: 't1', vehicleId: 'v1', driverId: 'd1' });
+    expect(db.history.note).toMatch(/one approval before payment/);
     expect(db.dupChecked).toBe(false);
   });
 

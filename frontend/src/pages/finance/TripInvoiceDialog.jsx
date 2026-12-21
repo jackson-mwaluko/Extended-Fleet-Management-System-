@@ -34,7 +34,7 @@ import { CURRENCY_OPTIONS, errorText, fmt, fmtDate, isoDay } from './_ui.jsx';
 import { useFxStatus } from './fxRates.jsx';
 
 const NO_CLIENT = '__none__';
-const basisText = (b) => (b === 'PER_CONTAINER' ? 'container' : 't');
+const basisText = (b) => ({ PER_CONTAINER: 'container', PER_TRIP: 'trip', PER_KM: 'km' }[b] || 't');
 // Tonnes exactly as recorded (29.2 t, not 29 t): they are what is billed.
 const fmtT = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 const fmtRate = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 4 });
@@ -78,6 +78,8 @@ function RateForm({ row, onSaved }) {
       <TextField select size="small" value={basis} onChange={(e) => setBasis(e.target.value)} sx={{ width: 118 }} inputProps={{ 'aria-label': 'Rate basis' }}>
         <MenuItem value="PER_TON">per tonne</MenuItem>
         <MenuItem value="PER_CONTAINER">per container</MenuItem>
+        <MenuItem value="PER_TRIP">per trip</MenuItem>
+        <MenuItem value="PER_KM">per km</MenuItem>
       </TextField>
       <Button size="small" variant="contained" disableElevation disabled={!(Number(rate) > 0) || saving} onClick={save} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '8px' }}>
         {saving ? <CircularProgress size={14} color="inherit" /> : 'Add rate'}

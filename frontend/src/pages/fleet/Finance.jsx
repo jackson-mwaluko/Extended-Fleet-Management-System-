@@ -12,6 +12,7 @@ import { useFleetPermissions } from '../../utils/fleetPermissions.js';
 import { pretty, money, approvalColor, nextApproval, EARNING_KINDS, EXPENSE_CATEGORIES } from './_shared.js';
 import { pageSx, PageHero } from './_ui.jsx';
 import { ApprovalButtons, stamp } from '../../components/approvals/ApprovalChain.jsx';
+import PaymentProofFields, { emptyProof, proofBody, proofMissing } from '../../components/fleet/PaymentProofFields.jsx';
 
 export default function Finance() {
   // With the Treasury module on, Treasury pays approved trip expenses and allowances from its queue.
@@ -81,7 +82,12 @@ export default function Finance() {
     }
     try { await api.post(`/fleet/${kind}/${id}/transition`, { to, reason }); toast.success(pretty(to)); load(); } catch (e) { toast.error(e.response?.data?.message || 'Not allowed'); }
   };
-  const pay = async (kind, id) => { try { await api.post(`/fleet/${kind}/${id}/pay`, {}); toast.success('Marked as paid'); load(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); } };
+  // A direct payment (Treasury off) is recorded with its reference and proof.
+  const [paying, setPaying] = useState(null);
+  const pay = (kind, id) => { const row = (kind === 'earnings' ? earnings : expenses).find((r) => r.id === id); setPaying({ kind, row, proof: emptyProof() }); };
+  const confirmPay = async () => {
+    try { await api.post(`/fleet/${paying.kind}/${paying.row.id}/pay`, proofBody(paying.proof), { _silent: true }); toast.success('Payment recorded'); setPaying(null); load(); } catch (e) { toast.error(e.response?.data?.message || 'Could not record the payment'); }
+  };
 
   const ApprovalActions = ({ kind, row }) => (
     <Stack direction="row" spacing={0.5} justifyContent="flex-end" flexWrap="wrap">
@@ -215,6 +221,24 @@ export default function Finance() {
         </DialogContent>
         <DialogActions><Button onClick={() => setDialog(null)}>Cancel</Button><Button variant="contained" disabled={!form.amount || (dialog === 'earning' && !form.driverId)} onClick={save}>{form.id ? 'Save' : 'Create'}</Button></DialogActions>
       </Dialog>
+      {paying && (() => {
+        const r = paying.row || {};
+        const due = Math.max(0, Number(r.amount || 0) - Number(r.advanceDeducted || 0));
+        const missing = proofMissing(paying.proof);
+        return (
+          <Dialog open onClose={() => setPaying(null)} maxWidth="xs" fullWidth>
+            <DialogTitle>Record payment</DialogTitle>
+            <DialogContent>
+              <Typography sx={{ mb: 1.5 }}>Pay <b>{money(due, r.currency || 'TZS')}</b>{Number(r.advanceDeducted) > 0 ? ` (${money(r.amount, r.currency || 'TZS')} less ${money(r.advanceDeducted, r.currency || 'TZS')} advanced)` : ''}.</Typography>
+              <PaymentProofFields value={paying.proof} onChange={(proof) => setPaying((p) => ({ ...p, proof }))} uploadUrl="/fleet/uploads/payment-proof" currency={r.currency || null} />
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setPaying(null)}>Cancel</Button>
+              <Button variant="contained" onClick={confirmPay} disabled={!!missing} title={missing || ''}>Record payment</Button>
+            </DialogActions>
+          </Dialog>
+        );
+      })()}
     </Box>
   );
 }

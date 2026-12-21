@@ -22,6 +22,7 @@ import 'finance_reports_screen.dart';
 import 'finance_reports_data.dart';
 import '../fuel/fuel_data.dart';
 import 'mileage_release.dart';
+import '../ops/trip_control_centre_screen.dart';
 
 /// GET /finance/dashboard — the web Financial Overview (month to date by
 /// default): KPIs plus the `attention` counts behind Requires Attention.
@@ -63,12 +64,24 @@ class FinanceAttention extends ConsumerWidget {
     void push(Widget w) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
     final invoices = canSeeInvoices(session);
     final books = canSeeBooks(session);
+    // Trip Control: delivered trips not invoiced yet, and trips making a loss.
+    final tripControl = canSeeTripControlCentre(session.role) && session.canAny(tripControlCentrePermissions);
+    final ct = tripControl ? ref.watch(tripControlCentreProvider).value?.obj('totals') : null;
+    Json? inCcy(String count, String money) {
+      if (ct == null) return null;
+      final amount = ct.obj(money)?.number(ccy);
+      return {'count': ct.number(count) ?? 0, 'amount': ?amount};
+    }
     final rows = <(IconData, String, Json?, Color?, VoidCallback?)>[
       if (canSeeJournals(session)) (Iconsax.book_1, tr('Journals to post'), {'count': toPost}, null, () => push(const JournalsScreen())),
       (Iconsax.document_text, tr('Outstanding customer invoices'), a?.obj('openInvoices'), null, invoices ? () => push(const InvoicesScreen()) : null),
       (Iconsax.card, tr('Supplier payments due'), a?.obj('supplierPaymentsDue'), null, books ? () => push(const FinanceReportsScreen(initialTab: FinanceReportTab.statements, initialStatement: 'balance-sheet')) : null),
       (Iconsax.warning_2, tr('Overdue receivables'), a?.obj('overdueReceivables'), Accents.red, invoices ? () => push(const InvoicesScreen(initialView: 'OVERDUE')) : null),
       (Iconsax.receipt_minus, tr('Unreconciled transactions'), a?.obj('unreconciledTransactions'), null, null),
+      if (tripControl) ...[
+        (Iconsax.truck_tick, tr('Delivered, not invoiced'), inCcy('deliveredNotInvoiced', 'unbilled'), Accents.amber, () => push(const TripControlCentreScreen())),
+        (Iconsax.trend_down, tr('Trips making a loss'), inCcy('lossTrips', 'losses'), Accents.red, () => push(const TripControlCentreScreen(initialView: 'LOSS'))),
+      ],
     ];
     final scheme = Theme.of(context).colorScheme;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

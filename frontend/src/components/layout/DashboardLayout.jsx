@@ -10,6 +10,7 @@ import { moduleForPath, pathBlockedByModulePolicy } from '../../utils/moduleAcce
 import ModuleMaintenance from '../system/ModuleMaintenance.jsx';
 import PageErrorBoundary from '../../navigation/PageErrorBoundary.jsx';
 import RouteFallback from '../../navigation/RouteFallback.jsx';
+import LocationNotice from './LocationNotice.jsx';
 import AccessDenied from '../../navigation/AccessDenied.jsx';
 import RelatedPages from './RelatedPages.jsx';
 import { moduleMaintenanceFor, useMaintenance } from '../../context/MaintenanceContext.jsx';
@@ -99,6 +100,7 @@ export default function DashboardLayout() {
             <ModuleMaintenance entry={moduleDown} />
           ) : (
             <PageErrorBoundary resetKey={location.key}>
+              <LocationNotice />
               <Suspense fallback={<RouteFallback />}>
                 <Outlet />
               </Suspense>

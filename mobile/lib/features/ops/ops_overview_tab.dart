@@ -21,6 +21,7 @@ import 'handover_screen.dart';
 import 'logbook_screen.dart';
 import 'ops_data.dart';
 import 'overstay_screen.dart';
+import 'trip_control_centre_screen.dart';
 import 'trips_screens.dart';
 import 'truck_detail_screen.dart';
 import '../common/sync_status.dart';
@@ -191,6 +192,7 @@ class _ManagerShortcuts extends ConsumerWidget {
     void push(Widget screen) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
     final items = <(String, IconData, Color, VoidCallback, int)>[
       (tr('Overstay'), Iconsax.timer_1, Accents.red, () => push(const OverstayScreen()), overstay),
+      if (canSeeTripControlCentre(session.role) && session.canAny(tripControlCentrePermissions)) (tr('Trip control'), Iconsax.shield_search, Accents.amber, () => push(const TripControlCentreScreen()), 0),
       (tr('Issues'), Iconsax.message_question, Accents.blue, () => push(const IssuesTab()), 0),
       if (canSeeBookings(session)) (tr('Bookings'), Iconsax.calendar_tick, Accents.teal, () => push(const BookingsScreen()), 0),
       if (canRunDriverTests(session)) (tr('Driver tests'), Iconsax.clipboard_tick, Accents.violet, () => push(const DriverTestsScreen()), 0),

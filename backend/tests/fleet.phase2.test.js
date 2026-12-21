@@ -72,9 +72,10 @@ describe('payables approval ladder', () => {
   it('marks an approved earning paid once; a second payment is refused', async () => {
     prisma.fleetEarning.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
     const record = { id: 'e1', status: 'APPROVED', payrollExported: false };
-    expect(await markPayablePaid({ model: 'fleetEarning', record }, actor)).toMatchObject({ paid: true, id: 'e1' });
+    const proof = { reference: 'RCPT-77', evidenceKey: 'uploads/r.jpg', paymentMethod: 'CASH', paidOn: '2026-12-01' };
+    expect(await markPayablePaid({ model: 'fleetEarning', record }, actor, proof)).toMatchObject({ paid: true, id: 'e1', reference: 'RCPT-77' });
     expect(prisma.fleetEarning.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'e1', status: { in: ['APPROVED', 'SENT_TO_TREASURY'] }, payrollExported: false }), data: expect.objectContaining({ status: 'PAID' }) }));
-    await expect(markPayablePaid({ model: 'fleetEarning', record }, actor)).rejects.toThrow(/already been paid/);
+    await expect(markPayablePaid({ model: 'fleetEarning', record }, actor, proof)).rejects.toThrow(/already been paid/);
   });
   it('an earning being paid through payroll cannot also be paid here', async () => {
     await expect(markPayablePaid({ model: 'fleetEarning', record: { id: 'e1', status: 'APPROVED', payrollExported: true } }, actor)).rejects.toThrow(/through payroll/);

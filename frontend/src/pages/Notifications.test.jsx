@@ -6,7 +6,7 @@ import { buildTheme } from '../theme/theme.js';
 
 const now = Date.now();
 const rows = [
-  { id: 'a', title: 'Fleet compliance attention', message: '14 documents due', severity: 'CRITICAL', isRead: false, createdAt: new Date(now - 3600e3).toISOString(), link: '/fleet/compliance' },
+  { id: 'a', title: 'Fleet compliance attention', message: '14 documents due', severity: 'CRITICAL', isRead: false, createdAt: new Date(now - 1000).toISOString(), link: '/fleet/compliance' },
   { id: 'b', title: 'Trip approved', message: 'Done and dusted', isRead: true, createdAt: new Date(now - 9 * 86400e3).toISOString() },
 ];
 const http = vi.hoisted(() => ({ patch: vi.fn(async () => ({})), post: vi.fn(async () => ({ data: { data: [] } })) }));

@@ -8,6 +8,7 @@ import * as access from '../controllers/fleet/accessController.js';
 import * as poolReq from '../controllers/fleet/poolRequestController.js';
 import * as reg from '../controllers/fleet/registryController.js';
 import * as trip from '../controllers/fleet/tripController.js';
+import * as tripControl from '../controllers/fleet/tripControlController.js';
 import * as pub from '../controllers/fleet/publicController.js';
 import * as dash from '../controllers/fleet/dashboardController.js';
 import * as journeyBoard from '../controllers/fleet/journeyBoardController.js';
@@ -158,6 +159,7 @@ router.post('/drivers/:id/create-login', ANY('fleet.driver.manage', 'fleet.drive
 router.post('/uploads', ANY('fleet.expense.submit', 'fleet.fuel.issue', 'fleet.fuel.reconcile', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.cargo.pod', 'fleet.driver.manage', 'fleet.driver.pool.manage', 'fleet.driver.operational.manage', 'fleet.compliance.manage', 'fleet.driver.trip.update', 'fleet.tc.trip.update', 'fleet.offloading.record', 'fleet.workshop.issue.create', 'fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.trailer.create', 'fleet.trailer.update', 'fleet.compliance.manage', 'fleet.roadpatrol.inspect'), docUpload.single('file'), uploads.uploadFleetDocument);
 router.post('/uploads/vehicle-photo', ANY('fleet.vehicle.create', 'fleet.vehicle.update', 'fleet.vehicle.operational.manage', 'fleet.driver.trip.update', 'fleet.trailer.create', 'fleet.trailer.update'), docUpload.single('file'), uploads.uploadVehiclePhoto);
 router.post('/uploads/driver-photo', ANY('fleet.driver.operational.manage', 'fleet.driver.trip.update', 'fleet.driver.manage', 'fleet.driver.pool.manage'), docUpload.single('file'), uploads.uploadDriverPhoto);
+router.post('/uploads/payment-proof', ANY('fleet.mileage.approve', 'fleet.expense.approve', 'fleet.finance.view'), docUpload.single('file'), uploads.uploadFleetDocument);
 router.post('/uploads/fine-evidence', ANY('fleet.fine.create', 'fleet.fine.manage', 'fleet.fine.review'), docUpload.single('file'), uploads.uploadFineEvidence);
 
 // Vehicles
@@ -291,6 +293,22 @@ router.get('/trips/:id/report', P('fleet.trip.view'), tripPlan.tripReport);
 router.get('/trips/:id/sub-routes', P('fleet.trip.view'), tripPlan.getSubRoutes);
 router.post('/trips/:id/sub-routes', ANY('fleet.trip.update', 'fleet.tc.trip.update'), tripPlan.postSubRoute);
 router.get('/trips/assignment-options', ANY('fleet.trip.create', 'fleet.trip.assign'), trip.tripAssignmentOptions);
+router.get('/trips/:id/control', P('fleet.trip.view'), trip.getTripControl);
+// Trip Control gates: what blocks departure / financial closure, and authorised exceptions.
+router.get('/trips/:id/control/gate', P('fleet.trip.view'), tripControl.getTripGate);
+router.get('/trips/:id/control/exceptions', P('fleet.trip.view'), tripControl.listTripExceptions);
+router.post('/trips/:id/control/exceptions', P('fleet.trip.view'), tripControl.requestTripException);
+router.get('/trip-control/exceptions', P('fleet.trip.view'), tripControl.listExceptions);
+router.get('/trip-control/centre', ANY('fleet.trip.view', 'fleet.financials.view', 'fleet.finance.view'), tripControl.getControlCentre);
+router.get('/trip-control/remediation', ANY('fleet.trip.view', 'fleet.financials.view', 'fleet.finance.view'), tripControl.getRemediation);
+router.post('/trip-control/exceptions/:exceptionId/decide', P('fleet.trip.view'), tripControl.decideTripException);
+router.post('/trip-control/exceptions/:exceptionId/cancel', P('fleet.trip.view'), tripControl.cancelTripException);
+// Driver advances on a trip: what the mileage settled, and recovering an excess (Finance).
+router.post('/trips/:id/plan-from-route', P('fleet.trip.update'), tripControl.planFromRoute);
+router.post('/trips/:id/rate/approve', ANY('fleet.trip.view', 'fleet.financials.view', 'fleet.finance.view'), tripControl.approveTripRate);
+router.get('/trips/:id/profit', ANY('fleet.trip.view', 'fleet.financials.view', 'fleet.finance.view'), tripControl.getTripProfit);
+router.get('/trips/:id/advances', P('fleet.trip.view'), tripControl.getTripAdvances);
+router.post('/trips/:id/advances/recover', P('fleet.trip.view'), tripControl.recoverTripAdvance);
 router.get('/trips/:id', P('fleet.trip.view'), trip.getTrip);
 router.post('/trips', P('fleet.trip.create'), trip.createTrip);
 router.patch('/trips/:id', P('fleet.trip.update'), trip.updateTrip);
@@ -358,10 +376,13 @@ router.post('/cargo/locations/import', ANY('fleet.cargo.settings', 'fleet.cargo.
 router.patch('/cargo/locations/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchLocationSchema), cargoMaster.updateLocation);
 router.get('/cargo/locations/:id/usage', P('fleet.cargo.settings'), cargoMaster.getLocationUsage);
 router.delete('/cargo/locations/:id', P('fleet.cargo.settings'), cargoMaster.deleteLocation);
-router.get('/cargo/rates', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all'), cargoMaster.listCargoRates);
+router.get('/cargo/rates', ANY('fleet.cargo.view', 'fleet.cargo.allocate', 'fleet.cargo.master', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.financials.view'), cargoMaster.listCargoRates);
 router.post('/cargo/rates', P('fleet.cargo.master'), validateZod(cargoSchemas.cargoRateSchema), cargoMaster.createCargoRate);
 router.patch('/cargo/rates/:id', ANY('fleet.cargo.settings', 'fleet.cargo.master'), validateZod(cargoSchemas.patchCargoRateSchema), cargoMaster.updateCargoRate);
 router.get('/cargo/rates/:id/usage', P('fleet.cargo.settings'), cargoMaster.getCargoRateUsage);
+router.get('/cargo/rates/:id/history', ANY('fleet.cargo.view', 'fleet.cargo.master', 'fleet.cargo.settings', 'fleet.financials.view'), cargoMaster.cargoRateHistory);
+// Approval is by role (Finance Manager, Group CFO, Super Admin), checked in the service.
+router.post('/cargo/rates/:id/decide', cargoMaster.decideCargoRate);
 router.delete('/cargo/rates/:id', P('fleet.cargo.settings'), cargoMaster.deleteCargoRate);
 router.get('/cargo/client-aliases', P('fleet.cargo.master'), cargoMaster.listClientAliases);
 router.post('/cargo/client-aliases', P('fleet.cargo.master'), validateZod(cargoSchemas.clientAliasSchema), cargoMaster.createClientAlias);

@@ -27,6 +27,7 @@ import 'mileage_paid.dart';
 import 'trip_expenses.dart';
 import 'route_charges.dart';
 import 'trip_dates.dart';
+import 'trip_control.dart';
 import 'shipment_panel.dart';
 
 enum TripFilter { active, planning, delayed, done, all, offered, border, completed }
@@ -233,6 +234,8 @@ class TripDetailScreen extends ConsumerWidget {
 
     Future<void> changed() async {
       ref.invalidate(opsTripProvider(id));
+      ref.invalidate(tripControlProvider(id));
+      ref.invalidate(tripProfitProvider(id));
       ref.invalidate(tripsProvider);
       ref.invalidate(controlCentreProvider);
       unawaited(reloadAfterChange(ref, myFleetResource, myFleetProvider));
@@ -334,6 +337,10 @@ class TripDetailScreen extends ConsumerWidget {
                 ),
               ],
               const SizedBox(height: 12),
+              // What this trip still owes: fuel, mileage, expenses, rate, POD, invoice.
+              TripControlCard(tripId: id),
+              // Revenue, costs and profit (Finance's figures); not shown to drivers.
+              TripProfitCard(tripId: id),
               if (driver != null)
                 TileCard(
                   icon: Iconsax.user,

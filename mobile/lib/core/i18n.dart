@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'app_update.dart';
+import '../features/ops/trip_control.dart';
 import 'role_ladder.dart';
 
 import 'package:flutter/services.dart';
@@ -55,6 +56,7 @@ class Strings {
         ..._staffSw,
         ..._syncSw,
         ...appUpdateSw,
+        ...tripControlSw,
         ..._fieldSw,
         ..._complianceSw,
         ...fuelSw,
@@ -2079,4 +2081,30 @@ const _complianceSw = <String, String>{
   'per container': 'kwa kontena',
   'per tonne': 'kwa tani',
   'vs expected': 'dhidi ya yanayotarajiwa',
+  // Driver mileage: Finance's one approval, net of advances.
+  'Covered by advance': 'Imelipwa kwa malipo ya awali',
+  'With Treasury to pay': 'Iko Hazina kulipwa',
+  'Waiting for Finance': 'Inasubiri Fedha',
+  'Not released yet': 'Bado haijatolewa',
+  'Release the driver\'s mileage?': 'Toa posho ya safari ya dereva?',
+  'The mileage stays waiting for Finance. Release it from the trip.': 'Posho ya safari inabaki ikisubiri Fedha. Itoe kutoka kwenye safari.',
+  'Enter the payment reference': 'Weka namba ya kumbukumbu ya malipo',
+  'Attach the receipt or payment screenshot': 'Ambatisha risiti au picha ya malipo',
+  'Mileage approved for Treasury': 'Posho ya safari imeidhinishwa kwa Hazina',
+  'Mileage paid': 'Posho ya safari imelipwa',
+  'Payment reference': 'Kumbukumbu ya malipo',
+  'Receipt, transfer or mobile money number': 'Namba ya risiti, uhamisho au pesa kwa simu',
+  'Proof attached': 'Uthibitisho umeambatishwa',
+  'Attach receipt or screenshot': 'Ambatisha risiti au picha',
+  'This is the mileage\'s one approval. Treasury pays it from its queue.': 'Huu ndio uidhinishaji pekee wa posho. Hazina huilipa kutoka foleni yake.',
+  'This is the mileage\'s one approval. Record the payment with its reference and proof.': 'Huu ndio uidhinishaji pekee wa posho. Rekodi malipo pamoja na kumbukumbu na uthibitisho.',
+  'Approve for Treasury': 'Idhinisha kwa Hazina',
+  'Settle from advance': 'Lipa kutoka malipo ya awali',
+  'Release': 'Toa',
+  'Ref': 'Kumb.',
+  'advanced': 'malipo ya awali',
+  'Paid': 'Imelipwa',
+  'Take a photo': 'Piga picha',
+  'Paid by': 'Imelipwa kwa',
+  'Paid on': 'Tarehe ya malipo',
 };

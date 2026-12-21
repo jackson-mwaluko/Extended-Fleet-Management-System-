@@ -37,6 +37,17 @@ describe('the trip plan window', () => {
     expect(screen.getByDisplayValue('Vigwaza')).toBeInTheDocument();
   });
 
+  it('keeps a route charge out of the manual list and opens the exclusion request', async () => {
+    const charge = { id: 'p1', templateId: 'standard', source: 'ROUTE_TEMPLATE', category: 'TOLL', description: 'Gate toll', currency: 'TZS', plannedAmount: 5000 };
+    const fixture = { ...plan, plan: { ...plan.plan, canExcludeCharges: true, charges: [charge] } };
+    expect(formFromPlan(fixture).charges).toEqual([]);
+    http.get.mockResolvedValueOnce({ data: { data: fixture } });
+    view();
+    fireEvent.click(await screen.findByRole('button', { name: 'Request exclusion' }));
+    expect(await screen.findByRole('textbox', { name: /Why does this charge not apply/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send for approval' })).toBeDisabled();
+  });
+
   it('adds a stop and saves the whole plan', async () => {
     view();
     await screen.findByDisplayValue('Mikumi');

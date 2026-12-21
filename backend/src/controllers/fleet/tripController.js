@@ -1,4 +1,5 @@
 import { OPEN_TRIP_STATUSES, ALLOCATABLE_TRIP_STATUSES, CLOSED_TRIP_STATUSES, assertTruckAvailable } from '../../services/fleet/tripAvailability.service.js';
+import { evaluateTrip } from '../../services/fleet/tripControl.service.js';
 import { lateness } from '../../services/fleet/lateTrips.service.js';
 import { finishEndedBookings, linkBookingToTrip, startWaitingBookings } from '../../services/fleet/booking.service.js';
 import { teamCoordinatorIds } from '../../services/fleet/responsibility.service.js';
@@ -268,6 +269,20 @@ export const listTrips = asyncHandler(async (req, res) => {
       return { ...row, clientName: clientNames.get(row.clientId) || null, truckNumber: truck?.registrationNumber || null, truckModel: [truck?.make, truck?.model].filter(Boolean).join(' ') || null, late: Boolean(mark?.late), overstay: mark?.overstay || null };
     }),
   });
+});
+
+/**
+ * GET /fleet/trips/:id/control — what this trip still owes: each requirement
+ * (fuel, mileage, expenses, rate, weights, POD, invoice, closure) with its
+ * status, department and fix link, plus the trip's separate statuses and health.
+ */
+export const getTripControl = asyncHandler(async (req, res) => {
+  const trip = await prisma.trip.findUnique({ where: { id: req.params.id }, select: { id: true, companyId: true, deletedAt: true, vehicleId: true, driverId: true, coordinatorId: true } });
+  if (!trip || trip.deletedAt) throw ApiError.notFound('Trip not found');
+  await guard(req, trip.companyId);
+  await ensureTripRowAccess(req, trip);
+  const result = await evaluateTrip(trip.id);
+  res.json({ success: true, data: { requirements: result.requirements, summary: result.summary } });
 });
 
 export const getTrip = asyncHandler(async (req, res) => {

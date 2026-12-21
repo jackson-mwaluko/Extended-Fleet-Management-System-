@@ -46,7 +46,7 @@ const run = async (body) => {
 };
 
 describe('posting planned charges for many trucks', () => {
-  it('posts each as paid at the planned amount and reports what it could not post', async () => {
+  it('records each at the planned amount for one approval, and reports what it could not post', async () => {
     db.expenses = [];
     const { data, status } = await run({
       items: [
@@ -59,7 +59,7 @@ describe('posting planned charges for many trucks', () => {
     });
     expect(status).toBe(201);
     expect(data.posted.map((p) => p.tripId)).toEqual(['t1', 't2']);
-    expect(db.expenses[0]).toMatchObject({ tripId: 't1', vehicleId: 'v1', driverId: 'd1', routeChargeId: 'ch1', status: 'PAID', amount: 10000, currency: 'TZS', paymentMethod: 'MOBILE_MONEY', payee: 'TANROADS', categoryCode: 'WEIGHBRIDGE' });
+    expect(db.expenses[0]).toMatchObject({ tripId: 't1', vehicleId: 'v1', driverId: 'd1', routeChargeId: 'ch1', status: 'SUBMITTED', amount: 10000, currency: 'TZS', paymentMethod: 'MOBILE_MONEY', payee: 'TANROADS', categoryCode: 'WEIGHBRIDGE' });
     expect(data.skipped.map((s) => s.reason)).toEqual([
       'Mikese weighbridge is already recorded on this shipment',
       'Axle load fee depends on the load: add it on the shipment with the amount paid',

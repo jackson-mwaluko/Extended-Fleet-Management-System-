@@ -14,6 +14,12 @@
  * One earning per leg per trip, tagged source = TRIP_MILEAGE. While unpaid it
  * follows corrections to the allowance; once paid it is never touched.
  *
+ * Approval is Finance's alone, once: a new earning waits at MANAGER_APPROVED
+ * (agreed with the trip plan) for Finance. Finance's release approves and pays
+ * it in one step — with a payment reference and proof — or, when Treasury runs
+ * the company's payments, approves it into the Treasury queue. Either way the
+ * driver is paid the leg less what was advanced on the trip.
+ *
  * Cash advances given to the driver on the trip are recorded as trip
  * expenses (Driver advance / Driver allowance). They are part of the mileage,
  * not an extra cost: they are deducted from what the driver is still owed
@@ -29,7 +35,10 @@ export const ADVANCE_CODES = ['DRIVER_ADVANCE', 'DRIVER_ALLOWANCE'];
 export const OUTBOUND_DONE = ['LOADED', 'DEPARTED', 'IN_TRANSIT', 'DELAYED', 'AT_BORDER', 'ARRIVED', 'OFFLOADING', 'OFFLOADED', 'DELIVERED', 'RETURN_JOURNEY', 'COMPLETED', 'CLOSED'];
 export const RETURN_DONE = ['COMPLETED', 'CLOSED'];
 const SETTLED = ['PAID', 'SENT_TO_TREASURY'];
-const NOT_AN_ADVANCE = ['DRAFT', 'REJECTED', 'RETURNED'];
+// An advance counts against mileage once it is approved (it is then, or soon, in the driver's hands).
+const ADVANCE_COUNTS = ['FINANCE_APPROVED', 'APPROVED', 'SENT_TO_TREASURY', 'PAID'];
+// A new mileage earning waits for Finance's single approval.
+export const AWAITING_FINANCE = 'MANAGER_APPROVED';
 
 const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
@@ -75,7 +84,7 @@ export async function syncTripMileage(tripId, { actorId = null, client = prisma 
   const legs = mileageLegs(trip).filter((l) => l.due && l.amount > 0);
   const paidKinds = new Set(existing.filter((e) => !unpaid(e)).map((e) => e.kind));
   const advances = await client.tripExpense.findMany({
-    where: { tripId: trip.id, categoryCode: { in: ADVANCE_CODES }, status: { notIn: NOT_AN_ADVANCE } },
+    where: { tripId: trip.id, categoryCode: { in: ADVANCE_CODES }, status: { in: ADVANCE_COUNTS } },
     select: { amount: true, currency: true },
   });
   // Mileage is paid in shillings; advances in another currency are not netted off here.
@@ -92,8 +101,8 @@ export async function syncTripMileage(tripId, { actorId = null, client = prisma 
       try {
         await client.fleetEarning.create({ data: {
           companyId: trip.companyId, tripId: trip.id, driverId: trip.driverId, kind: leg.kind, amount: leg.amount, currency: 'TZS',
-          // Planned and agreed with the trip: approved, ready to pay.
-          status: 'APPROVED', source: MILEAGE_SOURCE, advanceDeducted, notes, createdById: actorId,
+          // Agreed with the trip plan; waits for Finance's one approval (release).
+          status: AWAITING_FINANCE, source: MILEAGE_SOURCE, advanceDeducted, notes, createdById: actorId,
         } });
         out.created += 1;
       } catch (err) {
@@ -189,46 +198,62 @@ export async function tripMileageStatus(tripId, client = prisma) {
       kind: l.kind, label: l.label, amount: l.amount, currency: 'TZS',
       state: !e ? 'NOT_RECORDED' : SETTLED.includes(e.status) ? 'PAID' : 'OWED',
       earningId: e?.id || null, note: e?.notes || null, advanceDeducted: e?.advanceDeducted == null ? null : Number(e.advanceDeducted),
-      paidAt: e && SETTLED.includes(e.status) ? e.updatedAt : null,
+      // What is still to hand over: the leg less the cash advanced on the trip.
+      net: round2(Math.max(0, l.amount - Number(e?.advanceDeducted || 0))),
+      status: e?.status || null, awaitingFinance: !!e && !SETTLED.includes(e.status) && e.status !== 'APPROVED',
+      paidAt: e && SETTLED.includes(e.status) ? (e.paidAt || e.updatedAt) : null, paidVia: e?.paidVia || null, paymentReference: e?.paymentReference || null,
     };
   });
   return { trip, legs };
 }
 
-const METHOD_LABEL = { CASH: 'cash', MOBILE_MONEY: 'mobile money', BANK: 'bank transfer', CARD: 'card', VOUCHER: 'voucher' };
+const METHOD_LABEL = { CASH: 'cash', MOBILE_MONEY: 'mobile money', BANK: 'bank transfer', CARD: 'card', VOUCHER: 'voucher', COMPANY_ACCOUNT: 'company account' };
 
 /**
- * Post mileage legs as paid. A leg not recorded yet is created as paid; one
- * owed is marked paid; one already paid is left alone. Returns the legs paid.
+ * Finance releases mileage legs — its one approval. Each leg is brought up to
+ * date first (amount, advance), then:
+ *  - nothing left to pay (all advanced): settled by the advance, no proof needed;
+ *  - Treasury runs the company's payments: approved into the Treasury queue;
+ *  - otherwise paid now, net of advances, with a reference and proof of payment
+ *    (and, when an account is named, the money leaves it).
+ * Returns { paid, sentToTreasury, skipped }.
  */
-export async function payTripMileage(tripId, { kinds = ['ONGOING_MILEAGE'], paymentMethod = 'CASH', paidOn = null, note = '', actor = null } = {}, client = prisma) {
+export async function payTripMileage(tripId, { kinds = ['ONGOING_MILEAGE'], payment = {}, note = '', actor = null, treasury = false } = {}, client = prisma) {
+  await syncTripMileage(tripId, { actorId: actor?.id || null, client }).catch(() => null);
   const status = await tripMileageStatus(tripId, client);
-  if (!status) return { paid: [], skipped: [] };
+  if (!status) return { paid: [], sentToTreasury: [], skipped: [] };
   const { trip, legs } = status;
-  const when = paidOn ? new Date(paidOn) : new Date();
-  const how = METHOD_LABEL[String(paymentMethod).toUpperCase()] || 'cash';
-  const by = actor?.role === 'TRANSPORT_COORDINATOR' ? 'the TC' : ['FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY', 'GCFO'].includes(actor?.role) ? 'Finance' : 'Fleet';
+  const { markPayablePaid, paymentProof } = await import('../fleet/payables.service.js');
   const paid = [];
+  const sentToTreasury = [];
   const skipped = [];
   for (const kind of [...new Set(kinds)]) {
     const leg = legs.find((l) => l.kind === kind);
     if (!leg) { skipped.push({ kind, reason: 'Unknown mileage leg' }); continue; }
     if (!(leg.amount > 0)) { skipped.push({ kind, reason: `${LEG_LABEL[kind]} has no allowance on this trip` }); continue; }
     if (leg.state === 'PAID') { skipped.push({ kind, reason: `${LEG_LABEL[kind]} is already paid` }); continue; }
-    const notes = `${LEG_LABEL[kind]} for trip ${trip.number}: paid to the driver by ${how} on ${when.toISOString().slice(0, 10)}, confirmed by ${by}${note ? ` · ${note}` : ''}`;
-    if (leg.earningId) {
-      await client.fleetEarning.update({ where: { id: leg.earningId }, data: { status: 'PAID', amount: leg.amount, advanceDeducted: null, driverId: trip.driverId, notes, approvedById: actor?.id || null } });
-    } else {
-      const data = { status: 'PAID', amount: leg.amount, advanceDeducted: null, driverId: trip.driverId, notes, approvedById: actor?.id || null };
-      try {
-        await client.fleetEarning.create({ data: { ...data, companyId: trip.companyId, tripId: trip.id, kind, currency: 'TZS', source: MILEAGE_SOURCE, createdById: actor?.id || null } });
-      } catch (err) {
-        if (err?.code !== 'P2002') throw err;
-        // Recorded as owed a moment ago by the automatic sync: mark that one paid.
-        await client.fleetEarning.updateMany({ where: { tripId: trip.id, kind, source: MILEAGE_SOURCE, status: { notIn: SETTLED } }, data });
-      }
+    if (!leg.earningId) { skipped.push({ kind, reason: `${LEG_LABEL[kind]} is not due yet` }); continue; }
+    const row = await client.fleetEarning.findUnique({ where: { id: leg.earningId } });
+    const approve = { status: 'APPROVED', approvedById: actor?.id || null };
+    if (leg.net <= 0) {
+      // The advances already cover it: nothing changes hands.
+      await client.fleetEarning.updateMany({ where: { id: row.id, status: { notIn: SETTLED } }, data: { ...approve, status: 'PAID', paidAt: new Date(), paidById: actor?.id || null, paidVia: 'ADVANCE', paymentReference: 'Covered by trip advances', notes: `${LEG_LABEL[kind]} for trip ${trip.number}: covered in full by cash advanced on the trip` } });
+      paid.push({ kind, amount: leg.amount, net: 0 });
+      continue;
     }
-    paid.push({ kind, amount: leg.amount });
+    if (treasury) {
+      if (row.status !== 'APPROVED') await client.fleetEarning.updateMany({ where: { id: row.id, status: { notIn: [...SETTLED, 'APPROVED'] } }, data: approve });
+      sentToTreasury.push({ kind, amount: leg.amount, net: leg.net });
+      continue;
+    }
+    const proof = paymentProof(payment);
+    const how = METHOD_LABEL[proof.paymentMethod] || 'cash';
+    if (SETTLED.includes(row.status)) { skipped.push({ kind, reason: row.status === 'PAID' ? `${LEG_LABEL[kind]} is already paid` : `${LEG_LABEL[kind]} is with Treasury to pay` }); continue; }
+    const notes = `${LEG_LABEL[kind]} for trip ${trip.number}: ${leg.net.toLocaleString('en-US')} TZS paid to the driver by ${how} on ${proof.paidAt.toISOString().slice(0, 10)}, ref ${proof.reference}${leg.advanceDeducted ? ` (${leg.advanceDeducted.toLocaleString('en-US')} TZS advanced on the trip)` : ''}${note ? ` · ${note}` : ''}`;
+    // Approve and pay in one conditional write (with the cash movement): it only succeeds
+    // while the earning is still in the status read above, so a concurrent payment fails.
+    await markPayablePaid({ model: 'fleetEarning', record: { ...row, status: 'APPROVED' }, extra: { approvedById: actor?.id || null, notes }, fromStatuses: [row.status] }, actor, payment);
+    paid.push({ kind, amount: leg.amount, net: leg.net, reference: proof.reference });
   }
-  return { paid, skipped };
+  return { paid, sentToTreasury, skipped };
 }

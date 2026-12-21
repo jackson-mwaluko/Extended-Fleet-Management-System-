@@ -5,6 +5,7 @@
  * created, next to what past trips on the route actually spent.
  */
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, Grid, IconButton, InputAdornment, LinearProgress, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
@@ -59,7 +60,9 @@ export default function RouteCosts() {
   const { user } = useAuth();
   const theme = useTheme();
   const canManage = MANAGE.includes(user?.role);
-  const [routeId, setRouteId] = useState('');
+  // ?route=<id>: opened from a trip or a "route has no standard expenses" task.
+  const [params] = useSearchParams();
+  const [routeId, setRouteId] = useState(() => params.get('route') || '');
   const [editing, setEditing] = useState(null);
   const [code, setCode] = useState('all');
   const [q, setQ] = useState('');

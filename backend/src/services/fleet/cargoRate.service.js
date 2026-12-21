@@ -1,7 +1,7 @@
 import prisma from '../../config/prisma.js';
 import ApiError from '../../utils/ApiError.js';
 import { ensureFleetCargoSettings } from './cargoSettings.service.js';
-import { computeRevenue } from './cargoMoney.js';
+import { basisOf, billableQuantity, computeRevenue } from './cargoMoney.js';
 
 function isEffective(rate, at) {
   const t = new Date(at);
@@ -32,13 +32,14 @@ export async function resolveCargoRate({
       destinationLocationId,
       containerSize,
       isActive: true,
+      status: 'APPROVED', // a rate waiting for approval (or rejected) never prices a trip
     },
     orderBy: [{ priority: 'desc' }, { effectiveFrom: 'desc' }, { id: 'asc' }],
   });
 
   const matches = candidates.filter((r) => isEffective(r, allocationDate));
   if (!matches.length) {
-    const err = ApiError.badRequest('No active cargo rate matches this client, cargo, route and container size on the allocation date');
+    const err = ApiError.badRequest('No approved cargo rate matches this client, cargo, route and container size on the allocation date');
     err.noRate = true;
     throw err;
   }
@@ -57,6 +58,7 @@ export async function resolveRateForTrip(trip, { overrideRate, overrideReason, a
       rateBasis: trip.rateBasis,
       currency: trip.currency,
       cargoRateId: null,
+      minimum: null,
       rateOverrideReason: overrideReason.trim(),
       overridden: true,
     };
@@ -85,6 +87,7 @@ export async function resolveRateForTrip(trip, { overrideRate, overrideReason, a
       rateBasis: trip.rateBasis,
       currency: trip.currency || settings.defaultCurrency || 'USD',
       cargoRateId: null,
+      minimum: null,
       rateOverrideReason: null,
       overridden: false,
     };
@@ -95,6 +98,7 @@ export async function resolveRateForTrip(trip, { overrideRate, overrideReason, a
     rateBasis: matched.rateBasis,
     currency: matched.currency || settings.defaultCurrency || 'USD',
     cargoRateId: matched.id,
+    minimum: matched.minimumCharge ?? null,
     rateOverrideReason: null,
     overridden: false,
   };
@@ -107,7 +111,7 @@ export async function resolveRateForTrip(trip, { overrideRate, overrideReason, a
  * snapshot fields to store. Returns null when no rate or quantity applies.
  */
 export async function revenueForTrip(trip, tonnes) {
-  let snap = trip.rate != null ? { rate: trip.rate, rateBasis: trip.rateBasis } : null;
+  let snap = trip.rate != null ? { rate: trip.rate, rateBasis: trip.rateBasis, minimum: trip.rateMinimum ?? null } : null;
   let tripPatch = {};
   if (!snap) {
     try {
@@ -116,17 +120,17 @@ export async function revenueForTrip(trip, tonnes) {
       snap = r;
       // Trip.currency defaults to TZS, so it only reflects a real choice once a
       // rate exists; an unpriced trip takes the rate card's currency.
-      tripPatch = { cargoRateId: r.cargoRateId, rate: r.rate, rateBasis: r.rateBasis, currency: r.currency || trip.currency };
+      tripPatch = { cargoRateId: r.cargoRateId, rate: r.rate, rateBasis: r.rateBasis, rateMinimum: r.minimum ?? null, currency: r.currency || trip.currency };
     } catch {
       return null;
     }
   }
-  const basis = snap.rateBasis || (trip.containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER');
+  const basis = basisOf(snap.rateBasis, trip.containerSize);
   // A flat rate on loose cargo is one amount for the truck, not per tonne.
-  const quantity = basis === 'PER_CONTAINER' ? (trip.containerSize === 'LOOSE' ? 1 : (trip.billableQuantity ?? 1)) : tonnes;
+  const quantity = billableQuantity({ rateBasis: basis, containerSize: trip.containerSize, tonnes, billableQuantity: trip.billableQuantity, distanceKm: trip.standardDistanceKm });
   if (quantity == null || !(Number(quantity) > 0)) return null;
   try {
-    return { revenue: computeRevenue({ rate: snap.rate, quantity, rateBasis: basis, containerSize: trip.containerSize }), tripPatch };
+    return { revenue: computeRevenue({ rate: snap.rate, quantity, rateBasis: basis, containerSize: trip.containerSize, minimum: snap.minimum }), tripPatch };
   } catch {
     return null;
   }

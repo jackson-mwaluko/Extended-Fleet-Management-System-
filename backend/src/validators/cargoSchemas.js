@@ -39,7 +39,7 @@ const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency m
 const rateFields = {
   rate: z.coerce.number().positive().optional().nullable(),
   // PER_TON: rate × tonnes; PER_CONTAINER on loose cargo: flat amount per truck.
-  rateBasis: z.enum(['PER_TON', 'PER_CONTAINER']).optional().nullable(),
+  rateBasis: z.enum(['PER_TON', 'PER_CONTAINER', 'PER_TRIP', 'PER_KM']).optional().nullable(),
   currency,
   rateOverrideReason: z.string().trim().optional().nullable(),
 };
@@ -199,11 +199,13 @@ export const cargoRateSchema = {
     destinationLocationId: id,
     containerSize,
     rate: z.coerce.number().positive(),
-    rateBasis: z.enum(['PER_TON', 'PER_CONTAINER']),
+    rateBasis: z.enum(['PER_TON', 'PER_CONTAINER', 'PER_TRIP', 'PER_KM']),
     currency: z.string().trim().length(3).optional().default('USD'),
     effectiveFrom: dateStr,
     effectiveTo: dateStr.optional().nullable(),
     priority: z.coerce.number().int().optional().default(0),
+    minimumCharge: z.coerce.number().positive().optional().nullable(),
+    changeReason: z.string().trim().max(500).optional().nullable(),
     isActive: z.boolean().optional().default(true),
   }),
 };
@@ -216,11 +218,13 @@ export const patchCargoRateSchema = {
     destinationLocationId: id.optional(),
     containerSize: containerSize.optional(),
     rate: z.coerce.number().positive().optional(),
-    rateBasis: z.enum(['PER_TON', 'PER_CONTAINER']).optional(),
+    rateBasis: z.enum(['PER_TON', 'PER_CONTAINER', 'PER_TRIP', 'PER_KM']).optional(),
     currency: z.string().trim().length(3).optional(),
     effectiveFrom: dateStr.optional(),
     effectiveTo: dateStr.optional().nullable(),
     priority: z.coerce.number().int().optional(),
+    minimumCharge: z.coerce.number().positive().optional().nullable(),
+    changeReason: z.string().trim().max(500).optional().nullable(),
   }),
 };
 

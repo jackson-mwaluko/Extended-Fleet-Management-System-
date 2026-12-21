@@ -297,6 +297,9 @@ export async function expenseState(expense, history, chain) {
   const h = [...(history || [])].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
   let s = -1;
   for (let i = h.length - 1; i >= 0; i -= 1) { if (h[i].toStatus === 'SUBMITTED') { s = i; break; } }
+  // The "created" row written just after a submission is not the submission: the
+  // submission row next to it carries the chain snapshot.
+  if (s > 0 && h[s].action === 'CREATE' && h[s - 1].toStatus === 'SUBMITTED' && h[s - 1].changes?.chain) s -= 1;
   const after = s >= 0 ? h.slice(s + 1) : h;
   const snapshot = s >= 0 ? h[s].changes?.chain : null;
   const levels = Array.isArray(snapshot) && snapshot.length
@@ -390,11 +393,22 @@ export async function onSubmitted(expense, userId) {
   // Never blocks the expense itself: without a snapshot the current settings apply.
   try { await snapshotAndNotify(expense, userId); } catch { /* history/notification only */ }
 }
-async function snapshotAndNotify(expense, userId) {
+
+/**
+ * A planned route charge recorded at its planned amount: the route already set
+ * the amount, so it needs one approval only — the final level of its band
+ * (normally Finance) — before it is paid.
+ */
+export async function onPlannedChargeSubmitted(expense, userId) {
+  try { await snapshotAndNotify(expense, userId, { finalOnly: true }); } catch { /* history/notification only */ }
+}
+async function snapshotAndNotify(expense, userId, { finalOnly = false } = {}) {
   const chain = await getChain(expense.companyId);
   const base = await levelsFor(chain, expense.companyId, expense.amount, expense.currency, expense.expenseDate || expense.createdAt);
-  const over = overPlan(expense);
-  const { levels, band, escalated } = over ? escalate(chain, base.band) : { ...base, escalated: false };
+  const over = !finalOnly && overPlan(expense);
+  const picked = over ? escalate(chain, base.band) : { ...base, escalated: false };
+  const levels = finalOnly && picked.levels.length ? picked.levels.slice(-1) : picked.levels;
+  const { band, escalated } = picked;
   const emergency = !!expense.isEmergency;
   await prisma.tripExpenseHistory.create({ data: {
     expenseId: expense.id, byUserId: userId, action: 'SUBMIT', fromStatus: null, toStatus: 'SUBMITTED',
@@ -402,6 +416,7 @@ async function snapshotAndNotify(expense, userId) {
       chain: levels, bandUpTo: band.upTo, chainCurrency: chain.currency,
       ...(over ? { overPlan: true, plannedAmount: Number(expense.plannedAmount), escalated } : {}),
       ...(emergency ? { emergency: true } : {}),
+      ...(finalOnly ? { plannedCharge: true } : {}),
     },
   } }).catch(() => null);
   await notifyLevel(expense, levels[0], 1, levels.length).catch(() => null);

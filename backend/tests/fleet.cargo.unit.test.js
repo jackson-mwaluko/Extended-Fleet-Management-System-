@@ -68,7 +68,7 @@ describe('resolveCargoRate', () => {
       loadingLocationId: 'l1',
       destinationLocationId: 'd1',
       containerSize: 'LOOSE',
-    })).rejects.toThrow(/no active cargo rate/i);
+    })).rejects.toThrow(/no approved cargo rate/i);
   });
 
   it('returns highest priority effective rate', async () => {

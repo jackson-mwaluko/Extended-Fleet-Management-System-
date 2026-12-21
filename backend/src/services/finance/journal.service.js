@@ -22,6 +22,16 @@
  * when the order's bill is approved the advance is applied as a supplier payment
  * of method ADVANCE: Dr AP, Cr Supplier advances.
  *
+ * Driver trip advances: an approved advance (trip expense Driver advance /
+ * allowance) is Dr Driver trip advances, Cr FLEET_PAYABLE — money owed by the
+ * driver, not a cost. The trip's mileage is the cost (Dr COST:DRIVER, Cr
+ * FLEET_PAYABLE) and clears the advance it used (Dr FLEET_PAYABLE, Cr Driver
+ * trip advances). An excess advance recovered: Dr bank / suspense (cash back)
+ * or staff receivable (from pay), Cr Driver trip advances.
+ *
+ * Fleet payables paid outside Treasury (reference + proof): Dr FLEET_PAYABLE,
+ * Cr the account paid from, or suspense until the bank line is matched.
+ *
  * Insurance policies (services/insurance/accounting.js): the premium is
  * prepaid insurance when the policy goes live, spread monthly to expense.
  */
@@ -29,11 +39,15 @@ import prisma from '../../config/prisma.js';
 import { COST_GROUPS, COST_GROUP_KEYS, groupForExpenseCategory } from './constants.js';
 import { D, round2 } from './money.js';
 import { APPROVED_PAYABLE } from './ledger.service.js';
+
+// Trip expense categories that are cash advanced to the driver (see finance/tripMileage.service.js).
+const ADVANCE_CATEGORY_CODES = ['DRIVER_ADVANCE', 'DRIVER_ALLOWANCE'];
 import { PAYROLL_POSTING_KEYS, LIABILITY } from '../payroll/finance.service.js';
 import { postingMap } from '../payments/categories.js';
 import { applyClaimAccounts, loadClaimDocs, loadInsuranceDocs } from '../insurance/accounting.js';
 import { applyStockReceiptAccounts, loadStockDocs, serviceLegs, stockLegs } from '../stores/accounting.js';
 import { invoiceCancellationDate, issuedInvoiceWhere } from './invoicePosting.js';
+import { accrualEntries, loadRevenueAccruals } from './revenueAccrual.js';
 
 // Accounts only manual journals use (fixed assets, loans, capital, accruals…),
 // with where each sits in the statements.
@@ -44,6 +58,9 @@ export const MANUAL_ACCOUNTS = [
   { key: 'PREPAYMENTS', label: 'Prepayments & deposits', type: 'ASSET', group: 'Other receivables' },
   // Money paid to suppliers before their bill (procurement payment terms), cleared against the bill.
   { key: 'SUPPLIER_ADVANCES', label: 'Supplier advances', type: 'ASSET', group: 'Other receivables' },
+  // Cash advanced to drivers on trips, cleared by their mileage (or recovered from them).
+  { key: 'DRIVER_ADVANCES', label: 'Driver trip advances', type: 'ASSET', group: 'Other receivables' },
+  { key: 'UNBILLED_REVENUE', label: 'Unbilled revenue (delivered, not invoiced)', type: 'ASSET', group: 'Trade receivables' },
   { key: 'OTHER_RECEIVABLE', label: 'Other receivables', type: 'ASSET', group: 'Other receivables' },
   { key: 'ACCRUED_EXPENSES', label: 'Accrued expenses', type: 'LIABILITY', group: 'Other payables' },
   { key: 'OTHER_PAYABLE', label: 'Other payables', type: 'LIABILITY', group: 'Other payables' },
@@ -159,10 +176,28 @@ export function buildJournal(docs, { from = null, to = null } = {}) {
     out.push(...entry(`FUEL:${f.id}`, f.filledAt, `${f.purpose === 'WORKSHOP' ? 'Workshop fuel' : 'Fuel'} ${Number(f.litres)} L${f.vehicle ? ` · ${f.vehicle}` : ''}${f.trip ? ` · ${f.trip}` : ''}`, f.currency, [{ key: f.purpose === 'WORKSHOP' ? 'COST:WORKSHOP' : 'COST:FUEL', side: 'D', amount: f.totalAmount }, { key: credit, side: 'C', amount: f.totalAmount }]));
   }
   for (const x of docs.tripExpenses || []) {
-    out.push(...entry(`TRIP_EXPENSE:${x.id}`, x.expenseDate || x.createdAt, `Trip expense ${x.categoryCode || x.category}${x.trip ? ` · ${x.trip}` : ''}`, x.currency, [{ key: `COST:${x.group}`, side: 'D', amount: x.amount }, { key: 'FLEET_PAYABLE', side: 'C', amount: x.amount }]));
+    // A cash advance to the driver is money the driver owes until mileage clears it, not a cost.
+    const debit = ADVANCE_CATEGORY_CODES.includes(x.categoryCode) ? 'DRIVER_ADVANCES' : `COST:${x.group}`;
+    out.push(...entry(`TRIP_EXPENSE:${x.id}`, x.expenseDate || x.createdAt, `Trip expense ${x.categoryCode || x.category}${x.trip ? ` · ${x.trip}` : ''}`, x.currency, [{ key: debit, side: 'D', amount: x.amount }, { key: 'FLEET_PAYABLE', side: 'C', amount: x.amount }]));
   }
   for (const m of docs.earnings || []) {
-    out.push(...entry(`EARNING:${m.id}`, m.createdAt, `Driver ${String(m.kind).toLowerCase().replace(/_/g, ' ')}`, m.currency, [{ key: 'COST:DRIVER', side: 'D', amount: m.amount }, { key: 'FLEET_PAYABLE', side: 'C', amount: m.amount }]));
+    const advanced = Math.min(Number(m.advanceDeducted || 0), Number(m.amount || 0));
+    out.push(...entry(`EARNING:${m.id}`, m.createdAt, `Driver ${String(m.kind).toLowerCase().replace(/_/g, ' ')}`, m.currency, [
+      { key: 'COST:DRIVER', side: 'D', amount: m.amount }, { key: 'FLEET_PAYABLE', side: 'C', amount: m.amount },
+      // The part already advanced on the trip: the advance is settled, not paid again.
+      { key: 'FLEET_PAYABLE', side: 'D', amount: advanced }, { key: 'DRIVER_ADVANCES', side: 'C', amount: advanced },
+    ]));
+  }
+  // Paid outside Treasury with a reference and proof: what was owed is cleared.
+  for (const x of docs.fleetPayments || []) {
+    const cash = x.paidAccountId ? `CASH:${x.paidAccountId}` : 'SUSPENSE';
+    out.push(...entry(`FLEET_PAYMENT:${x.id}`, x.paidAt, `${x.kind === 'EARNING' ? 'Driver earning' : 'Trip expense'} paid · ref ${x.paymentReference || ''}`.trim(), x.currency, [{ key: 'FLEET_PAYABLE', side: 'D', amount: x.amount }, { key: cash, side: 'C', amount: x.amount }]));
+  }
+  // Revenue earned at delivery, moved to the invoice when it is issued.
+  out.push(...accrualEntries(docs.revenueAccruals, entry));
+  for (const r of docs.advanceRecoveries || []) {
+    const debit = r.method === 'PAYROLL' ? 'STAFF_RECEIVABLE' : r.accountId ? `CASH:${r.accountId}` : 'SUSPENSE';
+    out.push(...entry(`ADVANCE_RECOVERY:${r.id}`, r.recoveredAt, `Driver advance recovered${r.trip ? ` · ${r.trip}` : ''}${r.reference ? ` · ref ${r.reference}` : ''}`, r.currency, [{ key: debit, side: 'D', amount: r.amount }, { key: 'DRIVER_ADVANCES', side: 'C', amount: r.amount }]));
   }
   for (const d of docs.depotReceipts || []) {
     // A delivery already billed by the supplier is posted with the bill.
@@ -299,7 +334,7 @@ export function applyGl(lines, glMap) {
 /** Load every postable document in a window for the given companies. */
 export async function loadJournalDocs(companyWhere, from, to, db = prisma) {
   const range = { gte: from, lte: to };
-  const [invoices, receipts, bills, payments, expenses, fuel, tripExpenses, earnings, depot, cash] = await Promise.all([
+  const [invoices, receipts, bills, payments, expenses, fuel, tripExpenses, earnings, depot, cash, paidExpenses, paidEarnings, recoveries0] = await Promise.all([
     db.finInvoice.findMany({ where: { AND: [companyWhere, issuedInvoiceWhere, { OR: [{ issueDate: range }, { status: 'CANCELLED', updatedAt: range }] }] } }),
     db.finReceipt.findMany({ where: { ...companyWhere, OR: [{ receivedAt: range }, { reversedAt: range }] } }),
     db.finSupplierBill.findMany({ where: { ...companyWhere, status: { in: ['APPROVED', 'PARTIALLY_PAID', 'PAID'] }, billDate: range } }),
@@ -310,6 +345,9 @@ export async function loadJournalDocs(companyWhere, from, to, db = prisma) {
     db.fleetEarning.findMany({ where: { ...companyWhere, status: { in: APPROVED_PAYABLE }, createdAt: range } }),
     db.fuelDepotMovement.findMany({ where: { ...companyWhere, type: { in: ['RECEIPT', 'DIP_ADJUSTMENT'] }, movedAt: range }, include: { depot: { select: { currency: true } } } }).catch(() => []),
     db.finCashTransaction.findMany({ where: { ...companyWhere, sourceType: { in: ['MANUAL', 'TRANSFER', 'REVERSAL'] }, txnDate: range } }),
+    (async () => db.tripExpense.findMany({ where: { ...companyWhere, status: 'PAID', paidVia: 'DIRECT', paidAt: range, workshopJobId: null }, select: { id: true, amount: true, currency: true, paidAt: true, paidAccountId: true, paymentReference: true } }))().catch(() => []),
+    (async () => db.fleetEarning.findMany({ where: { ...companyWhere, status: 'PAID', paidVia: 'DIRECT', paidAt: range }, select: { id: true, amount: true, advanceDeducted: true, currency: true, paidAt: true, paidAccountId: true, paymentReference: true } }))().catch(() => []),
+    (async () => db.driverAdvanceRecovery.findMany({ where: { ...companyWhere, recoveredAt: range } }))().catch(() => []),
   ]);
   // Company fines, and a driver's fine the company paid and recovers through payroll (a recovery plan exists).
   const recoveredFines = await db.employeeDeductionAssignment.findMany({ where: { ...companyWhere, sourceType: 'FINE' }, select: { sourceId: true } }).catch(() => []);
@@ -357,6 +395,12 @@ export async function loadJournalDocs(companyWhere, from, to, db = prisma) {
     fuel: fuel.map((f) => ({ ...f, vehicle: reg.get(f.vehicleId), trip: tno.get(f.tripId) })),
     tripExpenses: tripExpenses.filter((x) => !x.workshopJobId).map((x) => ({ ...x, trip: tno.get(x.tripId), group: groupForExpenseCategory(x.category) })),
     earnings,
+    fleetPayments: [
+      ...paidExpenses.map((x) => ({ ...x, kind: 'EXPENSE' })),
+      ...paidEarnings.map((x) => ({ ...x, kind: 'EARNING', amount: Math.max(0, Number(x.amount) - Number(x.advanceDeducted || 0)) })),
+    ],
+    advanceRecoveries: recoveries0,
+    revenueAccruals: await loadRevenueAccruals(companyWhere, range, db).catch(() => []),
     depotReceipts: depot.filter((d) => d.type === 'RECEIPT').map((d) => ({ ...d, currency: d.depot.currency })),
     depotAdjustments: depot.filter((d) => d.type === 'DIP_ADJUSTMENT' && Number(d.totalCost) !== 0).map((d) => ({ ...d, currency: d.depot.currency })),
     transfers: [...transfers.values()].filter((t) => t.fromAccountId && t.toAccountId),

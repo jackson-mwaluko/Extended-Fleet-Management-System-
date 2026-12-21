@@ -35,6 +35,7 @@ import * as cashfc from '../controllers/finance/cashForecastController.js';
 import * as budgets from '../controllers/finance/budgetsController.js';
 import { MILEAGE_RELEASE_ROLES } from '../services/fleet/tripStart.service.js';
 import { docUpload } from '../controllers/filesController.js';
+import { uploadFleetDocument } from '../controllers/fleet/uploadController.js';
 
 const router = Router();
 router.use(authenticate, requireSubscribedModule('finance'));
@@ -104,6 +105,8 @@ router.put('/payment-posting', financeRoles(SETTINGS_ROLES), payreq.putPosting);
 const RELEASE = financeRoles(MILEAGE_RELEASE_ROLES);
 router.get('/mileage/pending', COSTING, mileage.pendingMileage);
 router.post('/mileage/:tripId/release', RELEASE, mileage.releaseMileage);
+// Proof of a payment Finance made outside Treasury (receipt, transfer slip, mobile money screenshot).
+router.post('/payments/proof', RELEASE, docUpload.single('file'), uploadFleetDocument);
 
 // Trip cost calibration (estimate on creation) and route standard charges
 router.get('/trips/:tripId/estimate', COSTING, CACHED, calib.tripEstimate);

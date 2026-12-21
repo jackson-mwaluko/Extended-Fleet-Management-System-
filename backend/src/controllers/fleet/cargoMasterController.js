@@ -1,4 +1,5 @@
 import prisma from '../../config/prisma.js';
+import { RATE_STATUSES, canApproveRates, createRate, decideRate, editRate, rateHistory, retireRate } from '../../services/fleet/rateApproval.service.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import ApiError from '../../utils/ApiError.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
@@ -216,8 +217,9 @@ export const updateLocation = asyncHandler(async (req, res) => {
 
 export const listCargoRates = asyncHandler(async (req, res) => {
   const scope = await fleetScopeWhere(req.user, req.actingCompanyId);
+  const status = req.query.status ? String(req.query.status).toUpperCase() : null;
   const rows = await prisma.cargoRate.findMany({
-    where: { ...scope, isActive: true },
+    where: { ...scope, isActive: true, ...(status && RATE_STATUSES.includes(status) ? { status } : {}) },
     orderBy: [{ priority: 'desc' }, { effectiveFrom: 'desc' }],
     take: 500,
     include: {
@@ -227,32 +229,50 @@ export const listCargoRates = asyncHandler(async (req, res) => {
       destinationLocation: { select: { id: true, name: true, country: true } },
     },
   });
-  res.json({ success: true, data: rows });
+  const now = Date.now();
+  res.json({
+    success: true,
+    data: rows.map((r) => ({
+      ...r,
+      expiresInDays: r.effectiveTo ? Math.ceil((new Date(r.effectiveTo).getTime() - now) / 864e5) : null,
+      canDecide: r.status === 'PENDING_APPROVAL' && canApproveRates(req.user) && (r.createdById !== req.user.id || req.user.role === 'SUPER_ADMIN'),
+    })),
+    meta: { canApprove: canApproveRates(req.user) },
+  });
 });
 
+/** POST /fleet/cargo/rates — a new rate, waiting for Finance's approval. */
 export const createCargoRate = asyncHandler(async (req, res) => {
   const companyId = await resolveWriteCompanyId(req.user, { bodyCompanyId: req.body.companyId, actingCompanyId: req.actingCompanyId, required: true });
   await guardCompany(req, companyId);
-  const row = await prisma.cargoRate.create({
-    data: {
-      ...req.body,
-      companyId,
-      effectiveFrom: new Date(req.body.effectiveFrom),
-      effectiveTo: req.body.effectiveTo ? new Date(req.body.effectiveTo) : null,
-      createdById: req.user.id,
-    },
-  });
-  res.status(201).json({ success: true, data: row });
+  const row = await createRate(companyId, req.body, req.user);
+  res.status(201).json({ success: true, data: row, message: 'Rate sent to Finance for approval. It prices trips once approved.' });
 });
 
+/** PATCH /fleet/cargo/rates/:id — an approved rate gets a new version waiting for approval. */
 export const updateCargoRate = asyncHandler(async (req, res) => {
   const row = await loadCargoRateRow(req.params.id);
   await guardCompany(req, row.companyId);
-  const data = { ...req.body };
-  if (data.effectiveFrom) data.effectiveFrom = new Date(data.effectiveFrom);
-  if (data.effectiveTo) data.effectiveTo = new Date(data.effectiveTo);
-  const updated = await prisma.cargoRate.update({ where: { id: row.id }, data });
-  res.json({ success: true, data: updated });
+  const result = await editRate(row, req.body, req.user);
+  res.json({
+    success: true, data: result,
+    message: result.id !== row.id ? 'New version sent for approval. The current rate keeps pricing trips until it is approved.' : 'Rate updated and waiting for approval.',
+  });
+});
+
+/** POST /fleet/cargo/rates/:id/decide { approve, note } — Finance Manager, Group CFO or Super Admin. */
+export const decideCargoRate = asyncHandler(async (req, res) => {
+  const row = await loadCargoRateRow(req.params.id);
+  await guardCompany(req, row.companyId);
+  const { rate, priced } = await decideRate(row.id, { approve: req.body.approve === true, note: req.body.note }, req.user);
+  res.json({ success: true, data: { rate, priced } });
+});
+
+/** GET /fleet/cargo/rates/:id/history — every change, with earlier versions. */
+export const cargoRateHistory = asyncHandler(async (req, res) => {
+  const row = await loadCargoRateRow(req.params.id);
+  await guardCompany(req, row.companyId);
+  res.json({ success: true, data: await rateHistory(row.id) });
 });
 
 export const listClientAliases = asyncHandler(async (req, res) => {
@@ -444,7 +464,7 @@ export const deleteCargoRate = asyncHandler(async (req, res) => {
   const row = await loadCargoRateRow(req.params.id);
   await guardCompany(req, row.companyId);
   const shipments = await prisma.trip.count({ where: { cargoRateId: row.id, deletedAt: null } });
-  await prisma.cargoRate.update({ where: { id: row.id }, data: { isActive: false } });
+  await retireRate(row, req.user);
   res.json({ success: true, data: { id: row.id, usage: { shipments } } });
 });
 

@@ -181,8 +181,82 @@ export async function tripFinancials(trips, { convert, settings }) {
     const checks = reconciliationChecks(row, tolerance);
     row.checks = checks;
     if (!review && row.delivered) row.reconciliation.status = checks.suggested;
+    // The plan frozen when the truck left, and how the trip compares with it.
+    const b = estimate?.baseline;
+    row.baseline = b ? {
+      at: estimate.baselineAt,
+      revenue: b.revenue == null ? null : round2(convert(b.revenue, b.currency) ?? 0),
+      totalCost: round2(convert(b.totalCost, b.currency) ?? 0),
+      contribution: b.contribution == null ? null : round2(convert(b.contribution, b.currency) ?? 0),
+      marginPct: b.marginPct,
+    } : null;
+    row.vsBaseline = row.baseline ? {
+      revenue: row.baseline.revenue == null || row.revenue == null ? null : round2(D(row.revenue).minus(D(row.baseline.revenue))),
+      totalCost: round2(D(row.totalCost).minus(D(row.baseline.totalCost))),
+      contribution: row.baseline.contribution == null || row.contribution == null ? null : round2(D(row.contribution).minus(D(row.baseline.contribution))),
+    } : null;
+    // Final only once invoiced, every cost approved, fuel reconciled and Finance has closed the trip.
+    row.provisionalReasons = provisionalReasons(row);
+    row.provisional = row.provisionalReasons.length > 0;
     return row;
   });
+}
+
+/** Why a trip's profit is not final yet (empty when it is). */
+export function provisionalReasons(row) {
+  const out = [];
+  if (!row.delivered) out.push('The trip is not delivered yet');
+  if (row.revenueSource !== 'INVOICE') out.push(row.revenueSource === 'NONE' ? 'No revenue: the trip has no rate' : 'Revenue is estimated: the trip is not invoiced yet');
+  if (row.revenue == null && row.revenueSource !== 'NONE') out.push('Revenue cannot be shown in this currency: Finance has no exchange rate for it');
+  if (row.pendingCount) out.push(`${row.pendingCount} cost${row.pendingCount === 1 ? '' : 's'} still waiting for approval`);
+  if (row.unreconciledFuel) out.push(`${row.unreconciledFuel} fuel fill${row.unreconciledFuel === 1 ? '' : 's'} not reconciled`);
+  if (row.reconciliation?.status !== 'RECONCILED') out.push('Finance has not closed the trip');
+  return out;
+}
+
+/**
+ * One trip's profit in `currency` (the company's reporting currency by
+ * default): the same figures Finance's trip P&L shows, with the frozen
+ * baseline and whether they are provisional.
+ */
+export async function tripProfit(tripId, { currency = null } = {}) {
+  const { TRIP_SELECT, converterFor, getFinanceSettings } = await import('./ledger.service.js');
+  const trip = await prisma.trip.findUnique({ where: { id: tripId }, select: { ...TRIP_SELECT, deletedAt: true } });
+  if (!trip || trip.deletedAt) return null;
+  const settings = await getFinanceSettings(trip.companyId);
+  const { convert, currency: shown } = await converterFor(trip.companyId, currency || settings.reportingCurrency);
+  const [row] = await tripFinancials([trip], { convert, settings });
+  if (!row) return null;
+  const { _lines, varianceRows, ...rest } = row;
+  // Approved costs by where they come from (fuel, driver pay, trip expenses, fines, workshop…).
+  const bySource = {};
+  for (const l of _lines.approved) bySource[l.source] = round2(D(bySource[l.source] || 0).plus(D(convert(l.amount, l.currency, l.date) || 0)));
+  return { ...rest, costBySource: bySource, currency: shown || currency || settings.reportingCurrency };
+}
+
+/**
+ * Profit of many trips at once, each in its company's reporting currency:
+ * Map tripId → { revenue, totalCost, contribution, marginPct, currency, provisional, revenueSource }.
+ * Used by Trip Control to flag trips that make a loss.
+ */
+export async function profitsForTrips(tripIds) {
+  const out = new Map();
+  if (!tripIds.length) return out;
+  const { TRIP_SELECT, converterFor, getFinanceSettings } = await import('./ledger.service.js');
+  const trips = await prisma.trip.findMany({ where: { id: { in: tripIds }, deletedAt: null }, select: TRIP_SELECT });
+  const byCompany = new Map();
+  for (const t of trips) byCompany.set(t.companyId, [...(byCompany.get(t.companyId) || []), t]);
+  for (const [companyId, rows] of byCompany) {
+    const settings = await getFinanceSettings(companyId);
+    const { convert, currency } = await converterFor(companyId, settings.reportingCurrency);
+    for (const r of await tripFinancials(rows, { convert, settings })) {
+      out.set(r.tripId, {
+        revenue: r.revenue, totalCost: r.totalCost, contribution: r.contribution, marginPct: r.marginPct,
+        currency: currency || settings.reportingCurrency, provisional: r.provisional, revenueSource: r.revenueSource,
+      });
+    }
+  }
+  return out;
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   assertDateNotFuture, assertDateOnOrAfter,
 } from './cargoMoney.js';
 import { normalizeMasterText } from './cargoNormalize.js';
+import { billableQuantity } from './cargoMoney.js';
 import { detectTripRisks, riskReviewReason } from './tripRisk.service.js';
 import { routeBetween } from './routePlaces.service.js';
 import { evaluateTripCompliance, describeComplianceIssue } from './compliance.service.js';
@@ -74,7 +75,10 @@ function rateForRecording(trip, payload, { canOverrideRate = false } = {}) {
   }
   if (rateBasis !== trip.rateBasis) patch.rateBasis = rateBasis;
   if (currency && currency !== trip.currency) patch.currency = currency;
-  return { rate, rateBasis, currency: currency || trip.currency, patch, rateChanged };
+  // A rate typed while recording has no minimum charge; the rate card's stays.
+  const minimum = patch.cargoRateId === null ? null : trip.rateMinimum;
+  if (patch.cargoRateId === null && trip.rateMinimum != null) patch.rateMinimum = null;
+  return { rate, rateBasis, currency: currency || trip.currency, patch, rateChanged, minimum };
 }
 
 function assertCargoTrip(trip) {
@@ -179,8 +183,7 @@ async function assertCargoResourcesAvailable(tx, { companyId, vehicleId, trailer
 }
 
 function billableQtyForTrip(trip, tonnage, rateBasis = rateBasisOf(trip)) {
-  if (trip.containerSize !== 'LOOSE') return trip.billableQuantity ?? 1;
-  return rateBasis === 'PER_CONTAINER' ? 1 : tonnage;
+  return billableQuantity({ rateBasis, containerSize: trip.containerSize, tonnes: tonnage, billableQuantity: trip.billableQuantity, distanceKm: trip.standardDistanceKm });
 }
 
 export async function allocateCargoTrip(payload, actor, { canOverrideRate = false } = {}) {
@@ -309,6 +312,7 @@ export async function allocateCargoTrip(payload, actor, { canOverrideRate = fals
         cargoRateId: rateSnap.cargoRateId,
         rate: rateSnap.rate,
         rateBasis: rateSnap.rateBasis,
+        rateMinimum: rateSnap.minimum ?? null,
         rateOverrideReason: rateSnap.rateOverrideReason,
         billableQuantity: payload.containerSize === 'LOOSE' ? null : 1,
         currency: rateSnap.currency,
@@ -352,6 +356,7 @@ export async function recordCargoLoading(tripId, payload, actor, { canOverrideRa
     quantity: qty,
     rateBasis: priced.rateBasis,
     containerSize: trip.containerSize,
+    minimum: priced.minimum,
   });
 
   return prisma.$transaction(async (tx) => {
@@ -445,6 +450,7 @@ export async function recordCargoOffload(tripId, payload, actor, { canOverrideRa
     quantity: qty,
     rateBasis: priced.rateBasis,
     containerSize: trip.containerSize,
+    minimum: priced.minimum,
   });
   // Expected revenue was fixed at loading; compare it with what was delivered.
   const revenueCheck = revenueVariance({

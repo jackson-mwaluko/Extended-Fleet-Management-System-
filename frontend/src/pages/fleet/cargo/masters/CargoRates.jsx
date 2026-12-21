@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Autocomplete, Box, Button, DialogContent, Grid, MenuItem, Stack, TextField,
+  Autocomplete, Box, Button, Chip, DialogContent, Grid, MenuItem, Stack, TextField,
 } from '@mui/material';
+import { useSearchParams } from 'react-router-dom';
 import { Dialog, DialogActions, DialogTitle } from '../../../../components/common/ModernDialog.jsx';
 import AddIcon from '@mui/icons-material/Add';
 import { DataGrid } from '@mui/x-data-grid';
@@ -13,6 +14,7 @@ import { useCargoMasters } from '../useCargoMasters.js';
 import CargoDeleteDialog from '../CargoDeleteDialog.jsx';
 import CargoMasterSelect from '../CargoMasterSelect.jsx';
 import CargoMasterRowActions from '../CargoMasterRowActions.jsx';
+import { BASIS_LABEL, RATE_BASIS_OPTIONS, RateHistoryDialog, RateNotice, RateStatusChip, useRateDecision } from '../../../../components/fleet/RateApproval.jsx';
 
 const key = (t) => String(t || '').trim().replace(/\s+/g, ' ').toUpperCase();
 const bare = (t) => { const k = key(t); const i = k.lastIndexOf(', '); return i > 0 ? k.slice(0, i) : k; };
@@ -29,7 +31,8 @@ export function routeChoices(routes = [], locations = []) {
 
 const empty = {
   clientId: '', cargoTypeId: '', loadingLocationId: '', destinationLocationId: '',
-  containerSize: 'LOOSE', rate: '', rateBasis: 'PER_TON', currency: 'USD', effectiveFrom: '', priority: '0',
+  containerSize: 'LOOSE', rate: '', rateBasis: 'PER_TON', currency: 'USD', effectiveFrom: '', effectiveTo: '', priority: '0',
+  minimumCharge: '', changeReason: '',
 };
 
 function rowToForm(row) {
@@ -44,12 +47,19 @@ function rowToForm(row) {
     rateBasis: row.rateBasis || 'PER_TON',
     currency: row.currency || 'USD',
     effectiveFrom: d,
+    effectiveTo: row.effectiveTo ? fmtDateInput(row.effectiveTo).slice(0, 10) : '',
     priority: row.priority != null ? String(row.priority) : '0',
+    minimumCharge: row.minimumCharge != null ? String(row.minimumCharge) : '',
+    changeReason: '',
   };
 }
 
 export default function CargoRates({ embedded = false, onMutate }) {
-  const { toast } = useToast();
+  const toast = useToast()?.toast;
+  const [params] = useSearchParams();
+  const [status, setStatus] = useState(params.get('status') || '');
+  const [history, setHistory] = useState(null);
+  const [editingRow, setEditingRow] = useState(null);
   const { can } = useFleetPermissions();
   const companyId = requireCompanyId();
   const { clients, cargoTypes, locations, reload: reloadMasters } = useCargoMasters();
@@ -73,33 +83,37 @@ export default function CargoRates({ embedded = false, onMutate }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await api.get('/fleet/cargo/rates');
+      const { data } = await api.get('/fleet/cargo/rates', status ? { params: { status } } : undefined);
       setRows(data.data || []);
     } catch { setRows([]); } finally { setLoading(false); }
-  }, []);
+  }, [status]);
+  const decision = useRateDecision(load);
 
   useEffect(() => { load(); }, [load]);
 
-  const openCreate = () => { setEditingId(null); setForm(empty); setDialog(true); };
-  const openEdit = (row) => { setEditingId(row.id); setForm(rowToForm(row)); setDialog(true); };
+  const openCreate = () => { setEditingId(null); setEditingRow(null); setForm(empty); setDialog(true); };
+  const openEdit = (row) => { setEditingId(row.id); setEditingRow(row); setForm(rowToForm(row)); setDialog(true); };
+  // Changing an approved rate makes a new version, which needs a reason.
+  const versioning = editingRow?.status === 'APPROVED';
 
   const save = async () => {
-    if (!companyId) return toast.error('Select a company first');
+    if (!companyId) return toast?.error('Select a company first');
+    if (versioning && form.changeReason.trim().length < 5) return toast?.error('Say why the approved rate changes');
     setSaving(true);
     try {
       const payload = {
         ...form,
         rate: Number(form.rate),
         priority: Number(form.priority || 0),
+        minimumCharge: form.minimumCharge === '' ? null : Number(form.minimumCharge),
         effectiveFrom: form.effectiveFrom ? new Date(form.effectiveFrom).toISOString() : new Date().toISOString(),
+        effectiveTo: form.effectiveTo ? new Date(`${form.effectiveTo}T23:59:59`).toISOString() : null,
+        changeReason: form.changeReason.trim() || null,
       };
-      if (editingId) {
-        await api.patch(`/fleet/cargo/rates/${editingId}`, payload, { _silent: true });
-        toast.success('Updated');
-      } else {
-        await api.post('/fleet/cargo/rates', { companyId, ...payload }, { _silent: true });
-        toast.success('Added');
-      }
+      const res = editingId
+        ? await api.patch(`/fleet/cargo/rates/${editingId}`, payload, { _silent: true })
+        : await api.post('/fleet/cargo/rates', { companyId, ...payload }, { _silent: true });
+      toast?.success(res?.data?.message || (editingId ? 'Updated' : 'Added'));
       setDialog(false);
       setEditingId(null);
       setForm(empty);
@@ -107,7 +121,7 @@ export default function CargoRates({ embedded = false, onMutate }) {
       reloadMasters();
       onMutate?.();
     } catch (e) {
-      toast.error(e.response?.data?.message || 'Could not save rate');
+      toast?.error(e.response?.data?.message || 'Could not save rate');
     } finally { setSaving(false); }
   };
 
@@ -117,27 +131,39 @@ export default function CargoRates({ embedded = false, onMutate }) {
     { field: 'route', headerName: 'Route', flex: 1, minWidth: 200, valueGetter: (_v, r) => `${r.loadingLocation?.name || '?'} → ${r.destinationLocation?.name || '?'}` },
     { field: 'containerSize', headerName: 'Size', width: 80 },
     { field: 'rate', headerName: 'Rate', width: 120, valueGetter: (_v, r) => money(r.rate, r.currency) },
-    { field: 'rateBasis', headerName: 'Basis', width: 130 },
+    { field: 'rateBasis', headerName: 'Basis', width: 110, valueGetter: (_v, r) => BASIS_LABEL[r.rateBasis] || r.rateBasis },
+    { field: 'minimumCharge', headerName: 'Minimum', width: 110, valueGetter: (_v, r) => (Number(r.minimumCharge) > 0 ? money(r.minimumCharge, r.currency) : '—') },
+    { field: 'status', headerName: 'Status', width: 230, sortable: false, renderCell: ({ row }) => <RateStatusChip row={row} /> },
     {
-      field: 'actions', headerName: '', width: 88, sortable: false,
+      field: 'actions', headerName: '', width: 250, sortable: false,
       renderCell: ({ row }) => (
-        <CargoMasterRowActions
-          canEdit={canEditRow}
-          canDelete={canDeleteRow}
-          onEdit={(e) => { e.stopPropagation(); openEdit(row); }}
-          onDelete={(e) => { e.stopPropagation(); setDeleteTarget(row); }}
-        />
+        <Stack direction="row" spacing={0.5} alignItems="center" onClick={(e) => e.stopPropagation()}>
+          {row.canDecide && (<>
+            <Button size="small" color="success" disabled={decision.busy} onClick={() => decision.approve(row)}>Approve</Button>
+            <Button size="small" color="error" disabled={decision.busy} onClick={() => decision.reject(row)}>Reject</Button>
+          </>)}
+          <Button size="small" onClick={() => setHistory(row)}>History</Button>
+          <CargoMasterRowActions
+            canEdit={canEditRow}
+            canDelete={canDeleteRow}
+            onEdit={(e) => { e.stopPropagation(); openEdit(row); }}
+            onDelete={(e) => { e.stopPropagation(); setDeleteTarget(row); }}
+          />
+        </Stack>
       ),
     },
   ];
 
   return (
     <Box>
-      {canEditRow && (
-        <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1.5 }}>
-          <Button variant="contained" startIcon={<AddIcon />} sx={btnSx} onClick={openCreate}>Add</Button>
-        </Stack>
-      )}
+      <RateNotice />
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
+        {[['', 'All'], ['PENDING_APPROVAL', 'Waiting for approval'], ['APPROVED', 'Approved'], ['REJECTED', 'Rejected']].map(([v, l]) => (
+          <Chip key={v || 'all'} label={l} color={status === v ? 'primary' : 'default'} variant={status === v ? 'filled' : 'outlined'} onClick={() => setStatus(v)} />
+        ))}
+        <Box sx={{ flex: 1 }} />
+        {canEditRow && <Button variant="contained" startIcon={<AddIcon />} sx={btnSx} onClick={openCreate}>Add</Button>}
+      </Stack>
       <Box sx={{ ...softCard, height: embedded ? 420 : 480 }}>
         <DataGrid
           rows={rows} columns={columns} loading={loading} getRowId={(r) => r.id}
@@ -147,7 +173,7 @@ export default function CargoRates({ embedded = false, onMutate }) {
         />
       </Box>
       <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ fontWeight: 850 }}>{editingId ? 'Edit rate' : 'New rate'}</DialogTitle>
+        <DialogTitle sx={{ fontWeight: 850 }}>{editingId ? (versioning ? 'Change an approved rate' : 'Edit rate') : 'New rate'}</DialogTitle>
         <DialogContent dividers>
           <Grid container spacing={2} sx={{ pt: 0.5 }}>
             <Grid item xs={12} md={6}>
@@ -188,19 +214,30 @@ export default function CargoRates({ embedded = false, onMutate }) {
             </Grid>
             <Grid item xs={6} md={3}>
               <TextField select label="Basis" value={form.rateBasis} onChange={(e) => setForm({ ...form, rateBasis: e.target.value })} fullWidth>
-                <MenuItem value="PER_TON">Per ton</MenuItem>
-                <MenuItem value="PER_CONTAINER">Per container</MenuItem>
+                {RATE_BASIS_OPTIONS.map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
               </TextField>
             </Grid>
             <Grid item xs={6} md={3}>
               <TextField label="Currency" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} fullWidth inputProps={{ maxLength: 3 }} />
             </Grid>
-            <Grid item xs={12} md={6}>
+            <Grid item xs={6} md={3}>
+              <TextField label="Minimum charge" type="number" value={form.minimumCharge} onChange={(e) => setForm({ ...form, minimumCharge: e.target.value })} fullWidth helperText="Optional: never bill less" />
+            </Grid>
+            <Grid item xs={6} md={3}>
               <TextField label="Effective from" type="date" value={form.effectiveFrom} onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })} fullWidth InputLabelProps={{ shrink: true }} />
             </Grid>
-            <Grid item xs={12} md={6}>
+            <Grid item xs={6} md={3}>
+              <TextField label="Until (optional)" type="date" value={form.effectiveTo} onChange={(e) => setForm({ ...form, effectiveTo: e.target.value })} fullWidth InputLabelProps={{ shrink: true }} />
+            </Grid>
+            <Grid item xs={6} md={3}>
               <TextField label="Priority" type="number" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} fullWidth />
             </Grid>
+            {(versioning || !editingId) && (
+              <Grid item xs={12}>
+                <TextField label={versioning ? 'Why the rate changes' : 'Note for the approver (optional)'} required={versioning} value={form.changeReason} onChange={(e) => setForm({ ...form, changeReason: e.target.value })} fullWidth
+                  helperText={versioning ? 'This becomes a new version waiting for Finance. The current rate keeps pricing trips until it is approved.' : 'The rate waits for Finance\'s approval before it prices any trip.'} />
+              </Grid>
+            )}
           </Grid>
         </DialogContent>
         <DialogActions>
@@ -214,8 +251,10 @@ export default function CargoRates({ embedded = false, onMutate }) {
         itemLabel={deleteTarget ? `${deleteTarget.client?.name || 'Rate'} · ${deleteTarget.loadingLocation?.name || '?'} → ${deleteTarget.destinationLocation?.name || '?'}` : ''}
         usageEndpoint={deleteTarget ? `/fleet/cargo/rates/${deleteTarget.id}/usage` : null}
         onClose={() => setDeleteTarget(null)}
-        onDeleted={() => { toast.success('Deactivated'); load(); reloadMasters(); onMutate?.(); }}
+        onDeleted={() => { toast?.success('Deactivated'); load(); reloadMasters(); onMutate?.(); }}
       />
+      {decision.dialog}
+      <RateHistoryDialog rate={history} onClose={() => setHistory(null)} />
     </Box>
   );
 }

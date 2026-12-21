@@ -39,6 +39,7 @@ describe('the trip plan', () => {
     expect(tx.trip.update.mock.calls[0][0].data).toMatchObject({ planOverstayDays: 9, planUpdatedById: 'u1' });
     expect(tx.tripStageTarget.createMany.mock.calls[0][0].data).toEqual([expect.objectContaining({ stage: 'BORDER', targetDays: 3, tripId: 't1' })]);
     expect(tx.tripStop.createMany.mock.calls[0][0].data[0]).toMatchObject({ sequence: 1, kind: 'OVERNIGHT', locationName: 'Mikumi', nights: 1 });
+    expect(tx.tripPlannedCharge.deleteMany).toHaveBeenCalledWith({ where: { tripId: 't1', source: 'MANUAL' } });
     expect(tx.tripPlannedCharge.createMany.mock.calls[0][0].data.map((c) => c.category)).toEqual(['WEIGHBRIDGE', 'FACILITATION']);
     expect(tx.tripFuelPoint.deleteMany).not.toHaveBeenCalled();
   });

@@ -6,16 +6,37 @@ export function money2(n) {
   return D(n).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 }
 
-/** LOOSE: rate × tonnage. Container: rate × billable qty (default 1). */
-export function computeRevenue({ rate, quantity, rateBasis, containerSize }) {
+export const RATE_BASES = ['PER_TON', 'PER_CONTAINER', 'PER_TRIP', 'PER_KM'];
+
+/** The trip's basis: its own, else per tonne for loose cargo and per container otherwise. */
+export const basisOf = (rateBasis, containerSize) => rateBasis || (containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER');
+
+/**
+ * What a trip is billed on: tonnes (PER_TON), containers (PER_CONTAINER; one
+ * flat amount on loose cargo), 1 (PER_TRIP) or kilometres (PER_KM). Null when
+ * the figure it needs is missing.
+ */
+export function billableQuantity({ rateBasis, containerSize, tonnes = null, billableQuantity: containers = null, distanceKm = null }) {
+  const basis = basisOf(rateBasis, containerSize);
+  if (basis === 'PER_TRIP') return 1;
+  if (basis === 'PER_KM') return Number(distanceKm) > 0 ? Number(distanceKm) : null;
+  if (basis === 'PER_CONTAINER') return containerSize === 'LOOSE' ? 1 : Number(containers ?? 1);
+  return Number(tonnes) > 0 ? Number(tonnes) : null;
+}
+
+/**
+ * Rate × quantity, never below the rate's minimum charge. PER_TRIP is one
+ * amount; PER_CONTAINER defaults to one container.
+ */
+export function computeRevenue({ rate, quantity, rateBasis, containerSize, minimum = null }) {
   const r = D(rate);
   if (!r.isFinite() || r.isNegative()) throw new Error('Invalid rate');
-  const basis = rateBasis || (containerSize === 'LOOSE' ? 'PER_TON' : 'PER_CONTAINER');
-  const qty = basis === 'PER_CONTAINER'
-    ? D(quantity ?? 1)
-    : D(quantity);
+  const basis = basisOf(rateBasis, containerSize);
+  const qty = basis === 'PER_TRIP' ? D(1) : basis === 'PER_CONTAINER' ? D(quantity ?? 1) : D(quantity);
   if (!qty.isFinite() || qty.lte(0)) throw new Error('Invalid billable quantity');
-  return money2(r.times(qty));
+  const amount = money2(r.times(qty));
+  const floor = minimum == null ? null : D(minimum);
+  return floor && floor.isFinite() && floor.gt(amount) ? money2(floor) : amount;
 }
 
 export function computeVariance({ loadedTonnage, deliveredTonnage }) {

@@ -5,7 +5,7 @@ import ApiError from '../../utils/ApiError.js';
 import { logActivity } from '../../utils/activity.js';
 import { fleetScopeWhere, canAccessFleetCompany } from '../../utils/fleetAccess.js';
 import { assertTransition, markPayablePaid } from '../../services/fleet/payables.service.js';
-import { approveExpense, onSubmitted, returnExpense, statesFor } from '../../services/approvals/chain.service.js';
+import { approveExpense, onPlannedChargeSubmitted, onSubmitted, returnExpense, statesFor } from '../../services/approvals/chain.service.js';
 import { loadExpenseCategories, resolveCategory } from '../../services/finance/expenseCategories.js';
 import { resolveDriverProfileId } from '../../services/fleet/dailyUpdate.service.js';
 import { assertCoordinatorTruck, isCoordinator } from '../../services/fleet/coordinatorTrucks.js';
@@ -154,7 +154,7 @@ export const payEarning = asyncHandler(async (req, res) => {
   await guard(req, row.companyId);
   if (row.status !== 'APPROVED' && row.status !== 'SENT_TO_TREASURY') throw ApiError.badRequest('Only an approved earning can be marked paid');
   if (row.payVia === 'TREASURY' && await treasuryOn(row.companyId)) throw ApiError.conflict('Treasury pays this company\'s driver allowances. It is waiting in the Treasury queue.');
-  const result = await markPayablePaid({ model: 'fleetEarning', record: row }, req.user);
+  const result = await markPayablePaid({ model: 'fleetEarning', record: row }, req.user, req.body || {});
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'FleetEarning', entityId: row.id, metadata: { paid: true }, ipAddress: req.ip });
   res.json({ success: true, data: result });
 });
@@ -328,8 +328,9 @@ export const createExpense = asyncHandler(async (req, res) => {
   if (isCoordinator(req.user)) await assertCoordinatorTruck(req.user, b.vehicleId || trip?.vehicleId, 'You can record expenses only on your own trucks');
   const fields = await expenseFields(b, companyId);
   const charge = b.routeChargeId ? await plannedRouteCharge(trip, b.routeChargeId) : null;
-  // A planned charge paid at its planned amount was approved with the route:
-  // it posts straight as paid. Paid differently, it goes for approval as usual.
+  // A planned charge at its planned amount needs one approval (the final level,
+  // normally Finance) and is then paid like any expense. Paid differently, it
+  // goes through the full approval chain as usual.
   const asPlanned = !!charge && paysPlannedCharge(charge, fields);
   // Beyond the plan (or an emergency on the road): kept on the expense so the approvers see it.
   const plannedAmount = charge ? null : await planLeft(trip?.id, fields);
@@ -344,7 +345,7 @@ export const createExpense = asyncHandler(async (req, res) => {
     ...(charge ? { routeChargeId: charge.id } : {}),
     isEmergency: !asPlanned && truthy(b.isEmergency),
     plannedAmount,
-    status: asPlanned ? 'PAID' : initialStatus(b),
+    status: asPlanned ? 'SUBMITTED' : initialStatus(b),
     createdById: req.user.id,
   };
   // A planned charge is checked against the charge itself (once per trip), not by amount and day.
@@ -357,8 +358,8 @@ export const createExpense = asyncHandler(async (req, res) => {
       return tx.tripExpense.create({ data });
     })
     : await prisma.tripExpense.create({ data });
-  if (row.status === 'SUBMITTED') await onSubmitted(row, req.user.id);
-  await writeHistory(row.id, req.user.id, 'CREATE', { toStatus: row.status, note: asPlanned ? `Planned route charge "${charge.label}" paid at the planned amount: posted without approval` : null });
+  if (row.status === 'SUBMITTED') await (asPlanned ? onPlannedChargeSubmitted : onSubmitted)(row, req.user.id);
+  await writeHistory(row.id, req.user.id, 'CREATE', { toStatus: row.status, note: asPlanned ? `Planned route charge "${charge.label}" at the planned amount: one approval before payment` : null });
   await logActivity({ userId: req.user.id, action: 'CREATE', entity: 'TripExpense', entityId: row.id, metadata: { amount: row.amount, category: row.categoryCode || row.category, tripId: row.tripId }, ipAddress: req.ip });
   res.status(201).json({ success: true, data: row });
 });
@@ -420,8 +421,9 @@ export const payExpense = asyncHandler(async (req, res) => {
   if (!row) throw ApiError.notFound('Expense not found');
   await guard(req, row.companyId);
   if (row.status !== 'APPROVED' && row.status !== 'SENT_TO_TREASURY') throw ApiError.badRequest('Only an approved expense can be marked paid');
-  if (!row.workshopJobId && !row.routeChargeId && await treasuryOn(row.companyId)) throw ApiError.conflict('Treasury pays this company\'s trip expenses. It is waiting in the Treasury queue.');
-  const result = await markPayablePaid({ model: 'tripExpense', record: row }, req.user);
+  // Route charges go through Treasury too, like every other trip expense.
+  if (!row.workshopJobId && await treasuryOn(row.companyId)) throw ApiError.conflict('Treasury pays this company\'s trip expenses. It is waiting in the Treasury queue.');
+  const result = await markPayablePaid({ model: 'tripExpense', record: row }, req.user, req.body || {});
   await prisma.tripExpenseHistory.create({ data: { expenseId: row.id, byUserId: req.user.id, action: 'PAY', fromStatus: row.status, toStatus: 'PAID' } }).catch(() => null);
   await logActivity({ userId: req.user.id, action: 'UPDATE', entity: 'TripExpense', entityId: row.id, metadata: { paid: true }, ipAddress: req.ip });
   res.json({ success: true, data: result });
@@ -600,9 +602,9 @@ export const plannedChargeBoard = asyncHandler(async (req, res) => {
 /**
  * POST /fleet/expenses/planned-charges
  * { items: [{ tripId, routeChargeId }], expenseDate?, paymentMethod?, payee? }
- * Posts each planned charge as paid at its planned amount (no approval: it
- * was approved with the route). Items that cannot post are reported, not
- * failed as a whole.
+ * Records each planned charge at its planned amount, for one approval (the
+ * final level, normally Finance) before it is paid. Items that cannot post are
+ * reported, not failed as a whole.
  */
 export const postPlannedCharges = asyncHandler(async (req, res) => {
   const items = Array.isArray(req.body.items) ? req.body.items : [];
@@ -639,10 +641,11 @@ export const postPlannedCharges = asyncHandler(async (req, res) => {
         description: [charge.label, charge.location && charge.location !== charge.label ? charge.location : null].filter(Boolean).join(' · '),
         amount: Number(charge.amount), currency: String(charge.currency || 'TZS').toUpperCase(),
         expenseDate, paymentMethod, payee,
-        routeChargeId: charge.id, status: 'PAID', createdById: req.user.id,
+        routeChargeId: charge.id, status: 'SUBMITTED', createdById: req.user.id,
       } });
       });
-      await writeHistory(row.id, req.user.id, 'CREATE', { toStatus: 'PAID', note: `Planned route charge "${charge.label}" posted in bulk at the planned amount: no approval needed` });
+      await onPlannedChargeSubmitted(row, req.user.id);
+      await writeHistory(row.id, req.user.id, 'CREATE', { toStatus: 'SUBMITTED', note: `Planned route charge "${charge.label}" recorded in bulk at the planned amount: one approval before payment` });
       posted.push({ id: row.id, tripId: trip.id, routeChargeId: charge.id, amount: Number(row.amount), currency: row.currency });
     } catch (e) {
       skip(e.message || 'Could not post');
@@ -674,32 +677,32 @@ export const getTripMileage = asyncHandler(async (req, res) => {
     tripId: trip.id, number: trip.number, status: trip.status, hasDriver: !!trip.driverId,
     driver: driver?.operationalName || driver?.licenceName || driver?.externalName || null,
     legs,
+    // Finance pays mileage (its one approval); with Treasury on it is queued for Treasury instead.
+    canPay: MILEAGE_RELEASE_ROLES.includes(req.user?.role),
+    treasury: await treasuryOn(trip.companyId),
   } });
 });
 
 /**
  * POST /fleet/trips/:id/mileage/pay { kinds?, paymentMethod?, paidOn?, note? }
- * The TC confirms the driver has been paid: the mileage posts as paid (it was
- * agreed when the trip was allocated, so no approval).
+ * Finance releases a trip's mileage — its one approval. Paid now with a
+ * reference and proof of payment, or (Treasury on) approved into the Treasury
+ * queue. Fleet staff no longer mark mileage paid: they see it waiting for Finance.
  */
 export const payTripMileageNow = asyncHandler(async (req, res) => {
+  if (!MILEAGE_RELEASE_ROLES.includes(req.user?.role)) {
+    throw ApiError.forbidden('Driver mileage is approved and paid by Finance. It is waiting for Finance on this trip.');
+  }
   const { trip } = await mileageTrip(req);
   if (!trip.driverId) throw ApiError.badRequest('This trip has no driver to pay');
   if (['CANCELLED', 'DRAFT', 'DECLINED'].includes(trip.status)) throw ApiError.badRequest('Mileage is paid once the trip is under way');
   const kinds = (Array.isArray(req.body.kinds) && req.body.kinds.length ? req.body.kinds : ['ONGOING_MILEAGE']).map(String);
   if (kinds.some((k) => !MILEAGE_KINDS.includes(k))) throw ApiError.badRequest('Choose outbound and/or return mileage');
-  // Before the truck leaves, the outbound mileage is Finance's to release (the journey waits on it).
-  const beforeDeparture = ['AWAITING_APPROVAL', 'OFFERED_TO_DRIVER', 'ACCEPTED', 'PRE_TRIP_INSPECTION', 'READY_FOR_LOADING', 'ALLOCATED', 'LOADING', 'LOADED'].includes(trip.status);
-  if (beforeDeparture && kinds.includes('ONGOING_MILEAGE') && !MILEAGE_RELEASE_ROLES.includes(req.user?.role)) {
-    throw ApiError.forbidden('Outbound mileage is released by Finance before the truck leaves. Ask Finance to release it.');
-  }
-  const paymentMethod = String(req.body.paymentMethod || 'CASH').toUpperCase();
-  if (!EXPENSE_PAYMENT_METHODS.includes(paymentMethod)) throw ApiError.badRequest(`Payment method must be one of ${EXPENSE_PAYMENT_METHODS.join(', ')}`);
-  const paidOn = req.body.paidOn ? new Date(req.body.paidOn) : new Date();
-  if (Number.isNaN(paidOn.getTime()) || paidOn.getTime() > Date.now() + 864e5) throw ApiError.badRequest('Enter the date the driver was paid (not in the future)');
-  const result = await payTripMileage(trip.id, { kinds, paymentMethod, paidOn, note: String(req.body.note || '').trim(), actor: req.user });
-  if (!result.paid.length) throw ApiError.badRequest(result.skipped[0]?.reason || 'Nothing to pay');
-  await logActivity({ userId: req.user.id, action: 'MILEAGE_PAID', entity: 'Trip', entityId: trip.id, metadata: { paid: result.paid, paymentMethod, paidOn }, ipAddress: req.ip });
+  const companyId = (await prisma.trip.findUnique({ where: { id: trip.id }, select: { companyId: true } }))?.companyId;
+  const treasury = await treasuryOn(companyId);
+  const result = await payTripMileage(trip.id, { kinds, payment: req.body || {}, note: String(req.body.note || '').trim(), actor: req.user, treasury });
+  if (!result.paid.length && !result.sentToTreasury.length) throw ApiError.badRequest(result.skipped[0]?.reason || 'Nothing to pay');
+  await logActivity({ userId: req.user.id, action: 'MILEAGE_PAID', entity: 'Trip', entityId: trip.id, metadata: { paid: result.paid, sentToTreasury: result.sentToTreasury, reference: req.body.reference || null }, ipAddress: req.ip });
   if (result.paid.some((p) => p.kind === 'ONGOING_MILEAGE')) await onMileageReleased(trip.id, req.user);
   const { legs } = await tripMileageStatus(trip.id);
   res.json({ success: true, data: { ...result, legs } });

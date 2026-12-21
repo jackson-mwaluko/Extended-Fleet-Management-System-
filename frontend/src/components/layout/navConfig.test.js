@@ -142,10 +142,10 @@ describe('consolidated navigation', () => {
     expect(fleet.children[1].items).toHaveLength(3);
     // Trucks booked for clients sit between the daily work and the setup.
     expect(bookings).toMatchObject({ label: 'Truck Bookings', path: '/fleet/bookings', fleetAnyPerm: ['fleet.booking.view', 'fleet.booking.manage'] });
-    // The daily work: dashboard, trips, overstay, TAT, closeout, reports.
+    // The daily work: dashboard, trips, the Trip Control Centre, overstay, TAT, closeout, reports.
     expect(work.label).toBe('Trips & Cargo');
     // One board (Trips) for dispatch trips and cargo shipments alike.
-    expect([work, ...work.inside].map((item) => item.path)).toEqual(['/fleet/cargo', '/fleet/trips', '/fleet/overstay', '/fleet/turnaround', '/fleet/closeout', '/fleet/cargo/reports']);
+    expect([work, ...work.inside].map((item) => item.path)).toEqual(['/fleet/cargo', '/fleet/trips', '/fleet/trip-control', '/fleet/overstay', '/fleet/turnaround', '/fleet/closeout', '/fleet/cargo/reports']);
     expect(work.inside.find((item) => item.path === '/fleet/trips').fleetAnyPerm).toEqual(expect.arrayContaining(['fleet.trip.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all']));
     // What is defined once: clients, cargo types, routes (places are their ends), rates, rules, import.
     expect(setup.label).toBe('Trip Setup');

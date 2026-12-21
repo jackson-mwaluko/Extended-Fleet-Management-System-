@@ -33,6 +33,7 @@ import { disburseLoanTx } from '../advance/loan.service.js';
 import { payInstalmentTx } from './financing.service.js';
 import { getLine, listLines, onLineFailed, payLine, peekLine, requestsWithLines } from '../payments/requestLinePayment.js';
 import { PAYABLE_BILL_STATUSES } from '../finance/constants.js';
+import { netPayable } from '../fleet/payables.service.js';
 
 const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 const metaOf = (r) => (r?.riskFlags && typeof r.riskFlags === 'object' && !Array.isArray(r.riskFlags) ? r.riskFlags : {});
@@ -285,7 +286,8 @@ export const SOURCES = {
 
   TRIP_EXPENSE: {
     label: 'Trip expense', requiresAccount: true,
-    where: { status: { in: FLEET_OPEN }, workshopJobId: null, routeChargeId: null },
+    // Planned route charges included: once Finance approves them they are paid here like any trip expense.
+    where: { status: { in: FLEET_OPEN }, workshopJobId: null },
     async shape(x) {
       const [e, trip] = await Promise.all([driverEmployee(x.driverId), x.tripId ? prisma.trip.findUnique({ where: { id: x.tripId }, select: { number: true } }).catch(() => null) : null]);
       return {
@@ -303,7 +305,7 @@ export const SOURCES = {
       const o = await this.peek(line.sourceId);
       const posting = await prisma.$transaction(async (tx) => {
         const x = await tx.tripExpense.findUnique({ where: { id: line.sourceId } });
-        const claimed = await tx.tripExpense.updateMany({ where: { id: line.sourceId, status: { in: FLEET_OPEN } }, data: { status: 'PAID', paymentRequestId: null } });
+        const claimed = await tx.tripExpense.updateMany({ where: { id: line.sourceId, status: { in: FLEET_OPEN } }, data: { status: 'PAID', paymentRequestId: null, paidAt: p.paidAt, paidById: user.id, paidVia: 'TREASURY', paymentReference: p.reference || p.number, paidAccountId: p.accountId || null } });
         if (claimed.count !== 1) throw ApiError.conflict('This expense is no longer approved and unpaid.');
         await tx.tripExpenseHistory.create({ data: { expenseId: x.id, byUserId: user.id, action: 'PAY', fromStatus: x.status, toStatus: 'PAID', note: `Treasury ${p.number}${p.reference ? ` · ref ${p.reference}` : ''}` } });
         await cashOut(tx, { companyId: x.companyId, line, p, description: `Trip expense · ${o.number} · Treasury ${p.number}` });
@@ -322,7 +324,8 @@ export const SOURCES = {
       return {
         sourceType: 'DRIVER_EARNING', sourceId: m.id, companyId: m.companyId, number: `${trip?.number || 'Driver'} · ${String(m.kind).toLowerCase().replace(/_/g, ' ')}`, department: 'OPERATIONS',
         description: `Driver ${String(m.kind).toLowerCase().replace(/_/g, ' ')}${m.distanceKm ? ` · ${Number(m.distanceKm)} km` : ''}`, beneficiary: fullName(e) || null, ...bankOf(e),
-        approved: Number(m.amount), outstanding: FLEET_OPEN.includes(m.status) ? Number(m.amount) : 0, currency: m.currency, dueDate: m.createdAt,
+        // Cash advanced on the trip is already in the driver's hands: Treasury pays the rest.
+        approved: netPayable(m), outstanding: FLEET_OPEN.includes(m.status) ? netPayable(m) : 0, currency: m.currency, dueDate: m.createdAt,
         priority: 'NORMAL', link: '/fleet', requiresAccount: true, wholeOnly: true, driverUserId: e?.userId || null,
       };
     },
@@ -332,7 +335,7 @@ export const SOURCES = {
     async pay(line, user, p) {
       const o = await this.peek(line.sourceId);
       const posting = await prisma.$transaction(async (tx) => {
-        const claimed = await tx.fleetEarning.updateMany({ where: { id: line.sourceId, ...this.where }, data: { status: 'PAID', paymentRequestId: null } });
+        const claimed = await tx.fleetEarning.updateMany({ where: { id: line.sourceId, ...this.where }, data: { status: 'PAID', paymentRequestId: null, paidAt: p.paidAt, paidById: user.id, paidVia: 'TREASURY', paymentReference: p.reference || p.number, paidAccountId: p.accountId || null } });
         if (claimed.count !== 1) throw ApiError.conflict('This allowance is no longer approved and unpaid (or goes through payroll).');
         await cashOut(tx, { companyId: o.companyId, line, p, description: `Driver allowance · ${o.number} · Treasury ${p.number}` });
         return [{ key: 'FLEET_PAYABLE', side: 'D', amount: Number(line.amount) }, { key: cash(p.accountId), side: 'C', amount: Number(line.amount) }];

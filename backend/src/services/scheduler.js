@@ -25,6 +25,11 @@ import { runAccruals } from './leaveAccrual.service.js';
 import { syncAllEmployeeDriverStatuses } from './hr/employeeDriverStatus.service.js';
 
 import { runOperationalExceptionSweep } from './operationalFlow.service.js';
+import { runTripControlSweep } from './fleet/tripControl.service.js';
+import { runTripControlEscalation } from './fleet/tripControlCentre.service.js';
+import { draftMissingInvoices } from './finance/billing.service.js';
+import { runRateAlerts } from './fleet/rateApproval.service.js';
+import { runRouteChargeAlerts } from './fleet/routeChargeCoverage.service.js';
 
 import { runSheqRemindersForUser } from '../controllers/sheq/deepOperationsController.js';
 
@@ -345,6 +350,19 @@ export function startScheduler() {
 
     catch (e) { logger.error({ err: e.message }, 'SLA/critical acknowledgement check failed'); }
 
+    // Trip Control: what each open trip still owes (fuel, mileage, expenses, rate, POD, invoice, closure).
+    try { const r = await runTripControlSweep(); if (r.created || r.closed) logger.info(r, 'Trip control sweep'); }
+    catch (e) { logger.error({ err: e.message }, 'Trip control sweep failed'); }
+
+    // Draft the invoice of offloaded trucks a write missed (or priced later), and rate alerts.
+    try { const r = await draftMissingInvoices(); if (r.DRAFTED || r.REFRESHED) logger.info(r, 'Automatic draft invoices'); }
+    catch (e) { logger.error({ err: e.message }, 'Automatic draft invoices failed'); }
+    try { const r = await runRateAlerts(); if (r.created) logger.info(r, 'Rate alerts'); }
+    catch (e) { logger.error({ err: e.message }, 'Rate alerts failed'); }
+    // Routes with open trips and no standard expenses: one task for Operations per route.
+    try { const r = await runRouteChargeAlerts(); if (r.raised || r.closed) logger.info(r, 'Route expense alerts'); }
+    catch (e) { logger.error({ err: e.message }, 'Route expense alerts failed'); }
+
   });
 
 
@@ -378,6 +396,13 @@ export function startScheduler() {
   });
 
 
+
+  // Hourly — Trip Control: items not done by their due time go up a priority and to the department's
+  // managers; overdue again, to senior management (one digest per person).
+  every('40 * * * *', async () => {
+    try { const r = await runTripControlEscalation(); if (r.escalated) logger.info(r, 'Trip control escalation'); }
+    catch (e) { logger.error({ err: e.message }, 'Trip control escalation failed'); }
+  });
 
   // Hourly — workshop: job cards past their stage limit (Workshop → job card settings) are escalated.
 

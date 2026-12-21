@@ -85,6 +85,10 @@ export async function assertMileageReleased(trip, actor, { override = null } = {
   const reason = String(override || '').trim();
   if (reason && MILEAGE_OVERRIDE_ROLES.includes(actor?.role)) {
     await logActivity({ userId: actor.id, action: 'MILEAGE_GATE_OVERRIDE', entity: 'Trip', entityId: trip.id, metadata: { amount: leg?.amount, reason } }).catch(() => null);
+    // Kept as an approved Trip Control exception, so every departure path sees the override
+    // and the unreleased mileage stays chased.
+    const { recordMileageOverride } = await import('./tripControlGate.service.js');
+    await recordMileageOverride(trip, actor, reason);
     return { released: false, overridden: true };
   }
   const err = ApiError.badRequest(`Journey blocked: Finance has not released the driver's mileage (${money(leg?.amount)}) yet. Ask Finance to release it, then start the journey.`, { code: 'MILEAGE_NOT_RELEASED', amount: leg?.amount ?? 0, canOverride: MILEAGE_OVERRIDE_ROLES.includes(actor?.role) });
@@ -239,7 +243,7 @@ export async function mileageToRelease(companyWhere = {}) {
   for (const t of trips) {
     const { leg, needed, released } = await outboundMileage(t.id);
     if (!needed || released) continue;
-    out.push({ ...t, loadedTonnes: t.loadedTonnes == null ? null : Number(t.loadedTonnes), amount: leg.amount, advanceDeducted: leg.advanceDeducted, state: leg.state });
+    out.push({ ...t, loadedTonnes: t.loadedTonnes == null ? null : Number(t.loadedTonnes), amount: leg.amount, advanceDeducted: leg.advanceDeducted, net: leg.net, status: leg.status, withTreasury: leg.status === 'APPROVED', state: leg.state });
   }
   if (!out.length) return out;
   const [vehicles, drivers, estimates] = await Promise.all([

@@ -13,6 +13,11 @@ vi.mock('../src/config/prisma.js', () => ({
   },
 }));
 
+const profit = vi.hoisted(() => ({ row: null, calls: [] }));
+vi.mock('../src/services/finance/tripFinance.service.js', () => ({
+  tripProfit: vi.fn(async (id, opts) => { profit.calls.push([id, opts]); return profit.row; }),
+}));
+
 import prisma from '../src/config/prisma.js';
 import { haversine, pointInCircle, pointInPolygon, deriveEvents, isInside } from '../src/services/fleet/geofence.service.js';
 import { tripProfitability } from '../src/services/fleet/profitability.service.js';
@@ -56,33 +61,34 @@ describe('geofence math', () => {
 });
 
 describe('route profitability', () => {
-  it('revenue − (fuel+earnings+expenses+company fines) with margin & cost/km', async () => {
-    prisma.trip.findUnique.mockResolvedValue({ id: 't1', number: 'TRIP-1', routeId: 'r1', standardDistanceKm: '1000' });
-    prisma.tripBilling.findUnique.mockResolvedValue({ revenue: '5000000', currency: 'TZS' });
-    prisma.route.findUnique.mockResolvedValue({ distanceKm: '1000', mileageRate: '2000' });
-    prisma.fuelTransaction.findMany.mockResolvedValue([{ totalAmount: '1200000' }]);
-    prisma.fleetEarning.findMany.mockResolvedValue([{ amount: '800000' }]);
-    prisma.tripExpense.findMany.mockResolvedValue([{ amount: '300000' }]);
-    prisma.fine.findMany.mockResolvedValue([{ amount: '100000' }]);
-    const p = await tripProfitability('t1');
+  // Fleet shows Finance's trip P&L, so the two never disagree.
+  it('revenue − (fuel+earnings+expenses+company fines) with margin & cost/km, from Finance\'s figures', async () => {
+    profit.row = {
+      number: 'TRIP-1', currency: 'TZS', revenue: 5000000, revenueSource: 'INVOICE', totalCost: 2400000, distanceKm: 1000,
+      costGroups: { FUEL: 1200000, FINES: 100000, DRIVER: 1100000 }, costBySource: { DRIVER_EARNING: 800000, TRIP_EXPENSE: 300000 },
+      baseline: { revenue: 4800000, totalCost: 2200000, contribution: 2600000 }, vsBaseline: { totalCost: 200000 }, provisional: false, provisionalReasons: [],
+    };
+    const p = await tripProfitability('t1', { display: { currency: 'USD' } });
+    expect(profit.calls.at(-1)).toEqual(['t1', { currency: 'USD' }]);
     expect(p.revenue).toBe('5000000.00');
-    expect(p.costs.total).toBe('2400000.00'); // 1.2M+0.8M+0.3M+0.1M
+    expect(p.costs).toEqual({ fuel: '1200000.00', earnings: '800000.00', expenses: '300000.00', fines: '100000.00', total: '2400000.00' });
     expect(p.margin).toBe('2600000.00');
     expect(p.marginPercent).toBe('52.0');
     expect(p.costPerKm).toBe('2400.00');
     expect(p.profitable).toBe(true);
+    expect(p.provisional).toBe(false);
+    expect(p.vsBaseline.totalCost).toBe(200000);
   });
-  it('falls back to route mileageRate×distance when no billing', async () => {
-    prisma.trip.findUnique.mockResolvedValue({ id: 't2', number: 'TRIP-2', routeId: 'r1', standardDistanceKm: '500' });
-    prisma.tripBilling.findUnique.mockResolvedValue(null);
-    prisma.route.findUnique.mockResolvedValue({ distanceKm: '500', mileageRate: '3000' });
-    prisma.fuelTransaction.findMany.mockResolvedValue([]);
-    prisma.fleetEarning.findMany.mockResolvedValue([]);
-    prisma.tripExpense.findMany.mockResolvedValue([]);
-    prisma.fine.findMany.mockResolvedValue([]);
+  it('never invents revenue: a trip with no rate shows none, and says it is provisional', async () => {
+    profit.row = { number: 'TRIP-2', currency: 'TZS', revenue: 0, revenueSource: 'NONE', totalCost: 0, distanceKm: 500, costGroups: {}, costBySource: {}, baseline: null, vsBaseline: null, provisional: true, provisionalReasons: ['No revenue: the trip has no rate'] };
     const p = await tripProfitability('t2');
-    expect(p.revenue).toBe('1500000.00'); // 500 × 3000
-    expect(p.profitable).toBe(true);
+    expect(p.revenue).toBe('0.00');
+    expect(p.revenueSource).toBe('NONE');
+    expect(p.provisionalReasons).toEqual(['No revenue: the trip has no rate']);
+  });
+  it('is null for a trip that does not exist', async () => {
+    profit.row = null;
+    expect(await tripProfitability('nope')).toBeNull();
   });
 });
 

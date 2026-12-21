@@ -5551,6 +5551,8 @@ enum CargoContainerSize {
 enum RateBasis {
   PER_TON
   PER_CONTAINER
+  PER_TRIP
+  PER_KM
 }
 
 enum LocationType {
@@ -6225,12 +6227,38 @@ model CargoRate {
   isActive              Boolean            @default(true)
   // Higher priority wins when multiple rates match on the same day.
   priority              Int                @default(0)
+  // PENDING_APPROVAL | APPROVED | REJECTED: only an approved rate prices trips.
+  status                String             @default("APPROVED")
+  minimumCharge         Decimal?           @db.Decimal(14, 2)
+  approvedById          String?
+  approvedAt            DateTime?
+  decisionNote          String?
+  changeReason          String?
+  // An edit of an approved rate is a new version replacing this one once approved.
+  supersedesId          String?
   createdById           String?
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @updatedAt
 
   @@index([companyId, clientId, cargoTypeId, loadingLocationId, destinationLocationId, containerSize, isActive])
   @@index([companyId, effectiveFrom, effectiveTo])
+  @@index([companyId, status])
+}
+
+// Every change to a customer rate: CREATED, EDITED, APPROVED, REJECTED, REPLACED, RETIRED.
+model CargoRateHistory {
+  id          String   @id @default(cuid())
+  companyId   String
+  cargoRateId String
+  action      String
+  before      Json?
+  after       Json?
+  note        String?
+  actorId     String?
+  createdAt   DateTime @default(now())
+
+  @@index([cargoRateId, createdAt])
+  @@index([companyId, createdAt])
 }
 
 model ClientAlias {
@@ -6516,7 +6544,10 @@ model Trip {
   cargoRateId            String?
   rate                   Decimal?     @db.Decimal(14, 2)
   rateBasis              RateBasis?
+  rateMinimum            Decimal?           @db.Decimal(14, 2)
   rateOverrideReason     String?
+  rateApprovedById       String?
+  rateApprovedAt         DateTime?
   billableQuantity       Decimal?     @db.Decimal(12, 2)
   expectedRevenue        Decimal?     @db.Decimal(14, 2)
   actualRevenue          Decimal?     @db.Decimal(14, 2)
@@ -7527,6 +7558,14 @@ model FleetEarning {
   payrollExported  Boolean             @default(false)
   createdById      String?
   approvedById     String?
+  // How it was paid outside Treasury (or by Treasury): reference and evidence clear it in the books.
+  paidAt             DateTime?
+  paidById           String?
+  paidVia            String? // DIRECT | TREASURY | PAYROLL
+  paymentReference   String?
+  paymentEvidenceKey String?
+  paidAccountId      String? // FinAccount paid from; none = posted to suspense until matched
+  paymentMethod      String?
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
 
@@ -7567,6 +7606,13 @@ model TripExpense {
   rejectionReason  String?
   createdById      String?
   approvedById     String?
+  // How it was paid outside Treasury (or by Treasury): reference and evidence clear it in the books.
+  paidAt             DateTime?
+  paidById           String?
+  paidVia            String? // DIRECT | TREASURY | PAYROLL
+  paymentReference   String?
+  paymentEvidenceKey String?
+  paidAccountId      String? // FinAccount paid from; none = posted to suspense until matched
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
 
@@ -11013,6 +11059,7 @@ model FinInvoice {
   amountPaid       Decimal   @default(0) @db.Decimal(16, 2)
   notes            String?
   cancelReason     String?
+  source           String? // AUTO_DELIVERY: drafted when the truck offloaded
   createdById      String?
   approvedById     String?
   approvedAt       DateTime?
@@ -11419,6 +11466,61 @@ model TripFinancialReview {
   @@index([companyId, status])
 }
 
+// Money advanced to a driver on a trip beyond what the trip's mileage covered,
+// recovered from the driver: returned in cash/bank, or deducted from pay.
+model DriverAdvanceRecovery {
+  id           String   @id @default(cuid())
+  companyId    String
+  tripId       String
+  driverId     String
+  amount       Decimal  @db.Decimal(14, 2)
+  currency     String   @default("TZS")
+  // CASH_RETURNED | PAYROLL
+  method       String
+  reference    String?
+  evidenceKey  String?
+  accountId    String? // FinAccount the money came back into (CASH_RETURNED)
+  note         String?
+  recoveredAt  DateTime @default(now())
+  recordedById String
+  createdAt    DateTime @default(now())
+
+  @@index([tripId])
+  @@index([companyId, recoveredAt])
+}
+
+// Trip Control exception: an authorised, time-limited permission to pass a
+// Trip Control gate (departure or financial closure) while a requirement is
+// still open. It lifts the gate only — the requirement stays open, with its
+// corrective action and due date, until it is met.
+model TripControlException {
+  id               String    @id @default(cuid())
+  companyId        String
+  tripId           String
+  // The requirement waived: RATE | FUEL_SOURCE | EXPENSE_PLAN | MILEAGE_OUT | INVOICE | ...
+  code             String
+  // DEPARTURE | FINANCIAL_CLOSE
+  gate             String    @default("DEPARTURE")
+  // PENDING | APPROVED | REJECTED | CANCELLED
+  status           String    @default("PENDING")
+  reason           String
+  evidenceKey      String?
+  correctiveAction String
+  correctiveDueAt  DateTime
+  // An approved exception unused by then no longer lifts the gate.
+  expiresAt        DateTime?
+  requestedById    String
+  requestedAt      DateTime  @default(now())
+  decidedById      String?
+  decidedAt        DateTime?
+  decisionNote     String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([tripId, status])
+  @@index([companyId, status])
+}
+
 // Standard charges along a route: toll gates, weighbridges, facilitation,
 // border fees, parking, permits, police, lashing, loading… Used to cost a
 // trip the moment it is created. routeId null = every route; clientId set =
@@ -11469,6 +11571,9 @@ model TripCostEstimate {
   inputs          Json?
   warnings        Json?
   version         Int      @default(1)
+  // The plan as it stood when the truck left; calibration never changes it.
+  baseline        Json?
+  baselineAt      DateTime?
   calibratedAt    DateTime @default(now())
   calibratedById  String?
   createdAt       DateTime @default(now())

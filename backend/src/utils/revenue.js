@@ -21,10 +21,10 @@ export function normalizeCurrency(value, fallback = null) {
  * Revenue for a rate and quantity, or null when there is no rate. A missing
  * rate must never be stored as 0 — that would hide unpriced trips.
  */
-export function revenueOrNull({ rate, quantity, rateBasis, containerSize }) {
+export function revenueOrNull({ rate, quantity, rateBasis, containerSize, minimum = null }) {
   if (rate == null || rate === '') return null;
   try {
-    return computeRevenue({ rate, quantity, rateBasis, containerSize });
+    return computeRevenue({ rate, quantity, rateBasis, containerSize, minimum });
   } catch {
     return null;
   }

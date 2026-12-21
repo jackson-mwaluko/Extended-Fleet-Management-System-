@@ -115,7 +115,8 @@ export async function importFleetEarnings(companyId, period, userId) {
     const rateType = rateTypeFor(e.kind);
     const key = `${employeeId}|${tripNumber}|${rateType}`;
     const g = groups.get(key) || { employeeId, tripNumber, rateType, trip, amount: 0, km: 0, ids: [] };
-    g.amount += Number(e.amount);
+    // Cash already advanced on the trip is not paid again through payroll.
+    g.amount += Math.max(0, Number(e.amount) - Number(e.advanceDeducted || 0));
     g.km += Number(e.distanceKm || 0);
     g.ids.push(e.id);
     groups.set(key, g);

@@ -9,7 +9,13 @@ vi.mock('../src/config/prisma.js', () => ({
       create: vi.fn(async ({ data }) => { const row = { id: `e${(db.seq += 1)}`, ...data }; db.earnings.push(row); return row; }),
       update: vi.fn(async ({ where, data }) => { const row = db.earnings.find((e) => e.id === where.id); Object.assign(row, data); return row; }),
       delete: vi.fn(async ({ where }) => { db.earnings = db.earnings.filter((e) => e.id !== where.id); }),
-      updateMany: vi.fn(async ({ where, data }) => { db.earnings.filter((e) => e.tripId === where.tripId && e.kind === where.kind).forEach((e) => Object.assign(e, data)); }),
+      findUnique: vi.fn(async ({ where }) => db.earnings.find((e) => e.id === where.id) || null),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const statusOk = (e) => !where.status || (where.status.in ? where.status.in.includes(e.status) : where.status.notIn ? !where.status.notIn.includes(e.status) : true);
+        const rows = db.earnings.filter((e) => (where.id ? e.id === where.id : e.tripId === where.tripId && e.kind === where.kind) && statusOk(e) && (where.payrollExported === undefined || !e.payrollExported));
+        rows.forEach((e) => Object.assign(e, data));
+        return { count: rows.length };
+      }),
     },
     tripExpense: { findMany: vi.fn(async () => db.advances) },
   },
@@ -30,10 +36,10 @@ describe("driver mileage as a trip cost", () => {
     expect(db.earnings.map((e) => e.kind)).toEqual(['ONGOING_MILEAGE']);
   });
 
-  it('records outbound mileage, approved, when the journey starts, and return mileage when the trip completes', async () => {
+  it('records outbound mileage, waiting for Finance, when the journey starts, and return mileage when the trip completes', async () => {
     db.trip = trip({ status: 'IN_TRANSIT' });
     await syncTripMileage('t1', { actorId: 'u1' });
-    expect(db.earnings).toEqual([expect.objectContaining({ kind: 'ONGOING_MILEAGE', amount: 450000, currency: 'TZS', status: 'APPROVED', source: 'TRIP_MILEAGE', driverId: 'd1', tripId: 't1', advanceDeducted: null })]);
+    expect(db.earnings).toEqual([expect.objectContaining({ kind: 'ONGOING_MILEAGE', amount: 450000, currency: 'TZS', status: 'MANAGER_APPROVED', source: 'TRIP_MILEAGE', driverId: 'd1', tripId: 't1', advanceDeducted: null })]);
     db.trip = trip({ status: 'COMPLETED' });
     await syncTripMileage('t1');
     expect(db.earnings.map((e) => [e.kind, e.amount])).toEqual([['ONGOING_MILEAGE', 450000], ['RETURN_MILEAGE', 300000]]);
@@ -78,26 +84,36 @@ describe("driver mileage as a trip cost", () => {
     expect(tripsForMileage({ model: 'TripExpense', action: 'create', args: { data: { tripId: 't1', categoryCode: 'TOLL_GATE' } } }, { tripId: 't1', categoryCode: 'TOLL_GATE' })).toEqual([]);
   });
 
-  it('posts mileage as paid when the TC confirms at the start, and leaves it alone afterwards', async () => {
+  const proof = { reference: 'MPESA QX12', evidenceKey: 'uploads/slip.jpg', paymentMethod: 'MOBILE_MONEY', paidOn: '2026-11-29' };
+  const finance = { id: 'fin1', role: 'FINANCE_OFFICER' };
+
+  it('Finance releases mileage in one step, net of advances, with a reference and proof', async () => {
     db.trip = trip({ status: 'DEPARTED' });
-    const r = await payTripMileage('t1', { kinds: ['ONGOING_MILEAGE'], paymentMethod: 'MOBILE_MONEY', paidOn: '2026-11-29', actor: { id: 'tc1', role: 'TRANSPORT_COORDINATOR' } });
-    expect(r.paid).toEqual([{ kind: 'ONGOING_MILEAGE', amount: 450000 }]);
-    expect(db.earnings[0]).toMatchObject({ kind: 'ONGOING_MILEAGE', status: 'PAID', source: 'TRIP_MILEAGE', amount: 450000 });
-    expect(db.earnings[0].notes).toMatch(/paid to the driver by mobile money on 2026-11-29, confirmed by the TC/);
-    // The automatic sync sees it paid and does not add a second one; advances given later stay a real cost.
     db.advances = [{ amount: 100000, currency: 'TZS' }];
-    expect(await syncTripMileage('t1')).toEqual({ created: 0, updated: 0, removed: 0 });
-    expect(db.earnings[0].advanceDeducted).toBeNull(); // nothing taken off paid mileage
-    expect((await payTripMileage('t1', { kinds: ['ONGOING_MILEAGE'] })).skipped[0].reason).toMatch(/already paid/);
+    await expect(payTripMileage('t1', { kinds: ['ONGOING_MILEAGE'], payment: {}, actor: finance })).rejects.toThrow(/payment reference/);
+    const r = await payTripMileage('t1', { kinds: ['ONGOING_MILEAGE'], payment: proof, actor: finance });
+    expect(r.paid).toEqual([{ kind: 'ONGOING_MILEAGE', amount: 450000, net: 350000, reference: 'MPESA QX12' }]);
+    expect(db.earnings[0]).toMatchObject({ status: 'PAID', paidVia: 'DIRECT', paymentReference: 'MPESA QX12', paymentEvidenceKey: 'uploads/slip.jpg', advanceDeducted: 100000, approvedById: 'fin1' });
+    expect(db.earnings[0].notes).toMatch(/350,000 TZS paid to the driver by mobile money on 2026-11-29, ref MPESA QX12 \(100,000 TZS advanced/);
+    expect((await payTripMileage('t1', { kinds: ['ONGOING_MILEAGE'], payment: proof, actor: finance })).skipped[0].reason).toMatch(/already paid/);
     const st = await tripMileageStatus('t1');
     expect(st.legs.map((l) => l.state)).toEqual(['PAID', 'NOT_RECORDED']);
   });
 
-  it('marks mileage already recorded as owed as paid', async () => {
+  it('with Treasury on, the release approves it into the Treasury queue instead of paying', async () => {
     db.trip = trip({ status: 'IN_TRANSIT' });
     await syncTripMileage('t1');
-    expect(db.earnings[0].status).toBe('APPROVED');
-    await payTripMileage('t1', { kinds: ['ONGOING_MILEAGE', 'RETURN_MILEAGE'] });
-    expect(db.earnings.map((e) => [e.kind, e.status])).toEqual([['ONGOING_MILEAGE', 'PAID'], ['RETURN_MILEAGE', 'PAID']]);
+    expect(db.earnings[0].status).toBe('MANAGER_APPROVED');
+    const r = await payTripMileage('t1', { kinds: ['ONGOING_MILEAGE'], actor: finance, treasury: true });
+    expect(r.sentToTreasury).toEqual([{ kind: 'ONGOING_MILEAGE', amount: 450000, net: 450000 }]);
+    expect(db.earnings[0]).toMatchObject({ status: 'APPROVED', approvedById: 'fin1' });
+  });
+
+  it('a leg fully covered by advances is settled without a payment', async () => {
+    db.trip = trip({ status: 'IN_TRANSIT' });
+    db.advances = [{ amount: 500000, currency: 'TZS' }];
+    const r = await payTripMileage('t1', { kinds: ['ONGOING_MILEAGE'], actor: finance });
+    expect(r.paid).toEqual([{ kind: 'ONGOING_MILEAGE', amount: 450000, net: 0 }]);
+    expect(db.earnings[0]).toMatchObject({ status: 'PAID', paidVia: 'ADVANCE' });
   });
 });

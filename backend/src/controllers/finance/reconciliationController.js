@@ -12,6 +12,7 @@ import { D, rangeFromQuery, round2 } from '../../services/finance/money.js';
 import { TRIP_SELECT, converterFor, tripRevenueDate } from '../../services/finance/ledger.service.js';
 import { RECON_STATUSES, tripFinancials } from '../../services/finance/tripFinance.service.js';
 import { audit, financeScope } from '../../services/finance/guards.js';
+import { assertFinancialCloseControl } from '../../services/fleet/tripControlGate.service.js';
 
 const MANUAL_STATUSES = RECON_STATUSES.filter((s) => s !== 'RECONCILED');
 
@@ -119,6 +120,9 @@ export const reconcile = asyncHandler(async (req, res) => {
   if (review?.status === 'RECONCILED' && !row.reconciliation.changedSince) throw ApiError.conflict('This trip is already reconciled');
   const blocking = row.checks.issues.filter((i) => i.severity === 'block');
   if (blocking.length) throw new ApiError(409, `Cannot reconcile yet: ${blocking.map((i) => i.text).join('; ')}`, { issues: row.checks.issues });
+  // Trip Control: nothing the trip still owes (mileage, expenses, fuel, POD, invoice) may be left open
+  // at financial closure, unless Finance management approved an exception for it.
+  await assertFinancialCloseControl(trip.id);
   const note = String(req.body?.note || '').trim();
   if (row.checks.needsNote && !note) throw new ApiError(400, 'Explain the variance before reconciling', { issues: row.checks.issues });
   const now = new Date();

@@ -26,15 +26,16 @@ describe('paying an approved fleet payable', () => {
 
   it('an approved trip expense (facilitation) is paid without payroll fields', async () => {
     const m = capture(); P.tripExpense = m;
-    await markPayablePaid({ model: 'tripExpense', record: { id: 'e1', status: 'APPROVED' } }, { id: 'u1' });
-    expect(m.calls[0].data).toEqual({ paymentRequestId: null, status: 'PAID' });
+    await expect(markPayablePaid({ model: 'tripExpense', record: { id: 'e1', status: 'APPROVED' } }, { id: 'u1' })).rejects.toThrow(/payment reference/);
+    await markPayablePaid({ model: 'tripExpense', record: { id: 'e1', status: 'APPROVED' } }, { id: 'u1' }, { reference: 'RCPT-77', evidenceKey: 'uploads/r.jpg', paymentMethod: 'CASH', paidOn: '2026-12-01' });
+    expect(m.calls[0].data).toEqual({ paymentRequestId: null, status: 'PAID', paidAt: new Date('2026-12-01'), paidById: 'u1', paidVia: 'DIRECT', paymentReference: 'RCPT-77', paymentEvidenceKey: 'uploads/r.jpg', paidAccountId: null });
     expect(m.calls[0].where).toEqual({ id: 'e1', status: { in: ['APPROVED', 'SENT_TO_TREASURY'] } });
   });
 
   it('a driver earning still clears its payroll flag', async () => {
     const m = capture(); P.fleetEarning = m;
-    await markPayablePaid({ model: 'fleetEarning', record: { id: 'm1', status: 'APPROVED', payrollExported: false } }, { id: 'u1' });
-    expect(m.calls[0].data).toEqual({ paymentRequestId: null, payrollExported: false, status: 'PAID' });
+    await markPayablePaid({ model: 'fleetEarning', record: { id: 'm1', status: 'APPROVED', payrollExported: false } }, { id: 'u1' }, { reference: 'RCPT-77', evidenceKey: 'uploads/r.jpg', paymentMethod: 'CASH', paidOn: '2026-12-01' });
+    expect(m.calls[0].data).toMatchObject({ paymentRequestId: null, payrollExported: false, status: 'PAID', paidVia: 'DIRECT', paymentMethod: 'CASH' });
   });
 
   it('a garage payment on a job marks the payment, not the repair stage', async () => {

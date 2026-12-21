@@ -13,7 +13,8 @@ import {
   assertApprovalAuthority, assertNotSelf, assertPostingPeriodOpen, audit, ccy, dateOr, financeScope, loadOwned, money, nextNumber, withNumberRetry, writeCompany,
 } from '../../services/finance/guards.js';
 import { recordCashMovement } from './cashController.js';
-import { liveInvoiceLine, lockTrips } from '../../services/finance/billing.service.js';
+import { RATE_BASES as RATE_BASIS_LIST } from '../../services/fleet/cargoMoney.js';
+import { liveInvoiceLine, lockTrips, tripInvoiceLines } from '../../services/finance/billing.service.js';
 import { invoiceIdFromToken, invoicePdf } from '../../services/finance/invoicePdf.service.js';
 
 const outstanding = (inv) => round2(D(inv.total).minus(D(inv.amountPaid)));
@@ -76,11 +77,13 @@ function billableRow(t, rev, clientBy, vehicleBy) {
     currency: terms.amount != null ? terms.currency : (rev?.currency || t.currency),
     revenueSource: terms.amount != null ? 'RATE' : rev?.source,
     needsRate: !(amount > 0) && !terms.rate,
-    needsTonnes: !!terms.rate && terms.rateBasis !== 'PER_CONTAINER' && !terms.tonnes,
+    needsTonnes: !!terms.rate && terms.rateBasis === 'PER_TON' && !terms.tonnes,
+    needsDistance: !!terms.rate && terms.rateBasis === 'PER_KM' && !terms.distanceKm,
+    minimumApplied: terms.minimumApplied,
   };
 }
 
-const RATE_BASES = ['PER_TON', 'PER_CONTAINER'];
+const RATE_BASES = RATE_BASIS_LIST;
 
 /**
  * PATCH /finance/receivables/trips/:id/rate { rate, rateBasis?, currency? }
@@ -94,7 +97,7 @@ export const setTripRate = asyncHandler(async (req, res) => {
   const rate = Number(req.body.rate);
   if (!(rate > 0)) throw ApiError.badRequest('Enter the agreed rate (above zero)');
   const rateBasis = String(req.body.rateBasis || 'PER_TON').toUpperCase();
-  if (!RATE_BASES.includes(rateBasis)) throw ApiError.badRequest('The rate is per tonne or per container');
+  if (!RATE_BASES.includes(rateBasis)) throw ApiError.badRequest('The rate is per tonne, per container, per trip or per km');
   // Locked: an invoice being created for this trip at the same moment waits,
   // and a trip already on an invoice keeps the rate it was billed at.
   const { trip, updated, data } = await prisma.$transaction(async (tx) => {
@@ -103,12 +106,15 @@ export const setTripRate = asyncHandler(async (req, res) => {
     if (live) throw ApiError.conflict(`This trip is already on invoice ${live.invoice.number}`);
     const current = await tx.trip.findUnique({ where: { id: found.id }, select: TRIP_SELECT });
     const currency = ccy(req.body.currency, current.currency || 'TZS');
-    const terms = tripBillingTerms({ ...current, rate, rateBasis, currency });
-    const loaded = current.loadedTonnes == null ? null : Number(current.loadedTonnes);
+    // A rate typed by Finance has no minimum charge and is not the rate card's.
+    const terms = tripBillingTerms({ ...current, rate, rateBasis, currency, rateMinimum: null });
+    const atLoading = tripBillingTerms({ ...current, rate, rateBasis, currency, rateMinimum: null, offloadedTonnes: null });
     const patch = {
-      rate, rateBasis, currency,
+      rate, rateBasis, currency, rateMinimum: null, cargoRateId: null,
       rateOverrideReason: String(req.body.reason || '').trim() || 'Rate added by Finance when invoicing',
-      expectedRevenue: rateBasis === 'PER_CONTAINER' ? rate : loaded > 0 ? Math.round(rate * loaded * 100) / 100 : current.expectedRevenue,
+      // Finance set it: approved.
+      rateApprovedById: req.user.id, rateApprovedAt: new Date(),
+      expectedRevenue: atLoading.amount ?? current.expectedRevenue,
       ...(terms.amount != null ? { actualRevenue: terms.amount } : {}),
     };
     return { trip: current, data: patch, updated: await tx.trip.update({ where: { id: current.id }, data: patch, select: TRIP_SELECT }) };
@@ -200,37 +206,12 @@ export const createInvoice = asyncHandler(async (req, res) => {
     const [tripClientId] = clients;
     if (clientId && tripClientId && clientId !== tripClientId) throw ApiError.badRequest('The invoice customer must match the trips');
     clientId = tripClientId || clientId;
-    const revenue = await revenueForTrips(trips);
-    const revBy = new Map(revenue.map((r) => [r.tripId, r]));
-    const vehicles = await prisma.vehicle.findMany({ where: { id: { in: trips.map((t) => t.vehicleId).filter(Boolean) } }, select: { id: true, registrationNumber: true } });
-    const regBy = new Map(vehicles.map((v) => [v.id, v.registrationNumber]));
-    // Each trip is billed at its rate × offloaded tonnes, converted to the
-    // invoice currency at Finance's rate on the issue date.
-    const { convert } = await converterFor(companyId, currency);
-    const fx = (amount, from) => {
-      const v = convert(amount, from, issueDate);
-      if (v == null) throw ApiError.badRequest(`No exchange rate from ${from} to ${currency}: Finance sets it under Settings → Revenue currency`);
-      return round2(v);
-    };
-    for (const t of trips) {
-      const terms = tripBillingTerms(t);
-      tripTermsUsed.set(t.id, terms);
-      const route = [t.loadingPoint || t.origin, t.offloadingPoint || t.destination].filter(Boolean).join(' → ');
-      const head = [regBy.get(t.vehicleId), t.shipmentNumber ? `Shipment ${t.shipmentNumber}` : `Trip ${t.number}`, route].filter(Boolean).join(' · ');
-      if (terms.rate && terms.rateBasis !== 'PER_CONTAINER' && !terms.tonnes) throw ApiError.badRequest(`Trip ${t.number} has no offloaded tonnes to bill`);
-      if (terms.amount != null) {
-        const converted = terms.currency !== currency;
-        const unitPrice = fx(terms.rate, terms.currency);
-        const amount = fx(terms.amount, terms.currency);
-        const basisText = terms.rateBasis === 'PER_CONTAINER' ? 'per container' : `${terms.tonnes} t ${terms.tonnesSource === 'LOADED' ? 'loaded' : 'offloaded'} × ${terms.currency} ${terms.rate}/t`;
-        lines.push({ tripId: t.id, vehicleId: t.vehicleId, description: `Transport ${head} · ${basisText}${converted ? ` (${terms.currency} ${terms.amount} converted)` : ''}`, quantity: terms.quantity, unitPrice, amount });
-        continue;
-      }
-      const rev = revBy.get(t.id);
-      if (!rev || !(rev.amount > 0)) throw ApiError.badRequest(`Trip ${t.number} has no agreed rate: add the rate before invoicing`);
-      const amount = fx(rev.amount, String(rev.currency || 'TZS').toUpperCase());
-      lines.push({ tripId: t.id, vehicleId: t.vehicleId, description: `Transport ${head}`, quantity: 1, unitPrice: amount, amount });
-    }
+    // Transport (rate × tonnes, containers, trip or km, never below the
+    // minimum charge) and agreed detention, converted to the invoice currency
+    // at Finance's rate on the issue date.
+    const built = await tripInvoiceLines(trips, { companyId, currency, issueDate });
+    lines.push(...built.lines);
+    for (const [id, terms] of built.termsUsed) tripTermsUsed.set(id, terms);
   }
   for (const l of Array.isArray(body.lines) ? body.lines : []) {
     const quantity = Number(l.quantity || 1);
@@ -281,12 +262,12 @@ export const createInvoice = asyncHandler(async (req, res) => {
       await lockTrips(tx, tripIds);
       const clash = await liveInvoiceLine(tx, tripIds);
       if (clash) throw ApiError.conflict(`A trip was just put on invoice ${clash.invoice.number}: refresh and try again`);
-      const now = await tx.trip.findMany({ where: { id: { in: tripIds } }, select: { id: true, number: true, rate: true, rateBasis: true, currency: true, offloadedTonnes: true, loadedTonnes: true, status: true, deletedAt: true } });
+      const now = await tx.trip.findMany({ where: { id: { in: tripIds } }, select: { id: true, number: true, rate: true, rateBasis: true, rateMinimum: true, standardDistanceKm: true, currency: true, offloadedTonnes: true, loadedTonnes: true, status: true, deletedAt: true } });
       for (const t of now) {
         const before = tripTermsUsed.get(t.id);
         const after = tripBillingTerms(t);
         if (t.deletedAt || !REVENUE_TRIP_STATUSES.includes(t.status)) throw ApiError.conflict(`Trip ${t.number} is no longer ready to bill`);
-        if (before && (before.rate !== after.rate || before.currency !== after.currency || before.quantity !== after.quantity)) {
+        if (before && (before.rate !== after.rate || before.currency !== after.currency || before.quantity !== after.quantity || before.amount !== after.amount)) {
           throw ApiError.conflict(`Trip ${t.number} changed while invoicing (rate or tonnes): refresh and try again`);
         }
       }

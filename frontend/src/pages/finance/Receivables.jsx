@@ -9,7 +9,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import LedgerIcon from '@mui/icons-material/MenuBookOutlined';
 import { ledgerFor } from './_books.jsx';
 import {
-  Alert, Box, Button, Card, Checkbox, DialogContent, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
+  Alert, Box, Button, Card, Checkbox, Chip, DialogContent, Grid, IconButton, InputAdornment, LinearProgress, MenuItem, Stack, TextField, Tooltip, Typography, useTheme,
 } from '@mui/material';
 import { Dialog, DialogActions, DialogTitle } from '../../components/common/ModernDialog.jsx';
 import { alpha } from '@mui/material/styles';
@@ -46,6 +46,7 @@ import {
 } from './modernUi.jsx';
 import { DetailShimmer } from '../../components/common/Shimmer.jsx';
 import SendForSignature from '../../components/docCentre/SendForSignature.jsx';
+import { RatesToApprove } from '../../components/fleet/RateApproval.jsx';
 
 const RECORD = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'TREASURY'];
 const APPROVE = ['SUPER_ADMIN', 'FINANCE_MANAGER', 'GCFO', 'GCEO'];
@@ -86,7 +87,8 @@ function InvoiceDialog({ id, accounts, onClose, onChanged }) {
         {loading && !inv && <DetailShimmer />}
         {inv?.status === 'DRAFT' && (
           <Alert severity="info" sx={{ mb: 2, borderRadius: '10px' }}>
-            This invoice is a draft: the PDF is marked &ldquo;Draft · not approved&rdquo;. Have it approved, then download it again to send to the customer.
+            {inv.source === 'AUTO_DELIVERY' ? 'Drafted automatically when the truck offloaded (transport and any detention). Check it, ' : 'This invoice is a draft: the PDF is marked “Draft · not approved”. '}
+            Have it approved, then download it again to send to the customer.{inv.source === 'AUTO_DELIVERY' ? ' To bill this trip on a combined invoice instead, cancel this draft.' : ''}
           </Alert>
         )}
         {inv && (
@@ -304,6 +306,7 @@ export default function Receivables() {
       />
 
       {summary.error && <Alert severity="error" sx={{ mb: 2 }}>{summary.error}</Alert>}
+      <RatesToApprove />
 
       {/* KPIs */}
       <Grid container spacing={1.5} sx={{ mb: 2.5 }}>
@@ -368,7 +371,7 @@ export default function Receivables() {
             onRowClick={(r) => setOpenId(r.id)}
             empty={allInvoices.length ? 'No invoices match.' : 'No invoices yet. Bill delivered trips from “Ready to bill”.'}
             columns={[
-              { key: 'number', label: 'Invoice', render: (r) => <Typography fontWeight={800} fontSize="inherit">{r.number}</Typography> },
+              { key: 'number', label: 'Invoice', render: (r) => <Stack direction="row" spacing={0.75} alignItems="center"><Typography fontWeight={800} fontSize="inherit">{r.number}</Typography>{r.source === 'AUTO_DELIVERY' && r.status === 'DRAFT' && <Chip size="small" variant="outlined" color="info" label="Auto draft" sx={{ height: 20, fontSize: 11 }} />}</Stack> },
               { key: 'customerName', label: 'Customer' },
               { key: 'issueDate', label: 'Issued', render: (r) => fmtDate(r.issueDate) },
               { key: 'dueDate', label: 'Due', render: (r) => <DueDate date={r.dueDate} daysLate={r.daysOverdue} late={OPEN_STATUSES.includes(r.status)} /> },
@@ -425,7 +428,7 @@ export default function Receivables() {
               { key: 'deliveredAt', label: 'Offloaded', render: (r) => fmtDate(r.deliveredAt) },
               { key: 'daysWaiting', label: 'Waiting', align: 'right', render: (r) => (r.daysWaiting == null ? '—' : <Typography fontSize="inherit" fontWeight={800} color={r.daysWaiting > 30 ? 'error.main' : r.daysWaiting > 7 ? 'warning.main' : 'text.primary'}>{r.daysWaiting} d</Typography>) },
               { key: 'tonnes', label: 'Tonnes', align: 'right', render: (r) => (r.tonnes ? `${Number(r.tonnes).toLocaleString(undefined, { maximumFractionDigits: 3 })}${r.tonnesSource === 'LOADED' ? ' (loaded)' : ''}` : '—') },
-              { key: 'rate', label: 'Rate', align: 'right', render: (r) => (r.rate ? `${r.currency} ${fmt(r.rate)}/${r.rateBasis === 'PER_CONTAINER' ? 'cont.' : 't'}` : <Typography variant="caption" fontWeight={700} color="error.main">Add rate</Typography>) },
+              { key: 'rate', label: 'Rate', align: 'right', render: (r) => (r.rate ? `${r.currency} ${fmt(r.rate)}/${({ PER_CONTAINER: 'cont.', PER_TRIP: 'trip', PER_KM: 'km' })[r.rateBasis] || 't'}${r.minimumApplied ? ' (min.)' : ''}` : <Typography variant="caption" fontWeight={700} color="error.main">Add rate</Typography>) },
               { key: 'amount', label: 'Amount', align: 'right', render: (r) => (r.amount ? <Typography fontWeight={800} fontSize="inherit">{r.currency} {fmt(r.amount)}</Typography> : <Typography variant="caption" fontWeight={700} color="error.main">{r.needsTonnes ? 'No tonnes' : 'No rate'}</Typography>) },
             ]}
           />

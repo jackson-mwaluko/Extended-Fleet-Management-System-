@@ -337,6 +337,7 @@ export const NAV = [
       { label: 'Trips & Cargo', tabLabel: 'Dashboard', path: '/fleet/cargo', icon: Inventory2Icon, fleetAnyPerm: ['fleet.cargo.view', 'fleet.trip.view'], exact: true, inside: [
         // One board for dispatch trips and cargo shipments; loading and offloading are done from it.
         { label: 'Trips', path: '/fleet/trips', icon: RouteIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.cargo.view', 'fleet.cargo.loading.all', 'fleet.cargo.offloading.all', 'fleet.cargo.allocate'] },
+        { label: 'Trip Control Centre', path: '/fleet/trip-control', icon: RuleIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.financials.view', 'fleet.finance.view'], hideForRoles: ['TRANSPORT_COORDINATOR', 'DRIVER'] },
         { label: 'Overstay', path: '/fleet/overstay', icon: HourglassTopIcon, fleetAnyPerm: ['fleet.trip.view', 'fleet.dashboard.view', 'fleet.route.view'] },
         { label: 'Turnaround & TAT', path: '/fleet/turnaround', icon: TimelineIcon, fleetAnyPerm: ['fleet.report.view', 'fleet.trip.view', 'fleet.dashboard.view'], hideForRoles: ['TRANSPORT_COORDINATOR'] },
         { label: 'Closeout', path: '/fleet/closeout', icon: FactCheckIcon, fleetAnyPerm: ['fleet.compliance.view', 'fleet.compliance.review', 'fleet.tracking.verify', 'fleet.compliance.close'], hideForRoles: ['TRANSPORT_COORDINATOR'] },
@@ -469,6 +470,7 @@ export const NAV = [
       { label: 'Route Profitability', path: '/finance/routes', icon: TimelineIcon, roles: FINANCE_COSTING_ROLES },
       { label: 'Route Costs', path: '/finance/route-costs', icon: RequestQuoteIcon, roles: FINANCE_COSTING_ROLES },
       { label: 'Trip Reconciliation', path: '/finance/reconciliation', icon: RuleIcon, roles: FINANCE_COSTING_ROLES },
+      { label: 'Trip Control Centre', path: '/fleet/trip-control', icon: AdminPanelSettingsIcon, roles: ['SUPER_ADMIN', 'GCFO', 'FINANCE_MANAGER'] },
     ]},
     { section: 'Money In & Out', items: [
       { label: 'Receivables', path: '/finance/receivables', icon: ReceiptLongIcon, roles: FINANCE_VIEW_ROLES },

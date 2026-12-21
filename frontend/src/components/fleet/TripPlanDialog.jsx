@@ -34,6 +34,7 @@ import DescriptionIcon from '@mui/icons-material/DescriptionOutlined';
 import TableChartIcon from '@mui/icons-material/TableChartOutlined';
 import AltRouteIcon from '@mui/icons-material/AltRouteOutlined';
 import SubRouteDialog from './SubRouteDialog.jsx';
+import { RequestDialog } from './TripControlPanel.jsx';
 import TripBudgetPanel from './TripBudgetPanel.jsx';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
@@ -59,7 +60,7 @@ export function formFromPlan(data) {
     stages: (p.stages || []).map((s) => ({ stage: s.stage, targetDays: s.targetDays ?? '' })),
     stops: (p.stops || []).map((s) => ({ kind: s.kind || 'REST', locationName: s.locationName || '', country: s.country || '', nights: s.nights ?? 0, notes: s.notes || '' })),
     fuelPoints: (p.fuelPoints || []).map((f) => ({ locationName: f.locationName || '', stationName: f.stationName || '', expectedLitres: f.expectedLitres ?? '' })),
-    charges: (p.charges || []).map((c) => ({ category: c.category || 'WEIGHBRIDGE', location: c.location || '', description: c.description || '', plannedAmount: c.plannedAmount ?? '', currency: c.currency || 'TZS' })),
+    charges: (p.charges || []).filter((c) => !c.source || c.source === 'MANUAL').map((c) => ({ category: c.category || 'WEIGHBRIDGE', location: c.location || '', description: c.description || '', plannedAmount: c.plannedAmount ?? '', currency: c.currency || 'TZS' })),
   };
 }
 
@@ -93,6 +94,7 @@ export default function TripPlanDialog({ tripId, open, onClose, canEdit = true }
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [exclusion, setExclusion] = useState(null);
   const [subOpen, setSubOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -281,6 +283,18 @@ export default function TripPlanDialog({ tripId, open, onClose, canEdit = true }
             <Section icon={PaidIcon} color="#d97706" title="Planned charges" sub="Weighbridges, tolls, border fees, facilitation and more: what the trip should pay on the way"
               action={addBtn(() => addRow('charges', { category: 'WEIGHBRIDGE', location: '', description: '', plannedAmount: '', currency: cur }), 'Add charge')}>
               <Stack spacing={1}>
+                {data.plan.charges?.filter((c) => c.source && c.source !== 'MANUAL').map((c) => (
+                  <Stack key={c.id} direction="row" spacing={1} alignItems="center">
+                    <Typography sx={{ flex: 1 }}>{[c.description || c.category, c.location, c.currency, c.plannedAmount].filter(Boolean).join(' ')}</Typography>
+                    <Typography variant="caption">{c.source === 'ROUTE_TEMPLATE' ? 'Route standard' : 'Estimated'}</Typography>
+                    {!ro && c.templateId && data.plan.canExcludeCharges && (
+                      <Button disabled={c.exclusionPending} size="small" onClick={() => setExclusion({ chargeId: c.id, label: c.description || c.category, blocks: 'EXPENSE_PLAN' })}>
+                        Request exclusion
+                      </Button>
+                    )}
+                  </Stack>
+                ))}
+                {data.plan.exclusions?.map((ex) => <Alert key={ex.id} severity="info">{ex.status === 'APPROVED' ? 'Approved exclusion' : 'Exclusion pending'} - {ex.reason}</Alert>)}
                 {form.charges.map((c, i) => (
                   <Stack key={i} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
                     <TextField select size="small" label="Kind" value={c.category} onChange={(e) => setRow('charges', i, 'category', e.target.value)} disabled={ro} sx={{ ...small, width: { sm: 160 } }}>
@@ -292,7 +306,7 @@ export default function TripPlanDialog({ tripId, open, onClose, canEdit = true }
                     {del('charges', i)}
                   </Stack>
                 ))}
-                {!form.charges.length && <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No charges planned.</Typography>}
+                {!form.charges.length && !data.plan.charges?.some((c) => c.source && c.source !== 'MANUAL') && <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>No charges planned.</Typography>}
               </Stack>
               {/* Planned against spent, and fines */}
               <Box sx={{ mt: 1.5, display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0,1fr))' } }}>
@@ -325,6 +339,13 @@ export default function TripPlanDialog({ tripId, open, onClose, canEdit = true }
           {canEdit && <Button variant="contained" disableElevation onClick={save} disabled={saving} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '10px' }}>{saving ? 'Saving…' : 'Save plan'}</Button>}
         </DialogActions>
       )}
+      {exclusion && <RequestDialog item={exclusion} tripId={tripId} onClose={() => setExclusion(null)}
+        onSent={() => {
+          setData((prev) => ({ ...prev, plan: { ...prev.plan, charges: prev.plan.charges.map((c) =>
+            c.id === exclusion.chargeId ? { ...c, exclusionPending: true } : c) } }));
+          setExclusion(null);
+          toast.success('Exclusion sent for approval');
+        }} />}
       {data && (
         <SubRouteDialog open={subOpen} onClose={() => setSubOpen(false)} trip={data.trip} distanceKm={data.plan.distanceKm}
           onSaved={(plan) => { setData(plan); setForm(formFromPlan(plan)); }} />

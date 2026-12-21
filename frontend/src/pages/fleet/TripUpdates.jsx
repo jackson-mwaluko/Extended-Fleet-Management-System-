@@ -43,6 +43,8 @@ import { fleetDriverCode, fleetDriverText } from '../../i18n/fleetDriverCopy.js'
 import { pageSx } from './_ui.jsx';
 import IssueFuelDialog from '../../components/fleet/IssueFuelDialog.jsx';
 import TripFuelCard from '../../components/fleet/TripFuelCard.jsx';
+import TripControlPanel from '../../components/fleet/TripControlPanel.jsx';
+import TripProfitCard from '../../components/fleet/TripProfitCard.jsx';
 import { TripMileageCard } from '../../components/fleet/MileagePaidDialog.jsx';
 import ShipmentExpenseDialog from './cargo/ShipmentExpenseDialog.jsx';
 import { ShipmentActivity } from './cargo/ShipmentParts.jsx';
@@ -301,8 +303,19 @@ export default function TripUpdates() {
         </Card>
       )}
 
+      {/* What this trip still owes — fuel, mileage, expenses, rate, POD, invoice — and the button that fixes each. */}
+      {trip && (
+        <TripControlPanel
+          tripId={trip.id}
+          version={activityVersion}
+          onIssueFuel={canFuel ? () => setFuelOpen(true) : undefined}
+          onAddExpense={canExpense ? () => setExpenseOpen(true) : undefined}
+          onMileage={() => document.getElementById('trip-mileage')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+        />
+      )}
       {trip && <TripFuelCard trip={trip} canIssue={!!canFuel} version={activityVersion} onIssue={() => setFuelOpen(true)} onChanged={costed} />}
-      {trip && <TripMileageCard tripId={trip.id} canPay={can('fleet.trip.update') || can('fleet.mileage.approve')} version={activityVersion} onChanged={costed} />}
+      {trip && <Box id="trip-mileage"><TripMileageCard tripId={trip.id} canPay={can('fleet.trip.update') || can('fleet.mileage.approve')} version={activityVersion} onChanged={costed} /></Box>}
+      {trip && <TripProfitCard tripId={trip.id} version={activityVersion} />}
 
       {trip?.tripKind === 'CARGO_MOVEMENT' && (
         <Box sx={{ mb: 2 }}>

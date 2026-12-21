@@ -8,7 +8,11 @@ import { installNewAssetWatch } from './services/fleet/complianceIntake.service.
 import { installPhoneFormat } from './services/phoneFormat.middleware.js';
 import { installNameFormat } from './services/nameFormat.middleware.js';
 import { installTripCalibration } from './services/finance/tripCalibration.service.js';
+import { installRouteChargeRefill } from './services/fleet/routeChargeCoverage.service.js';
+import { installTripControl } from './services/fleet/tripControl.service.js';
+import { installTripControlGate } from './services/fleet/tripControlGate.service.js';
 import { installTripMileage } from './services/finance/tripMileage.service.js';
+import { installAutoInvoice } from './services/finance/billing.service.js';
 import { installComplianceDocCache } from './services/fleet/compliance.service.js';
 import { installCacheWatch } from './services/cacheWatch.js';
 
@@ -24,8 +28,14 @@ installPhoneFormat(prisma);
 installNameFormat(prisma);
 // Every trip is costed when it is created (and when its route, truck, distance or sub-route changes).
 installTripCalibration(prisma);
+// A route's standard expenses changed: re-plan its trips not yet departed.
+installRouteChargeRefill(prisma);
+// Re-checks a trip's open requirements whenever it, its fuel, money or invoice changes.
+installTripControl(prisma);
+installTripControlGate(prisma);
 // Driver mileage becomes a trip cost when the truck offloads (outbound) and when the trip completes (return).
 installTripMileage(prisma);
+installAutoInvoice(prisma);
 
 await initSentry(app);
 

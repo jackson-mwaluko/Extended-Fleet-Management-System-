@@ -15,11 +15,12 @@
  *   Sub-routes → the trip's current distance and revenue after diversions
  *
  * The result is written as TripPlannedCharge lines (source ≠ MANUAL, so a
- * manual line for the same category always wins and is never overwritten),
+ * manual line stays separate and can only replace a historical estimate),
  * the trip's fuel allocation / mileage when blank, and a TripCostEstimate
  * snapshot that trip, truck and route profitability compare with actuals.
  */
 import prisma from '../../config/prisma.js';
+import { approvedChargeCodes, chargeCode } from '../fleet/chargeExclusion.js';
 import logger from '../../config/logger.js';
 import { D, round2 } from './money.js';
 import { REVENUE_TRIP_STATUSES } from './constants.js';
@@ -158,7 +159,7 @@ export function buildEstimate(input) {
   const templateCodes = new Set();
   for (const l of templateLines) {
     templateCodes.add(l.code);
-    if (manualCodes.has(l.code)) continue; // a manual line in the trip plan wins
+    if (l.excluded || (!l.templateId && manualCodes.has(l.code))) continue;
     lines.push(l);
   }
   // Calibrated from past trips on the route: categories with no standard charge.
@@ -310,6 +311,12 @@ export async function estimateTrip(tripId) {
   // Standard route / client charges.
   const { lines: templateLines, warnings: tw } = chargeLines(matchTemplates(templates, ctx), ctx);
   warnings.push(...tw);
+  if (templateLines.length) {
+    const exclusions = await approvedChargeCodes(prisma, tripId);
+    for (const line of templateLines) {
+      if (exclusions.has(chargeCode(trip, line))) line.excluded = true;
+    }
+  }
 
   // Workshop emergencies: this truck's trip-specific repair cost per km × this trip's km.
   const contingencies = [];
@@ -387,6 +394,13 @@ async function calibrateTripNow(tripId, { actorId = null } = {}) {
   const fuelLine = estimate.lines.find((l) => l.source === 'FUEL');
   const mileageLine = estimate.lines.find((l) => l.code === 'DRIVER_MILEAGE');
   const saved = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM "Trip" WHERE id = ${tripId} FOR UPDATE`;
+    // Approval can race the read-only estimate. Do not restore an excluded row.
+    const standard = estimate.chargeRows.filter((line) => line.templateId);
+    if (standard.length) {
+      const exclusions = await approvedChargeCodes(tx, tripId);
+      if (standard.some((line) => exclusions.has(chargeCode(trip, line)))) return null;
+    }
     await tx.tripPlannedCharge.deleteMany({ where: { tripId, source: { in: AUTO_SOURCES } } });
     if (estimate.chargeRows.length) {
       await tx.tripPlannedCharge.createMany({
@@ -409,7 +423,7 @@ async function calibrateTripNow(tripId, { actorId = null } = {}) {
     };
     return tx.tripCostEstimate.upsert({ where: { tripId }, update: { ...data, version: { increment: 1 } }, create: { tripId, ...data } });
   });
-  return { estimate: saved, preview: estimate };
+  return saved ? { estimate: saved, preview: estimate } : null;
 }
 
 /* ── Background queue: calibrate after a trip is created or changed ────────── */
@@ -509,4 +523,35 @@ export async function calibrateMissing({ companyWhere = {}, limit = 200 } = {}) 
     try { await calibrateTrip(t.id); done += 1; } catch (err) { logger.warn({ err: err.message, tripId: t.id }, 'Trip cost calibration failed'); }
   }
   return done;
+}
+
+/* ── The baseline: the plan frozen when the truck leaves ─────────────────── */
+
+/**
+ * Freeze the trip's plan as its baseline the first time it leaves: expected
+ * revenue, costs and profit as they stood then. Calibration keeps refining the
+ * live estimate; the baseline never moves, so actual results are compared with
+ * what was planned at departure. Never throws.
+ */
+export async function freezeBaseline(tripId, { actorId = null } = {}) {
+  try {
+    const existing = await prisma.tripCostEstimate.findUnique({ where: { tripId }, select: { baseline: true } });
+    if (existing?.baseline) return existing;
+    // Worked out afresh as the truck leaves (rate, tonnes and plan as they stand now).
+    const est = (await calibrateTrip(tripId, { actorId }))?.estimate || await prisma.tripCostEstimate.findUnique({ where: { tripId } });
+    if (!est || est.baseline) return est;
+    const n = (v) => (v == null ? null : Number(v));
+    const baseline = {
+      currency: est.currency, revenue: n(est.revenue), revenueSource: est.revenueSource, totalCost: n(est.totalCost),
+      fuelCost: n(est.fuelCost), fuelLitres: n(est.fuelLitres), driverCost: n(est.driverCost), chargesCost: n(est.chargesCost), contingencyCost: n(est.contingencyCost),
+      contribution: n(est.contribution), marginPct: n(est.marginPct), distanceKm: n(est.distanceKm), version: est.version,
+    };
+    // The expected revenue in the rate's own currency too, so it is kept even without an exchange rate.
+    const trip = await prisma.trip.findUnique({ where: { id: tripId }, select: { expectedRevenue: true, currency: true, rate: true, rateBasis: true, rateMinimum: true } });
+    if (trip?.expectedRevenue != null) baseline.expectedRevenue = { amount: Number(trip.expectedRevenue), currency: trip.currency, rate: n(trip.rate), rateBasis: trip.rateBasis, minimum: n(trip.rateMinimum) };
+    return await prisma.tripCostEstimate.update({ where: { tripId }, data: { baseline, baselineAt: new Date() } });
+  } catch (err) {
+    logger.warn({ err: err.message, tripId }, 'Trip baseline not frozen');
+    return null;
+  }
 }

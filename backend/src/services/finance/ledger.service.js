@@ -49,9 +49,19 @@ function tripRevenueDateWhere(from, to) {
  * line is the most authoritative, then the billing record, then the revenue
  * captured at offloading, then the expected revenue from the rate.
  */
-export function tripRevenue(trip, { billing = null, invoiceLine = null } = {}) {
+const REVENUE_STATUSES = new Set(['OFFLOADED', 'DELIVERED', 'RETURN_JOURNEY', 'COMPLETED', 'CLOSED']);
+
+export function tripRevenue(trip, { billing = null, invoiceLine = null, detention = null } = {}) {
   if (invoiceLine) return { amount: Number(invoiceLine.amount), currency: invoiceLine.currency, source: 'INVOICE' };
   if (billing) return { amount: Number(billing.revenue), currency: billing.currency || 'TZS', source: 'BILLING' };
+  // Delivered, not invoiced: what it will bill (rate × quantity, minimum charge, agreed detention).
+  if (REVENUE_STATUSES.has(String(trip.status || '').toUpperCase()) && trip.rate != null) {
+    const terms = tripBillingTerms(trip);
+    if (terms.amount > 0) {
+      const det = detention && Number(detention.amountAfterDiscount) > 0 && String(detention.currency || terms.currency).toUpperCase() === terms.currency ? Number(detention.amountAfterDiscount) : 0;
+      return { amount: Math.round((terms.amount + det) * 100) / 100, currency: terms.currency, source: 'RATE' };
+    }
+  }
   if (trip.actualRevenue != null) return { amount: Number(trip.actualRevenue), currency: trip.currency || 'TZS', source: 'ACTUAL' };
   if (trip.expectedRevenue != null) return { amount: Number(trip.expectedRevenue), currency: trip.currency || 'TZS', source: 'EXPECTED' };
   return { amount: 0, currency: trip.currency || 'TZS', source: 'NONE' };
@@ -63,7 +73,7 @@ const TRIP_SELECT = {
   closedAt: true, updatedAt: true, createdAt: true, allocationDate: true, origin: true, destination: true,
   loadingPoint: true, offloadingPoint: true, shipmentNumber: true, routeId: true,
   fuelAllocationLitres: true, mileageAllowance: true, returnMileageAllowance: true, complianceOperation: true,
-  rate: true, rateBasis: true, loadedTonnes: true, offloadedTonnes: true,
+  rate: true, rateBasis: true, rateMinimum: true, loadedTonnes: true, offloadedTonnes: true,
 };
 
 /**
@@ -78,9 +88,26 @@ export function tripBillingTerms(trip) {
   const loaded = trip?.loadedTonnes == null ? null : Number(trip.loadedTonnes);
   const tonnes = offloaded > 0 ? offloaded : loaded > 0 ? loaded : null;
   const tonnesSource = offloaded > 0 ? 'OFFLOADED' : loaded > 0 ? 'LOADED' : null;
-  const quantity = basis === 'PER_CONTAINER' ? 1 : tonnes;
-  const amount = rate > 0 && quantity > 0 ? Math.round(rate * quantity * 100) / 100 : null;
-  return { rate: rate > 0 ? rate : null, rateBasis: basis, currency: String(trip?.currency || 'TZS').toUpperCase(), tonnes, tonnesSource, loadedTonnes: loaded, offloadedTonnes: offloaded, quantity, amount };
+  const distanceKm = Number(trip?.standardDistanceKm) > 0 ? Number(trip.standardDistanceKm) : null;
+  // A flat rate is one amount for the truck, whatever it carried (containers are billed one per truck here).
+  const quantity = basis === 'PER_CONTAINER' || basis === 'PER_TRIP' ? 1 : basis === 'PER_KM' ? distanceKm : tonnes;
+  const minimum = Number(trip?.rateMinimum) > 0 ? Number(trip.rateMinimum) : null;
+  const byRate = rate > 0 && quantity > 0 ? Math.round(rate * quantity * 100) / 100 : null;
+  const amount = byRate == null ? null : minimum && minimum > byRate ? minimum : byRate;
+  return {
+    rate: rate > 0 ? rate : null, rateBasis: basis, currency: String(trip?.currency || 'TZS').toUpperCase(), tonnes, tonnesSource,
+    loadedTonnes: loaded, offloadedTonnes: offloaded, distanceKm, quantity, minimum, minimumApplied: byRate != null && amount !== byRate, amount,
+  };
+}
+
+/** How the trip is charged, in words, for an invoice line. */
+export function basisWords(terms) {
+  const r = `${terms.currency} ${terms.rate}`;
+  const base = terms.rateBasis === 'PER_CONTAINER' ? 'per container'
+    : terms.rateBasis === 'PER_TRIP' ? 'per trip'
+      : terms.rateBasis === 'PER_KM' ? `${terms.distanceKm} km × ${r}/km`
+        : `${terms.tonnes} t ${terms.tonnesSource === 'LOADED' ? 'loaded' : 'offloaded'} × ${r}/t`;
+  return terms.minimumApplied ? `${base}, minimum charge ${terms.currency} ${terms.minimum}` : base;
 }
 
 /**
@@ -106,7 +133,7 @@ export async function distanceForTrips(tripIds) {
 export async function revenueForTrips(trips) {
   const ids = trips.map((t) => t.id);
   if (!ids.length) return [];
-  const [billings, invoiceLines, odometer, gps] = await Promise.all([
+  const [billings, invoiceLines, odometer, gps, detentions] = await Promise.all([
     prisma.tripBilling.findMany({ where: { tripId: { in: ids } } }),
     prisma.finInvoiceLine.findMany({
       where: { tripId: { in: ids }, invoice: issuedInvoiceWhere },
@@ -115,7 +142,9 @@ export async function revenueForTrips(trips) {
     // Actual distance from the trip close-out odometer readings, when recorded.
     prisma.tripCompliance.findMany({ where: { tripId: { in: ids } }, select: { tripId: true, distanceKm: true } }).catch(() => []),
     gpsKmByTrip(ids),
+    prisma.tripDetention ? prisma.tripDetention.findMany({ where: { tripId: { in: ids } } }).catch(() => []) : [],
   ]);
+  const detentionBy = new Map((detentions || []).map((d) => [d.tripId, d]));
   // Actual km: odometer, else GPS, else planned.
   const odometerByTrip = new Map(odometer.map((row) => [row.tripId, Number(row.distanceKm || 0)]));
   const billingBy = new Map(billings.map((b) => [b.tripId, b]));
@@ -133,7 +162,7 @@ export async function revenueForTrips(trips) {
     lineBy.set(l.tripId, { amount, currency: l.invoice.currency, invoiceNumber: l.invoice.number });
   }
   return trips.map((t) => {
-    const rev = tripRevenue(t, { billing: billingBy.get(t.id), invoiceLine: lineBy.get(t.id) });
+    const rev = tripRevenue(t, { billing: billingBy.get(t.id), invoiceLine: lineBy.get(t.id), detention: detentionBy.get(t.id) });
     return {
       tripId: t.id,
       tripNumber: t.number,

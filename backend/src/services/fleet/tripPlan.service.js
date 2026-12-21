@@ -14,6 +14,8 @@
  */
 import { z } from 'zod';
 import prisma from '../../config/prisma.js';
+import { chargeCode } from './chargeExclusion.js';
+import { PLANNING_STATUSES } from './routeChargeCoverage.service.js';
 import ApiError from '../../utils/ApiError.js';
 import { buildTripTimeline, TRIP_STAGES } from './tripStages.service.js';
 import { computeTripOverstay } from './overstay.service.js';
@@ -66,6 +68,10 @@ export async function loadTripPlan(trip) {
   ]);
 
   const subRoutes = await listSubRoutes(trip.id);
+  const exclusions = await prisma.tripControlException.findMany({
+    where: { tripId: trip.id, gate: 'EXPENSE_PLAN', status: { in: ['PENDING', 'APPROVED'] } },
+    select: { id: true, status: true, reason: true, code: true },
+  });
   const merged = mergeTargets(routeTargets, tripTargets);
   const timeline = buildTripTimeline(trip, route, merged);
   const plannedOverstay = trip.planOverstayDays ?? route?.overstayDays ?? null;
@@ -133,7 +139,11 @@ export async function loadTripPlan(trip) {
       stages,
       stops: planStops,
       fuelPoints: planFuel,
-      charges: charges.map((c) => ({ ...c, plannedAmount: num(c.plannedAmount) })),
+      exclusions, canExcludeCharges: PLANNING_STATUSES.includes(trip.status),
+      charges: charges.map((c) => ({
+        ...c, plannedAmount: num(c.plannedAmount),
+        exclusionPending: !!c.templateId && exclusions.some((e) => e.status === 'PENDING' && e.code === chargeCode(trip, c)),
+      })),
     },
     actual: {
       overstay,
@@ -227,7 +237,7 @@ export async function saveTripPlan(trip, body, userId) {
       if (p.fuelPoints.length) await tx.tripFuelPoint.createMany({ data: p.fuelPoints.map((f, i) => ({ ...base, sequence: i + 1, locationName: f.locationName, stationName: f.stationName || null, region: f.region || null, country: f.country || null, expectedLitres: f.expectedLitres ?? null, notes: f.notes || null, createdById: userId })) });
     }
     if (p.charges) {
-      await tx.tripPlannedCharge.deleteMany({ where: { tripId: trip.id } });
+      await tx.tripPlannedCharge.deleteMany({ where: { tripId: trip.id, source: 'MANUAL' } });
       if (p.charges.length) await tx.tripPlannedCharge.createMany({ data: p.charges.map((c) => ({ ...base, category: c.category, description: c.description || null, location: c.location || null, plannedAmount: c.plannedAmount, currency: c.currency || 'TZS', createdById: userId })) });
     }
   });
