@@ -32,7 +32,6 @@ import OfficeKnowledgeIcon from '@mui/icons-material/LocalLibraryOutlined';
 import OfficeVisitorIcon from '@mui/icons-material/BadgeOutlined';
 import OfficeAwayIcon from '@mui/icons-material/FlightTakeoffOutlined';
 import OfficeConfigIcon from '@mui/icons-material/TuneOutlined';
-import OfficeWorkspaceIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import OfficeInsightsIcon from '@mui/icons-material/InsightsOutlined';
 import OfficeSearchIcon from '@mui/icons-material/ManageSearchOutlined';
 import OfficeAuditIcon from '@mui/icons-material/FactCheckOutlined';
@@ -170,6 +169,8 @@ export const NAV = [
       // Drivers get one home: My Dashboard (their truck + trip). The generic
       { label: 'Financials', path: '/financials', icon: QueryStatsIcon, fleetPerm: 'fleet.financials.view' },
       { label: 'My Work', path: '/my-desk', icon: PlaylistAddCheckIcon, hideForRoles: ['TRANSPORT_COORDINATOR'] },
+      // One to-do list: tasks given to me and my own to-dos (E-Office; My Notes keeps notes).
+      { label: 'My To-Do', path: '/doc-centre/tasks', icon: OfficeTodoIcon, officeFeature: 'tasks' },
       // Core job workspaces are role-owned and must never disappear just because
       // an older account is missing a newly introduced FleetAccessGrant row.
       // Trip history: a driver gets their own truck's history; a TC gets the
@@ -209,59 +210,51 @@ export const NAV = [
   // Action Centre, notices, meetings, signing, writing, tasks, appointments, service desk and records;
   // admin pages for Super Admin / HR Manager.
   { group: 'E-Office', icon: HistoryEduIcon, defaultOpen: false, children: [
+    // Related pages sit inside one row (they open from that page); search still finds them.
     { section: 'Overview', items: [
-      { label: 'My Workspace', path: '/doc-centre/workspace', icon: OfficeWorkspaceIcon },
       { label: 'Executive Dashboard', path: '/doc-centre/executive', icon: OfficeInsightsIcon, roles: OFFICE_ANALYTICS_ROLES },
-    ]},
-    { section: 'Office', items: [
       { label: 'Action Centre', path: '/doc-centre/action-centre', icon: OfficeActionIcon },
-      { label: 'Notices', path: '/doc-centre/notices', icon: OfficeNoticeIcon, exact: true, officeFeature: 'notices' },
-      { label: 'Memos & Circulars', path: '/doc-centre/notices/manage', icon: OfficeWriteNoticeIcon, officeFeature: 'notices' },
-      { label: 'Meetings', path: '/doc-centre/meetings', icon: OfficeMeetingIcon, officeFeature: 'meetings' },
     ]},
-    { section: 'Signing', items: [
-      { label: 'Signing Dashboard', path: '/doc-centre', icon: HistoryEduIcon, exact: true },
-      { label: 'My Signature', path: '/doc-centre/signature', icon: DrawDocIcon },
-    ]},
-    { section: 'Write', items: [
-      { label: 'Write a Document', path: '/doc-centre/compose', icon: ArticleDocIcon },
-      { label: 'Templates', path: '/doc-centre/templates', icon: LibraryDocIcon },
-    ]},
-    { section: 'Tasks', items: [
-      { label: 'My To-Do', path: '/doc-centre/tasks', icon: OfficeTodoIcon, officeFeature: 'tasks' },
+    { section: 'Daily Work', items: [
+      { label: 'Signing Dashboard', path: '/doc-centre', icon: HistoryEduIcon, exact: true, inside: [
+        { label: 'My Signature', path: '/doc-centre/signature', icon: DrawDocIcon },
+      ]},
+      { label: 'Write a Document', path: '/doc-centre/compose', icon: ArticleDocIcon, inside: [
+        { label: 'Templates', path: '/doc-centre/templates', icon: LibraryDocIcon },
+      ]},
       { label: 'Team Tasks', path: '/doc-centre/team-tasks', icon: OfficeTeamIcon, officeFeature: 'tasks' },
+      { label: 'Book Appointment', path: '/doc-centre/appointments', icon: OfficeBookIcon, officeFeature: 'appointments', inside: [
+        { label: 'My Calendar', path: '/doc-centre/calendar', icon: OfficeCalendarIcon },
+        { label: 'My Availability', path: '/doc-centre/availability', icon: OfficeHoursIcon, officeFeature: 'appointments' },
+      ]},
+      { label: 'Meetings', path: '/doc-centre/meetings', icon: OfficeMeetingIcon, officeFeature: 'meetings' },
+      { label: 'Notices', path: '/doc-centre/notices', icon: OfficeNoticeIcon, exact: true, officeFeature: 'notices', inside: [
+        { label: 'Memos & Circulars', path: '/doc-centre/notices/manage', icon: OfficeWriteNoticeIcon, officeFeature: 'notices' },
+      ]},
     ]},
-    { section: 'Appointments', items: [
-      { label: 'Book Appointment', path: '/doc-centre/appointments', icon: OfficeBookIcon, officeFeature: 'appointments' },
-      { label: 'My Calendar', path: '/doc-centre/calendar', icon: OfficeCalendarIcon },
-      { label: 'My Availability', path: '/doc-centre/availability', icon: OfficeHoursIcon, officeFeature: 'appointments' },
-    ]},
-    { section: 'Service Desk', items: [
+    { section: 'Requests & Places', items: [
       { label: 'Service Requests', path: '/doc-centre/service-requests', icon: OfficeServiceIcon, officeFeature: 'serviceDesk' },
       { label: 'Departmental Requests', path: '/doc-centre/service-desk', icon: OfficeDeskIcon, roles: SERVICE_DESK_ROLES, officeFeature: 'serviceDesk' },
-    ]},
-    { section: 'Resources', items: [
-      { label: 'Meeting Room Booking', path: '/doc-centre/resources?kind=MEETING_ROOM', icon: OfficeRoomIcon, queryExact: true, officeFeature: 'resources' },
-      { label: 'Resource Booking', path: '/doc-centre/resources', icon: OfficeResourceIcon, queryExact: true, officeFeature: 'resources' },
-      { label: 'My Reservations', path: '/doc-centre/reservations', icon: OfficeReservationIcon, officeFeature: 'resources' },
-    ]},
-    { section: 'Knowledge Centre', items: [
-      { label: 'Knowledge Centre', path: '/doc-centre/knowledge', icon: OfficeKnowledgeIcon, exact: true, queryExact: true, officeFeature: 'knowledge' },
-      { label: 'Company Policies', path: '/doc-centre/knowledge?category=POLICY', icon: OfficePolicyIcon, queryExact: true, officeFeature: 'knowledge' },
-      { label: 'SOPs', path: '/doc-centre/knowledge?category=SOP', icon: OfficeSopIcon, queryExact: true, officeFeature: 'knowledge' },
-      { label: 'Employee Handbook', path: '/doc-centre/knowledge?category=HANDBOOK', icon: OfficeHandbookIcon, queryExact: true, officeFeature: 'knowledge' },
-      { label: 'Forms & Guidelines', path: '/doc-centre/knowledge?category=FORM', icon: OfficeFormIcon, queryExact: true, officeFeature: 'knowledge' },
-      { label: 'Manage Knowledge', path: '/doc-centre/knowledge/manage', icon: OfficeWriteNoticeIcon, roles: KNOWLEDGE_AUTHORS, officeFeature: 'knowledge' },
-    ]},
-    { section: 'People', items: [
+      { label: 'Resource Booking', path: '/doc-centre/resources', icon: OfficeResourceIcon, queryExact: true, officeFeature: 'resources', inside: [
+        { label: 'Meeting Room Booking', path: '/doc-centre/resources?kind=MEETING_ROOM', icon: OfficeRoomIcon, queryExact: true, officeFeature: 'resources' },
+        { label: 'My Reservations', path: '/doc-centre/reservations', icon: OfficeReservationIcon, officeFeature: 'resources' },
+      ]},
+      { label: 'Knowledge Centre', path: '/doc-centre/knowledge', icon: OfficeKnowledgeIcon, exact: true, queryExact: true, officeFeature: 'knowledge', inside: [
+        { label: 'Company Policies', path: '/doc-centre/knowledge?category=POLICY', icon: OfficePolicyIcon, queryExact: true, officeFeature: 'knowledge' },
+        { label: 'SOPs', path: '/doc-centre/knowledge?category=SOP', icon: OfficeSopIcon, queryExact: true, officeFeature: 'knowledge' },
+        { label: 'Employee Handbook', path: '/doc-centre/knowledge?category=HANDBOOK', icon: OfficeHandbookIcon, queryExact: true, officeFeature: 'knowledge' },
+        { label: 'Forms & Guidelines', path: '/doc-centre/knowledge?category=FORM', icon: OfficeFormIcon, queryExact: true, officeFeature: 'knowledge' },
+        { label: 'Manage Knowledge', path: '/doc-centre/knowledge/manage', icon: OfficeWriteNoticeIcon, roles: KNOWLEDGE_AUTHORS, officeFeature: 'knowledge' },
+      ]},
       { label: 'Visitor Management', path: '/doc-centre/visitors', icon: OfficeVisitorIcon, officeFeature: 'visitors' },
       { label: 'Out of Office', path: '/doc-centre/out-of-office', icon: OfficeAwayIcon },
     ]},
     { section: 'Records', items: [
-      { label: 'Correspondence', path: '/doc-centre/correspondence', icon: MailDocIcon, queryExact: true, officeFeature: 'correspondence' },
-      { label: 'Incoming Correspondence', path: '/doc-centre/correspondence?direction=INCOMING', icon: OfficeIncomingIcon, officeFeature: 'correspondence' },
-      { label: 'Outgoing Correspondence', path: '/doc-centre/correspondence?direction=OUTGOING', icon: OfficeOutgoingIcon, officeFeature: 'correspondence' },
-      { label: 'Correspondence Tracking', path: '/doc-centre/correspondence?box=tracking', icon: OfficeTrackIcon, roles: ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'HR_MANAGER'], officeFeature: 'correspondence' },
+      { label: 'Correspondence', path: '/doc-centre/correspondence', icon: MailDocIcon, queryExact: true, officeFeature: 'correspondence', inside: [
+        { label: 'Incoming Correspondence', path: '/doc-centre/correspondence?direction=INCOMING', icon: OfficeIncomingIcon, officeFeature: 'correspondence' },
+        { label: 'Outgoing Correspondence', path: '/doc-centre/correspondence?direction=OUTGOING', icon: OfficeOutgoingIcon, officeFeature: 'correspondence' },
+        { label: 'Correspondence Tracking', path: '/doc-centre/correspondence?box=tracking', icon: OfficeTrackIcon, roles: ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'HR_MANAGER'], officeFeature: 'correspondence' },
+      ]},
       { label: 'Archive', path: '/doc-centre/archive', icon: ArchiveDocIcon },
       { label: 'Document Search', path: '/doc-centre/search', icon: OfficeSearchIcon },
     ]},
@@ -269,8 +262,9 @@ export const NAV = [
       { label: 'Company Stamps', path: '/doc-centre/stamps', icon: StampDocIcon, roles: ['SUPER_ADMIN', 'HR_MANAGER'] },
       { label: 'Letterheads', path: '/doc-centre/letterheads', icon: WebDocIcon, roles: ['SUPER_ADMIN', 'HR_MANAGER'] },
       { label: 'Resource Configuration', path: '/doc-centre/resource-settings', icon: OfficeConfigIcon, roles: RESOURCE_ADMINS, officeFeature: 'resources' },
-      { label: 'E-Office Settings', path: '/doc-centre/settings', icon: OfficeConfigIcon, roles: OFFICE_SETTINGS_ROLES, queryExact: true },
-      { label: 'Workflow Configuration', path: '/doc-centre/settings?tab=escalation', icon: OfficeWorkflowIcon, roles: OFFICE_SETTINGS_ROLES, queryExact: true },
+      { label: 'E-Office Settings', path: '/doc-centre/settings', icon: OfficeConfigIcon, roles: OFFICE_SETTINGS_ROLES, queryExact: true, inside: [
+        { label: 'Workflow Configuration', path: '/doc-centre/settings?tab=escalation', icon: OfficeWorkflowIcon, roles: OFFICE_SETTINGS_ROLES, queryExact: true },
+      ]},
       { label: 'Audit Logs', path: '/doc-centre/audit', icon: OfficeAuditIcon, roles: OFFICE_AUDIT_ROLES },
     ]},
   ]},

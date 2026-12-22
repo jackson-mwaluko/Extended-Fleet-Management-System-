@@ -220,7 +220,7 @@ class StaffMeTab extends ConsumerWidget {
             }),
               onTap: () => open(const MySheqScreen()),
             ),
-            SettingsRow(icon: Iconsax.note_2, color: Accents.amber, title: tr('Notes & reminders'), subtitle: tr('Your notes, to-dos and reminders'), onTap: () => open(const NotesScreen())),
+            SettingsRow(icon: Iconsax.note_2, color: Accents.amber, title: tr(session.documentsOn ? 'Notes' : 'Notes & reminders'), subtitle: tr(session.documentsOn ? 'Your notes and reminders' : 'Your notes, to-dos and reminders'), onTap: () => open(const NotesScreen())),
             if (user['canChooseCurrency'] == true) const CurrencySettingRow(),
             if (session.fxOn)
               SettingsRow(

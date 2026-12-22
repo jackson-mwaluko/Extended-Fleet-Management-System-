@@ -104,7 +104,7 @@ class RoleHome extends ConsumerWidget {
     final issues = RoleTab(label: tr('Issues'), icon: Iconsax.message_question, builder: (_) => const IssuesTab());
     final me = RoleTab(label: tr('Me'), icon: Iconsax.profile_circle, builder: (_) => const StaffMeTab());
     final approvals = RoleTab(label: tr('Approvals'), icon: Iconsax.task_square, builder: (_) => const ApprovalsTab(), badge: approvalsCountProvider);
-    final desk = RoleTab(label: tr('Desk'), icon: Iconsax.clipboard_text, builder: (_) => const DeskTab(), badge: deskCountProvider);
+    final desk = RoleTab(label: tr('My Work'), icon: Iconsax.clipboard_text, builder: (_) => const DeskTab(), badge: deskCountProvider);
     final fleet = RoleTab(label: tr('Fleet'), icon: Iconsax.truck, builder: (_) => const FleetBoardTab(showGreeting: false));
 
     final tabs = switch (persona) {

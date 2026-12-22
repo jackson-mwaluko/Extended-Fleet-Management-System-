@@ -1069,6 +1069,7 @@ const SW = {
 };
 
 const CODE_SW = {
+  OFFICE: 'Ofisi',
   READY: 'Tayari',
   READY_WITH_WARNINGS: 'Tayari kwa tahadhari',
   BLOCKED: 'Imezuiwa',

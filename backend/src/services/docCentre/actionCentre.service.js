@@ -25,7 +25,7 @@ import { reviewQueue } from './builder.service.js';
 import { isResourceAdmin } from './resources.service.js';
 import { accessibleCompanyIds } from '../../utils/companyScope.js';
 
-export const CATEGORIES = ['SIGNING', 'TASK', 'APPOINTMENT', 'CORRESPONDENCE', 'NOTICE', 'SERVICE', 'MEETING', 'KNOWLEDGE', 'RESOURCE', 'REVIEW', 'VISITOR'];
+export const CATEGORIES = ['SIGNING', 'TASK', 'APPOINTMENT', 'CORRESPONDENCE', 'NOTICE', 'SERVICE', 'MEETING', 'KNOWLEDGE', 'RESOURCE', 'REVIEW', 'VISITOR', 'OPERATIONS'];
 const RANK = { URGENT: 0, HIGH: 1, NORMAL: 2, LOW: 3 };
 const OPEN_SR = ['SUBMITTED', 'ASSIGNED', 'IN_PROGRESS', 'AWAITING_INFORMATION', 'REOPENED'];
 const CAP = 100;
@@ -175,7 +175,21 @@ async function visitor(user, _now, acting = {}) {
   return rows.map((v) => item({ key: `visitor:${v.id}`, category: 'VISITOR', kind: 'ACTION', title: `${v.name}${v.organization ? ` (${v.organization})` : ''}`, reference: v.number, what: 'Your visitor is at reception', priority: 'URGENT', at: v.arrivedAt, link: `/doc-centre/visitors?open=${v.id}`, forUserId: v.hostId === user.id ? null : v.hostId }));
 }
 
-const SOURCES = { SIGNING: signing, TASK: tasks, APPOINTMENT: appointments, CORRESPONDENCE: correspondence, NOTICE: notices, SERVICE: service, MEETING: meetings, KNOWLEDGE: knowledge, RESOURCE: resource, REVIEW: review, VISITOR: visitor };
+const OPS_PRIORITY = { CRITICAL: 'URGENT', HIGH: 'HIGH', MEDIUM: 'NORMAL', LOW: 'LOW' };
+const OPS_WHAT = { OPEN: 'Request to act on', ACKNOWLEDGED: 'Acknowledged: act on it', IN_PROGRESS: 'In progress', WAITING_SOURCE: 'Waiting for the source', RETURNED: 'Returned: correct and resubmit', COMPLETED: 'Done: verify it' };
+
+/** Operational requests waiting on this person (the operations desk), so one list shows all work. */
+async function operations(user) {
+  const { requestsForMe } = await import('../operationalFlow.service.js');
+  const rows = await requestsForMe(user);
+  return rows.map((r) => item({
+    key: `ops:${r.id}`, category: 'OPERATIONS', kind: 'ACTION', title: r.title, reference: r.reference,
+    what: `${String(r.targetModule || '').charAt(0)}${String(r.targetModule || '').slice(1).toLowerCase()} · ${OPS_WHAT[r.status] || 'Act on it'}`,
+    priority: OPS_PRIORITY[r.priority] || 'NORMAL', dueAt: r.dueAt, at: r.updatedAt || r.createdAt, link: r.actionLink || '/my-desk',
+  }));
+}
+
+const SOURCES = { OPERATIONS: operations, SIGNING: signing, TASK: tasks, APPOINTMENT: appointments, CORRESPONDENCE: correspondence, NOTICE: notices, SERVICE: service, MEETING: meetings, KNOWLEDGE: knowledge, RESOURCE: resource, REVIEW: review, VISITOR: visitor };
 
 /** scope → ids of the people this user acts for right now. */
 async function actingMap(userId, now) {

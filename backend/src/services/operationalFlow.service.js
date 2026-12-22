@@ -212,6 +212,35 @@ export async function listActionRequests({ user, actingCompanyId = null, status 
   return rows.sort((a,b) => (priorityRank[a.priority] ?? 9) - (priorityRank[b.priority] ?? 9) || new Date(a.dueAt || '2999-01-01') - new Date(b.dueAt || '2999-01-01'));
 }
 
+/**
+ * Open operational requests that wait on this person: assigned to them, or to
+ * their department with nobody named. Requests they raised themselves are left
+ * out (they are waiting on others). Read by the E-Office Action Centre so one
+ * list shows both kinds of work.
+ */
+export async function requestsForMe(user, actingCompanyId = null) {
+  const rows = await listActionRequests({ user, actingCompanyId, limit: 100 });
+  return rows.filter((r) => OPEN_ACTION_STATUSES.includes(r.status)
+    && (r.assignedUserId === user.id || (r.requestedById !== user.id && !r.assignedUserId)));
+}
+
+const OFFICE_PRIORITY = { URGENT: 'CRITICAL', HIGH: 'HIGH', NORMAL: 'MEDIUM', LOW: 'LOW' };
+
+/** E-Office items waiting on this person, as desk items (module OFFICE); none when E-Office is off. */
+export async function officeItems(user) {
+  try {
+    const { getModuleVisibility } = await import('./moduleVisibility.service.js');
+    if (user.companyId && (await getModuleVisibility(user.companyId)).documents === false) return [];
+    const { actionCentre } = await import('./docCentre/actionCentre.service.js');
+    const { items } = await actionCentre(user, { kind: 'ACTION' });
+    return items.filter((x) => x.category !== 'OPERATIONS').map((x) => ({
+      id: `office:${x.key}`, module: 'OFFICE', officeCategory: x.category, severity: x.priority === 'URGENT' ? 'CRITICAL' : 'ACTION_REQUIRED',
+      title: x.title, detail: [x.what, x.forUser ? `for ${x.forUser}` : null].filter(Boolean).join(' · '), link: x.link, dueAt: x.dueAt, overdue: !!x.overdue,
+      at: x.at, priority: OFFICE_PRIORITY[x.priority] || 'MEDIUM', reference: x.reference || null,
+    }));
+  } catch { return []; }
+}
+
 async function recipientIdsForModule(companyId, module, assignedUserId = null, context = {}) {
   if (assignedUserId) return [assignedUserId];
   const ids = new Set();
@@ -538,18 +567,19 @@ async function buildExceptionDesk({ user, actingCompanyId = null }) {
   const state = await prisma.operationalUserState.findUnique({ where:{ userId:user.id } }).catch(()=>null);
   const lastVisit = state?.lastDeskOpenedAt || new Date(Date.now()-DAY);
   const yesterday = new Date(Date.now()-DAY);
-  const [base, requests, crossModule, comingNext, changedVisit, changedYesterday] = await Promise.all([
+  const [base, requests, crossModule, comingNext, changedVisit, changedYesterday, office] = await Promise.all([
     getMyDesk({ user, actingCompanyId }).catch(()=>({counts:{},items:[]})),
     listActionRequests({ user, actingCompanyId, limit:100 }),
     crossModuleActionItems(user, actingCompanyId),
     comingNextForUser(user, actingCompanyId),
     changedSince(user, actingCompanyId, lastVisit),
     changedSince(user, actingCompanyId, yesterday),
+    officeItems(user),
   ]);
   const openRequests = requests.filter(r => OPEN_ACTION_STATUSES.includes(r.status));
   const requestItems = openRequests.map(r => ({ id:`request:${r.id}`, requestId:r.id, module:r.targetModule, severity:r.priority === 'CRITICAL' ? 'CRITICAL' : 'ACTION_REQUIRED', title:r.title, detail:r.description || r.reference, link:r.actionLink || '/my-desk', dueAt:r.dueAt, overdue:!!r.dueAt && new Date(r.dueAt) < new Date(), at:r.updatedAt, status:r.status, priority:r.priority, reference:r.reference, suggestedAction:suggestedAction(r) }));
   const baseItems = (base.items||[]).filter(x => ['CRITICAL','ACTION_REQUIRED'].includes(String(x.severity || '').toUpperCase())).map(x => ({...x, suggestedAction:suggestedAction(x)}));
-  const needsAction = [...requestItems.filter(x => ['OPEN','ACKNOWLEDGED','IN_PROGRESS','RETURNED','WAITING_SOURCE','COMPLETED'].includes(x.status)), ...crossModule, ...baseItems].reduce((acc,x)=>{
+  const needsAction = [...requestItems.filter(x => ['OPEN','ACKNOWLEDGED','IN_PROGRESS','RETURNED','WAITING_SOURCE','COMPLETED'].includes(x.status)), ...crossModule, ...baseItems, ...office].reduce((acc,x)=>{
     const duplicate = acc.some(y => y.id===x.id || (y.link && x.link && y.link===x.link && y.title===x.title));
     if(!duplicate) acc.push(x); return acc;
   },[]).slice(0,80);
@@ -567,7 +597,7 @@ async function buildExceptionDesk({ user, actingCompanyId = null }) {
     needsAction, overdue, blockedByMyDepartment, comingNext,
     timeBuckets:{ today:comingNext.filter(x=>x.timeBucket==='TODAY'), thisWeek:comingNext.filter(x=>x.timeBucket==='THIS_WEEK'), comingSoon:comingNext.filter(x=>x.timeBucket==='COMING_SOON') },
     changedSinceLastVisit:changedVisit, changedSinceYesterday:changedYesterday,
-    counts:{ ...(base.counts||{}), actionRequests:openRequests.length },
+    counts:{ ...(base.counts||{}), actionRequests:openRequests.length, office:office.length },
   };
 }
 

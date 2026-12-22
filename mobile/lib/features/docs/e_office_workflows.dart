@@ -9,6 +9,7 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import '../notifications/notification_links.dart';
 import 'e_office.dart';
 
 /// E-Office workflows on the phone: the Action Centre (everything waiting for
@@ -23,6 +24,7 @@ const actionCategoryLabels = {
   'SIGNING': 'Signing', 'TASK': 'Tasks', 'APPOINTMENT': 'Appointments', 'CORRESPONDENCE': 'Correspondence',
   'NOTICE': 'Notices', 'SERVICE': 'Service requests', 'MEETING': 'Meetings',
   'KNOWLEDGE': 'Policies & SOPs', 'RESOURCE': 'Bookings', 'REVIEW': 'Document reviews', 'VISITOR': 'Visitors',
+  'OPERATIONS': 'Operations',
 };
 Color actionColor(String? c) => switch (c) {
       'SIGNING' => Accents.blue,
@@ -35,6 +37,7 @@ Color actionColor(String? c) => switch (c) {
       'RESOURCE' => Accents.blue,
       'REVIEW' => Accents.amber,
       'VISITOR' => Accents.red,
+      'OPERATIONS' => Accents.amber,
       _ => Accents.violet,
     };
 IconData actionIcon(String? c) => switch (c) {
@@ -48,6 +51,7 @@ IconData actionIcon(String? c) => switch (c) {
       'RESOURCE' => Iconsax.building,
       'REVIEW' => Iconsax.document_text,
       'VISITOR' => Iconsax.personalcard,
+      'OPERATIONS' => Iconsax.truck,
       _ => Iconsax.people,
     };
 
@@ -109,7 +113,7 @@ class _ActionCentreScreenState extends ConsumerState<ActionCentreScreen> {
                   onTap: () async {
                     final link = it.str('link');
                     if (link == null) return;
-                    if (!openOfficeLink(context, Uri.parse(link), session)) {
+                    if (!openOfficeLink(context, Uri.parse(link), session) && !openNotificationLink(context, link, role: session.role, can: session.can, session: session)) {
                       showMessage(context, tr('Open this one on the web.'));
                       return;
                     }

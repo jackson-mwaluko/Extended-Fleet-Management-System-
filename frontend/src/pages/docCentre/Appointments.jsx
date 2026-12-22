@@ -11,6 +11,7 @@ import InboxIcon from '@mui/icons-material/MoveToInboxOutlined';
 import UpcomingIcon from '@mui/icons-material/UpcomingOutlined';
 import AddIcon from '@mui/icons-material/AddRounded';
 import QrIcon from '@mui/icons-material/QrCode2Rounded';
+import CalendarIcon from '@mui/icons-material/CalendarMonthOutlined';
 import { api } from '../../api/client.js';
 import { ActionButton, PageHero, Paging, PillTabs, StatCard, TableCard, TableScroll, TonePill } from '../../components/design/index.jsx';
 import { DocumentEmpty } from '../../components/docCentre/documentLayout.jsx';
@@ -45,6 +46,7 @@ export default function Appointments() {
       <PageHero icon={BookIcon} title="Book Appointment" subtitle="Ask a colleague for a time, and answer people who want to see you — staff or visitors." art="calendar"
         actions={(
           <>
+            <Button variant="outlined" startIcon={<CalendarIcon />} onClick={() => navigate('/doc-centre/calendar')} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '14px' }}>My calendar</Button>
             <Button variant="outlined" startIcon={<QrIcon />} onClick={() => navigate('/doc-centre/availability')} sx={{ textTransform: 'none', fontWeight: 800, borderRadius: '14px' }}>My booking link</Button>
             <ActionButton startIcon={<AddIcon />} onClick={() => setBooking(true)}>Book appointment</ActionButton>
           </>

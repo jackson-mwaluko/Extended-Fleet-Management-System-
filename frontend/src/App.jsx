@@ -1,5 +1,5 @@
 import { Suspense, useEffect } from 'react';
-import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useParams, useLocation, useSearchParams } from 'react-router-dom';
 import DashboardLayout from './components/layout/DashboardLayout.jsx';
 import ProtectedRoute from './routes/ProtectedRoute.jsx';
 import Login from './pages/Login.jsx';
@@ -52,7 +52,7 @@ const MyNotes = lazyWithRetry(() => import('./pages/MyNotes.jsx'));
 const MyProfile = lazyWithRetry(() => import('./pages/MyProfile.jsx'));
 const Notifications = lazyWithRetry(() => import('./pages/Notifications.jsx'));
 const Chats = lazyWithRetry(() => import('./pages/Chats.jsx'));
-const ConnectedMyDesk = lazyWithRetry(() => import('./pages/ConnectedMyDesk.jsx'));
+const MyWork = lazyWithRetry(() => import('./pages/MyWork.jsx'));
 const Users = lazyWithRetry(() => import('./pages/Users.jsx'));
 const ResourcePage = lazyWithRetry(() => import('./pages/ResourcePage.jsx'));
 const FleetDashboard = lazyWithRetry(() => import('./pages/fleet/FleetDashboard.jsx'));
@@ -195,7 +195,6 @@ const OfficeKnowledge = lazyWithRetry(() => import('./pages/docCentre/Knowledge.
 const OfficeKnowledgeManage = lazyWithRetry(() => import('./pages/docCentre/KnowledgeManage.jsx'));
 const OfficeVisitors = lazyWithRetry(() => import('./pages/docCentre/Visitors.jsx'));
 const OfficeOutOfOffice = lazyWithRetry(() => import('./pages/docCentre/OutOfOffice.jsx'));
-const OfficeWorkspace = lazyWithRetry(() => import('./pages/docCentre/Workspace.jsx'));
 const OfficeExecutive = lazyWithRetry(() => import('./pages/docCentre/ExecutiveDashboard.jsx'));
 const OfficeSearch = lazyWithRetry(() => import('./pages/docCentre/Search.jsx'));
 const OfficeSettingsPage = lazyWithRetry(() => import('./pages/docCentre/OfficeSettings.jsx'));
@@ -359,8 +358,9 @@ function ControlCentreRoute() {
 // Transport Coordinators work from My Transport Desk instead of My Work.
 function MyDeskRoute() {
   const { user } = useAuth();
-  if (user?.role === 'TRANSPORT_COORDINATOR') return <Navigate to="/fleet/my-fleet" replace />;
-  return <ConnectedMyDesk />;
+  const [params] = useSearchParams();
+  if (user?.role === 'TRANSPORT_COORDINATOR' && params.get('view') !== 'office') return <Navigate to="/fleet/my-fleet" replace />;
+  return <MyWork />;
 }
 
 // V18 keeps module-specific dashboard pages for SUPER_ADMIN only. Everyone
@@ -598,7 +598,7 @@ export default function App() {
         <Route path="doc-centre/knowledge/manage" element={<OfficeKnowledgeManage />} />
         <Route path="doc-centre/visitors" element={<OfficeVisitors />} />
         <Route path="doc-centre/out-of-office" element={<OfficeOutOfOffice />} />
-        <Route path="doc-centre/workspace" element={<OfficeWorkspace />} />
+        <Route path="doc-centre/workspace" element={<Navigate to="/my-desk?view=office" replace />} />
         <Route path="doc-centre/executive" element={<OfficeExecutive />} />
         <Route path="doc-centre/search" element={<OfficeSearch />} />
         <Route path="doc-centre/settings" element={<OfficeSettingsPage />} />

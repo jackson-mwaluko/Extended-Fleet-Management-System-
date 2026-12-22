@@ -11,9 +11,13 @@ import '../../core/sync.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import '../docs/doc_centre.dart';
+import '../docs/e_office.dart';
 
 /// Personal notes, to-dos and reminders (GET/POST/PATCH/DELETE /notes).
 /// The server sends a notification and email when a reminder is due.
+/// With E-Office on, to-dos live in one list (My To-Do, "My own") and this
+/// screen keeps notes.
 final notesProvider = FutureProvider.autoDispose<List<Json>>((ref) async => asJsonList(await ref.watch(apiProvider).get('/notes')));
 
 enum _NoteFilter { open, reminders, done, all }
@@ -25,33 +29,44 @@ class NotesScreen extends ConsumerStatefulWidget {
   ConsumerState<NotesScreen> createState() => _NotesScreenState();
 }
 
+/// Tick a note or to-do done (or open again); works offline.
+Future<void> toggleNoteDone(BuildContext context, WidgetRef ref, Json note) async {
+  final tr = ref.read(trProvider);
+  try {
+    final result = await ref.read(syncProvider).submit(
+          method: 'PATCH',
+          path: '/notes/${note.str('id')}',
+          body: {'isDone': !note.flag('isDone')},
+          label: '${tr('Note')} · ${note.str('title')}',
+          kind: 'note',
+        );
+    ref.invalidate(notesProvider);
+    if (result == SubmitResult.queued && context.mounted) showMessage(context, tr('Saved on phone — will send when online'));
+  } catch (e) {
+    if (context.mounted) showMessage(context, e.toString(), error: true);
+  }
+}
+
 class _NotesScreenState extends ConsumerState<NotesScreen> {
   _NoteFilter _filter = _NoteFilter.open;
 
-  Future<void> _toggleDone(Json note) async {
-    final tr = ref.read(trProvider);
-    try {
-      final result = await ref.read(syncProvider).submit(
-            method: 'PATCH',
-            path: '/notes/${note.str('id')}',
-            body: {'isDone': !note.flag('isDone')},
-            label: '${tr('Note')} · ${note.str('title')}',
-            kind: 'note',
-          );
-      ref.invalidate(notesProvider);
-      if (result == SubmitResult.queued && mounted) showMessage(context, tr('Saved on phone — will send when online'));
-    } catch (e) {
-      if (mounted) showMessage(context, e.toString(), error: true);
-    }
-  }
+  Future<void> _toggleDone(Json note) => toggleNoteDone(context, ref, note);
 
   @override
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
+    final notesOnly = ref.watch(sessionProvider).documentsOn;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Notes & reminders'))),
+      appBar: AppBar(title: Text(tr(notesOnly ? 'Notes' : 'Notes & reminders')), actions: [
+        if (notesOnly)
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TasksScreen(initialBox: 'own'))),
+            icon: const Icon(Iconsax.task_square, size: 18),
+            label: Text(tr('My To-Do')),
+          ),
+      ]),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openEditor(context, ref, null),
+        onPressed: () => openNoteEditor(context, ref, null, todo: notesOnly ? false : null),
         icon: const Icon(Iconsax.note_add),
         label: Text(tr('New note')),
       ),
@@ -59,7 +74,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         value: ref.watch(notesProvider),
         skeletonHeader: false,
         onRefresh: () => ref.refresh(notesProvider.future).then((_) {}),
-        builder: (notes) {
+        builder: (all) {
+          final notes = notesOnly ? all.where((n) => n.str('type') != 'TODO').toList() : all;
           final now = DateTime.now();
           bool upcoming(Json n) => !n.flag('isDone') && n.date('reminderAt') != null;
           final counts = {
@@ -112,7 +128,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
                       return false;
                     }
                   },
-                  child: _NoteCard(note: visible[i], onToggle: () => _toggleDone(visible[i]), onTap: () => _openEditor(context, ref, visible[i])).animateIn(i),
+                  child: NoteCard(note: visible[i], onToggle: () => _toggleDone(visible[i]), onTap: () => openNoteEditor(context, ref, visible[i])).animateIn(i),
                 ),
               ),
           ]);
@@ -122,8 +138,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
   }
 }
 
-class _NoteCard extends ConsumerWidget {
-  const _NoteCard({required this.note, required this.onToggle, required this.onTap});
+class NoteCard extends ConsumerWidget {
+  const NoteCard({super.key, required this.note, required this.onToggle, required this.onTap});
   final Json note;
   final VoidCallback onToggle;
   final VoidCallback onTap;
@@ -186,15 +202,18 @@ class _NoteCard extends ConsumerWidget {
   }
 }
 
-Future<void> _openEditor(BuildContext context, WidgetRef ref, Json? note) async {
+/// Add or edit a note; [todo] fixes it as a to-do (true) or a note (false).
+Future<void> openNoteEditor(BuildContext context, WidgetRef ref, Json? note, {bool? todo}) async {
   final tr = ref.read(trProvider);
-  final saved = await showActionSheet<bool>(context, title: note == null ? tr('New note') : tr('Edit note'), builder: (_) => _NoteEditor(note: note));
+  final title = todo == true ? tr(note == null ? 'New to-do' : 'Edit to-do') : tr(note == null ? 'New note' : 'Edit note');
+  final saved = await showActionSheet<bool>(context, title: title, builder: (_) => _NoteEditor(note: note, fixedTodo: todo));
   if (saved == true) ref.invalidate(notesProvider);
 }
 
 class _NoteEditor extends ConsumerStatefulWidget {
-  const _NoteEditor({this.note});
+  const _NoteEditor({this.note, this.fixedTodo});
   final Json? note;
+  final bool? fixedTodo;
 
   @override
   ConsumerState<_NoteEditor> createState() => _NoteEditorState();
@@ -203,7 +222,7 @@ class _NoteEditor extends ConsumerStatefulWidget {
 class _NoteEditorState extends ConsumerState<_NoteEditor> {
   late final _title = TextEditingController(text: widget.note?.str('title'));
   late final _body = TextEditingController(text: widget.note?.str('body'));
-  late bool _todo = widget.note?.str('type') == 'TODO';
+  late bool _todo = widget.fixedTodo ?? widget.note?.str('type') == 'TODO';
   late bool _pinned = widget.note?.flag('isPinned') ?? false;
   late DateTime? _reminder = widget.note?.date('reminderAt');
   bool _saving = false;
@@ -257,7 +276,7 @@ class _NoteEditorState extends ConsumerState<_NoteEditor> {
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SegmentedButton<bool>(
+      if (widget.fixedTodo == null) SegmentedButton<bool>(
         segments: [
           ButtonSegment(value: false, label: Text(tr('Note')), icon: const Icon(Iconsax.note_2, size: 18)),
           ButtonSegment(value: true, label: Text(tr('To-do')), icon: const Icon(Iconsax.task_square, size: 18)),
@@ -266,7 +285,7 @@ class _NoteEditorState extends ConsumerState<_NoteEditor> {
         showSelectedIcon: false,
         onSelectionChanged: (s) => setState(() => _todo = s.first),
       ),
-      const SizedBox(height: 14),
+      if (widget.fixedTodo == null) const SizedBox(height: 14),
       TextField(controller: _title, autofocus: widget.note == null, textCapitalization: TextCapitalization.sentences, decoration: InputDecoration(labelText: '${tr('Title')} *')),
       const SizedBox(height: 12),
       TextField(controller: _body, minLines: 3, maxLines: 8, textCapitalization: TextCapitalization.sentences, decoration: InputDecoration(labelText: tr('Details'))),

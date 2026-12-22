@@ -96,7 +96,7 @@ describe('driver workspace role matrix', () => {
     const { result } = renderHook(() => useNavigationExperience());
     const workspace = result.current.filteredNav.find((entry) => entry.group === 'My Workspace');
     const paths = workspace.children.flatMap((section) => section.items.map((item) => item.path));
-    expect(paths).toEqual(['/', '/my-desk', '/fleet/driver/trip-history', '/report', '/issues/my', '/assets', '/requests', '/notes']);
+    expect(paths).toEqual(['/', '/my-desk', '/doc-centre/tasks', '/fleet/driver/trip-history', '/report', '/issues/my', '/assets', '/requests', '/notes']);
     for (const path of [...paths, '/chat', '/notifications', '/settings']) {
       expect(pathBlockedByModulePolicy({ path, user, moduleVisibility: {} })).toBe(false);
     }
@@ -196,27 +196,42 @@ describe('governance pages under Settings', () => {
 describe('E-Office module', () => {
   const group = (nav) => nav.find((entry) => entry.group === 'E-Office');
   const groupPaths = (nav) => group(nav).children.flatMap((section) => section.items.map((item) => item.path));
+  const allPaths = (nav) => group(nav).children.flatMap((section) => section.items.flatMap((item) => [item.path, ...(item.inside || []).map((child) => child.path)]));
 
   it('is its own group for every role (everyone may be asked to sign); admin pages only for Super Admin and HR Manager', () => {
     for (const role of ['DRIVER', 'TRANSPORT_COORDINATOR', 'WORKSHOP_MANAGER', 'FINANCE_OFFICER']) {
       user.role = role;
       const { result } = renderHook(() => useNavigationExperience());
-      expect(groupPaths(result.current.filteredNav), role).toEqual(['/doc-centre/workspace', ...(role === 'WORKSHOP_MANAGER' ? ['/doc-centre/executive'] : []), '/doc-centre/action-centre', '/doc-centre/notices', '/doc-centre/notices/manage', '/doc-centre/meetings', '/doc-centre', '/doc-centre/signature', '/doc-centre/compose', '/doc-centre/templates', '/doc-centre/tasks', '/doc-centre/team-tasks', '/doc-centre/appointments', '/doc-centre/calendar', '/doc-centre/availability', '/doc-centre/service-requests', ...(role === 'FINANCE_OFFICER' ? ['/doc-centre/service-desk'] : []), '/doc-centre/resources?kind=MEETING_ROOM', '/doc-centre/resources', '/doc-centre/reservations', '/doc-centre/knowledge', '/doc-centre/knowledge?category=POLICY', '/doc-centre/knowledge?category=SOP', '/doc-centre/knowledge?category=HANDBOOK', '/doc-centre/knowledge?category=FORM', ...(role === 'WORKSHOP_MANAGER' ? ['/doc-centre/knowledge/manage'] : []), '/doc-centre/visitors', '/doc-centre/out-of-office', '/doc-centre/correspondence', '/doc-centre/correspondence?direction=INCOMING', '/doc-centre/correspondence?direction=OUTGOING', '/doc-centre/archive', '/doc-centre/search']);
+      expect(groupPaths(result.current.filteredNav), role).toEqual([...(role === 'WORKSHOP_MANAGER' ? ['/doc-centre/executive'] : []), '/doc-centre/action-centre', '/doc-centre', '/doc-centre/compose', '/doc-centre/team-tasks', '/doc-centre/appointments', '/doc-centre/meetings', '/doc-centre/notices', '/doc-centre/service-requests', ...(role === 'FINANCE_OFFICER' ? ['/doc-centre/service-desk'] : []), '/doc-centre/resources', '/doc-centre/knowledge', '/doc-centre/visitors', '/doc-centre/out-of-office', '/doc-centre/correspondence', '/doc-centre/archive', '/doc-centre/search']);
+      // Related pages sit inside their row.
+      expect(allPaths(result.current.filteredNav), role).toEqual(expect.arrayContaining(['/doc-centre/signature', '/doc-centre/templates', '/doc-centre/team-tasks', '/doc-centre/calendar', '/doc-centre/notices/manage', '/doc-centre/reservations', '/doc-centre/knowledge?category=POLICY', '/doc-centre/correspondence?direction=INCOMING']));
+      expect(allPaths(result.current.filteredNav).includes('/doc-centre/knowledge/manage'), role).toBe(role === 'WORKSHOP_MANAGER');
     }
     user.role = 'HR_MANAGER';
     const { result } = renderHook(() => useNavigationExperience());
-    expect(groupPaths(result.current.filteredNav)).toEqual(expect.arrayContaining(['/doc-centre/stamps', '/doc-centre/letterheads', '/doc-centre/resource-settings', '/doc-centre/knowledge/manage', '/doc-centre/executive', '/doc-centre/settings', '/doc-centre/settings?tab=escalation', '/doc-centre/audit']));
+    expect(allPaths(result.current.filteredNav)).toEqual(expect.arrayContaining(['/doc-centre/stamps', '/doc-centre/letterheads', '/doc-centre/resource-settings', '/doc-centre/knowledge/manage', '/doc-centre/executive', '/doc-centre/settings', '/doc-centre/settings?tab=escalation', '/doc-centre/audit']));
+  });
+
+  it('has one My Work and one My To-Do, both under My Workspace', () => {
+    user.role = 'FINANCE_OFFICER';
+    const { result } = renderHook(() => useNavigationExperience());
+    const mine = result.current.filteredNav.find((entry) => entry.group === 'My Workspace').children.flatMap((section) => section.items.map((item) => item.label));
+    const office = allPaths(result.current.filteredNav);
+    expect(mine.filter((l) => l === 'My Work')).toHaveLength(1);
+    expect(mine.filter((l) => l === 'My To-Do')).toHaveLength(1);
+    expect(office).not.toContain('/doc-centre/tasks');
+    expect(office).not.toContain('/doc-centre/workspace');
   });
 
   it('leaves out parts the company switched off in E-Office Settings', () => {
     user.role = 'HR_MANAGER';
     officeSwitches.value = { visitors: false, tasks: false, resources: false };
     const { result } = renderHook(() => useNavigationExperience());
-    const paths = groupPaths(result.current.filteredNav);
+    const paths = allPaths(result.current.filteredNav);
     officeSwitches.value = null;
     expect(paths).not.toEqual(expect.arrayContaining(['/doc-centre/visitors']));
     for (const p of ['/doc-centre/visitors', '/doc-centre/tasks', '/doc-centre/team-tasks', '/doc-centre/reservations', '/doc-centre/resource-settings']) expect(paths).not.toContain(p);
-    expect(paths).toEqual(expect.arrayContaining(['/doc-centre/workspace', '/doc-centre/knowledge', '/doc-centre/out-of-office']));
+    expect(paths).toEqual(expect.arrayContaining(['/doc-centre/action-centre', '/doc-centre/knowledge', '/doc-centre/out-of-office']));
   });
 
   it('disappears, and its pages are closed, when the module is switched off', () => {

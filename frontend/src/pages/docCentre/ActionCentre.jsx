@@ -30,6 +30,7 @@ export const CATEGORY = {
   RESOURCE: { label: 'Bookings', color: 'primary' },
   REVIEW: { label: 'Document reviews', color: 'warning' },
   VISITOR: { label: 'Visitors', color: 'error' },
+  OPERATIONS: { label: 'Operations', color: 'warning' },
 };
 const KINDS = { ACTION: 'Needs action', INFO: 'For information' };
 

@@ -417,4 +417,13 @@ const docCentreSw = <String, String>{
   'Meetings and minutes': 'Vikao na kumbukumbu',
   'Tasks': 'Kazi',
   'Policies and SOPs': 'Sera na taratibu',
+  'Operations': 'Operesheni',
+  'My Work': 'Kazi Zangu',
+  'My own': 'Zangu mwenyewe',
+  'Office day': 'Siku ya ofisini',
+  'New to-do': 'Kazi mpya ya kufanya',
+  'Edit to-do': 'Hariri kazi ya kufanya',
+  'No to-dos of your own': 'Huna kazi zako mwenyewe',
+  'Add one with New to-do; tick it when it is done.': 'Ongeza kwa Kazi mpya ya kufanya; iweke alama ikikamilika.',
+  'Your notes and reminders': 'Maelezo na vikumbusho vyako',
 };

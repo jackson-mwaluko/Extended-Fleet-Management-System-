@@ -4,7 +4,8 @@
  * comment; tick an own to-do to finish it.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import TeamIcon from '@mui/icons-material/GroupsOutlined';
 import {
   Alert, Box, Checkbox, CircularProgress, Grid, IconButton, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
@@ -23,6 +24,7 @@ const PAGE = 25;
 const STATUS_FILTER = { OPEN: 'Open', OVERDUE: 'Overdue', DONE: 'Done', CANCELLED: 'Cancelled', '': 'All' };
 
 export default function MyTodo() {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') || 'tasks';
   const openId = params.get('open');
@@ -62,7 +64,8 @@ export default function MyTodo() {
 
   return (
     <Stack spacing={2.5}>
-      <PageHero icon={TodoIcon} title="My To-Do" subtitle="Tasks given to you and your own to-dos, in one list." art="document" />
+      <PageHero icon={TodoIcon} title="My To-Do" subtitle="Tasks given to you and your own to-dos, in one list." art="document"
+        actions={<ActionButton startIcon={<TeamIcon />} onClick={() => navigate('/doc-centre/team-tasks')}>Team tasks</ActionButton>} />
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       <Grid container spacing={2}>
         <Grid item xs={12} sm={4}><StatCard icon={OpenIcon} label="Open tasks" value={counts.open ?? '—'} onClick={() => { setTab('tasks'); setStatus('OPEN'); setPage(1); }} /></Grid>

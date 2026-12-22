@@ -735,7 +735,7 @@ void main() {
     await _expectText(tester, 'Needs a refuel plan');
     await _pump(tester, const NotesScreen(), [
       notesProvider.overrideWith((ref) async => [
-            {'id': 'n1', 'type': 'TODO', 'title': 'Call border agent', 'body': 'About T 123 ABC', 'isPinned': true, 'reminderAt': _ago(1)},
+            {'id': 'n1', 'type': 'NOTE', 'title': 'Call border agent', 'body': 'About T 123 ABC', 'isPinned': true, 'reminderAt': _ago(1)},
             {'id': 'n2', 'type': 'NOTE', 'title': 'Tyre supplier', 'isDone': true},
           ]),
     ]);

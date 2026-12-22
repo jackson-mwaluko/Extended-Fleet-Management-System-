@@ -13,9 +13,13 @@ import 'sync_status.dart';
 import '../fuel/fuel_boards.dart';
 import '../approvals/chain_widgets.dart';
 import '../docs/doc_centre.dart';
+import '../docs/e_office.dart';
+import '../docs/e_office_workspace.dart';
+import '../../core/session.dart';
 
-/// Personal operational desk (GET /operations/desk): what needs me, what is
-/// overdue, what is coming next. Works for every staff role.
+/// My Work (GET /operations/desk): one list of what needs me — operations and,
+/// with E-Office on, office work (signing, tasks, approvals) — what is overdue
+/// and what is coming next. Works for every staff role.
 class DeskTab extends ConsumerWidget {
   const DeskTab({super.key, this.title});
   final String? title;
@@ -23,6 +27,7 @@ class DeskTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tr = ref.watch(trProvider);
+    final officeOn = ref.watch(sessionProvider).documentsOn;
     return Scaffold(
       body: AsyncBody<Json>(
         immersive: true,
@@ -47,7 +52,7 @@ class DeskTab extends ConsumerWidget {
           ));
           return AuroraListView(children: [
             GreetingHero(
-              page: title ?? tr('My Desk'),
+              page: title ?? tr('My Work'),
               actions: const [FuelHeroAction(), AlertsBell(onHero: true)],
               stat: waiting,
               statLabel: waiting == 0 ? tr('All clear for now') : tr('need your action'),
@@ -61,8 +66,24 @@ class DeskTab extends ConsumerWidget {
             ]),
             // Someone named on an expense approval chain approves from here.
             const Padding(padding: EdgeInsets.only(top: 12), child: PendingApprovalsCard(hideWhenEmpty: true)),
-            // Documents waiting for my signature, or circulated to me (E-Office module).
-            const Padding(padding: EdgeInsets.only(top: 12), child: DocCentreCard(hideWhenEmpty: true)),
+            // Office work is already in the lists below; these open the full views.
+            if (officeOn)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(children: [
+                  Expanded(child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TasksScreen())),
+                    icon: const Icon(Iconsax.task_square, size: 18),
+                    label: Text(tr('My To-Do')),
+                  )),
+                  const SizedBox(width: 10),
+                  Expanded(child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OfficeWorkspaceScreen())),
+                    icon: const Icon(Iconsax.briefcase, size: 18),
+                    label: Text(tr('Office day')),
+                  )),
+                ]),
+              ),
             if (needs.isEmpty && overdue.isEmpty && next.isEmpty && blocked.isEmpty)
               EmptyView(title: tr('All clear'), subtitle: tr('Nothing needs you right now.'), icon: Iconsax.like_1).animateIn(4),
             for (final (label, rows) in [(tr('Overdue'), overdue), (tr('Needs action'), needs), (tr('Blocked by my team'), blocked), (tr('Coming next'), next)])
@@ -96,6 +117,12 @@ class DeskItemCard extends ConsumerWidget {
       iconColor: color,
       title: item.str('title') ?? '—',
       subtitle: item.str('detail'),
+      // Office items (tasks, signing, approvals) open their E-Office screen.
+      onTap: (item.str('link') ?? '').startsWith('/doc-centre')
+          ? () {
+              if (!openOfficeLink(context, Uri.parse(item.str('link')!), ref.read(sessionProvider))) showMessage(context, tr('Open this one on the web.'));
+            }
+          : null,
       trailing: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
         if (item.str('module') != null) Text(tr.code(item.str('module')), style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
         const SizedBox(height: 4),
@@ -119,5 +146,6 @@ IconData _moduleIcon(String? module) => switch ((module ?? '').toUpperCase()) {
       'COMPLIANCE' => Iconsax.document_text,
       'ICT' => Iconsax.cpu_setting,
       'FINANCE' => Iconsax.wallet_money,
+      'OFFICE' => Iconsax.briefcase,
       _ => Iconsax.task_square,
     };

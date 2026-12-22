@@ -18,6 +18,7 @@ import 'doc_centre.dart';
 import 'e_office_workflows.dart';
 import 'e_office_workspace.dart';
 import 'e_office_workplace.dart';
+import '../common/notes_screen.dart';
 
 /// E-Office on the phone, beyond signing: tasks (My To-Do, and Team Tasks for
 /// managers), Book Appointment (colleagues' free times, requests to answer),
@@ -107,8 +108,6 @@ class OfficeShortcuts extends ConsumerWidget {
         ]),
         const SizedBox(height: 8),
         Row(children: [
-          tile(Iconsax.home_2, Accents.amber, tr('My Workspace'), null, const OfficeWorkspaceScreen()),
-          const SizedBox(width: 8),
           tile(Iconsax.notification_bing, Accents.green, tr('Notices'), c?.notices, const NoticesScreen()),
           const SizedBox(width: 8),
           tile(Iconsax.people, Accents.violet, tr('Meetings'), c?.meetings, const MeetingsScreen()),
@@ -151,10 +150,17 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   Widget build(BuildContext context) {
     final tr = ref.watch(trProvider);
     final canAssign = ref.watch(taskOptionsProvider).value?['canAssign'] == true;
-    final value = ref.watch(taskListProvider(box));
+    final own = box == 'own';
+    final value = own ? null : ref.watch(taskListProvider(box));
     return Scaffold(
       appBar: AppBar(title: Text(tr(box == 'team' ? 'Team Tasks' : 'My To-Do'))),
-      floatingActionButton: canAssign
+      floatingActionButton: own
+          ? FloatingActionButton.extended(
+              onPressed: () => openNoteEditor(context, ref, null, todo: true),
+              icon: const Icon(Iconsax.add),
+              label: Text(tr('New to-do')),
+            )
+          : canAssign
           ? FloatingActionButton.extended(
               onPressed: () async {
                 final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const AssignTaskScreen()));
@@ -165,18 +171,17 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             )
           : null,
       body: Column(children: [
-        if (canAssign)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: ChoicePills<String>(
-              options: const ['mine', 'team'], value: box,
-              label: (b) => tr(b == 'mine' ? 'Given to me' : 'My team'),
-              onChanged: (b) => setState(() => box = b),
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: ChoicePills<String>(
+            options: ['mine', 'own', if (canAssign) 'team'], value: box,
+            label: (b) => tr(switch (b) { 'mine' => 'Given to me', 'own' => 'My own', _ => 'My team' }),
+            onChanged: (b) => setState(() => box = b),
           ),
+        ),
         Expanded(
-          child: AsyncBody<Json>(
-            value: value,
+          child: own ? const OwnTodoList() : AsyncBody<Json>(
+            value: value!,
             onRefresh: () async => ref.invalidate(taskListProvider(box)),
             builder: (data) {
               final rows = data.list('rows').where((t) => box == 'mine' || t.str('status') != 'CANCELLED').toList();
@@ -199,6 +204,40 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           ),
         ),
       ]),
+    );
+  }
+}
+
+/// Your own to-dos (notes of type TODO): the same list as the web's
+/// "My own" tab, so there is one to-do list.
+class OwnTodoList extends ConsumerWidget {
+  const OwnTodoList({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tr = ref.watch(trProvider);
+    return AsyncBody<List<Json>>(
+      value: ref.watch(notesProvider),
+      onRefresh: () => ref.refresh(notesProvider.future).then((_) {}),
+      builder: (notes) {
+        final todos = notes.where((n) => n.str('type') == 'TODO').toList()
+          ..sort((a, b) => (a.flag('isDone') ? 1 : 0).compareTo(b.flag('isDone') ? 1 : 0));
+        if (todos.isEmpty) {
+          return ListView(children: [
+            EmptyView(title: tr('No to-dos of your own'), subtitle: tr('Add one with New to-do; tick it when it is done.'), icon: Iconsax.task_square),
+          ]);
+        }
+        return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+          itemCount: todos.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
+          itemBuilder: (_, i) => NoteCard(
+            note: todos[i],
+            onToggle: () => toggleNoteDone(context, ref, todos[i]),
+            onTap: () => openNoteEditor(context, ref, todos[i], todo: true),
+          ),
+        );
+      },
     );
   }
 }

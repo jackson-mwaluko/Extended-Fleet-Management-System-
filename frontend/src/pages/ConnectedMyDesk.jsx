@@ -28,6 +28,7 @@ import DnsIcon from '@mui/icons-material/DnsOutlined';
 import GroupsIcon from '@mui/icons-material/GroupsOutlined';
 import PaymentsIcon from '@mui/icons-material/PaymentsOutlined';
 import InfoIcon from '@mui/icons-material/InfoOutlined';
+import OfficeIcon from '@mui/icons-material/HistoryEduOutlined';
 import CelebrationIcon from '@mui/icons-material/CelebrationOutlined';
 import { api } from '../api/client.js';
 import { Deck } from '../components/dashboard/commandUi.jsx';
@@ -50,7 +51,7 @@ const GREEN = '#16a34a';
 /** Each module's icon and colour: what it is, whatever the brand colour. */
 const MODULE_LOOK = {
   FLEET: [LocalShippingIcon, '#2563eb'], WORKSHOP: [BuildIcon, '#f97316'], COMPLIANCE: [VerifiedUserIcon, '#7c3aed'],
-  SHEQ: [HealthAndSafetyIcon, '#059669'], ICT: [DnsIcon, '#0891b2'], HR: [GroupsIcon, '#db2777'], TREASURY: [PaymentsIcon, '#ca8a04'], MS: [InfoIcon, '#64748b'],
+  SHEQ: [HealthAndSafetyIcon, '#059669'], ICT: [DnsIcon, '#0891b2'], HR: [GroupsIcon, '#db2777'], TREASURY: [PaymentsIcon, '#ca8a04'], OFFICE: [OfficeIcon, '#4f46e5'], MS: [InfoIcon, '#64748b'],
 };
 /** Severity colour for the card's stripe and pill. Exported for the tests. */
 export const severityColor = (v) => (v === 'CRITICAL' ? RED : v === 'ACTION_REQUIRED' || v === 'HIGH' ? AMBER : v === 'INFO' ? '#64748b' : '#3b82f6');

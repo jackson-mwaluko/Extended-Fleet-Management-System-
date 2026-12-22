@@ -20,6 +20,10 @@ import { api, downloadFile } from '../api/client.js';
 import { AppDateTimePicker } from '../components/common/DatePickers.jsx';
 import { AttachmentThumb, AttachmentLightbox, isPreviewable } from '../components/common/AttachmentPreview.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext.jsx';
+import { isModuleEnabled } from '../utils/moduleAccess.js';
+import { officeOn, useOfficeFeatures } from '../utils/officeFeatures.js';
 import { pageSx } from './fleet/_ui.jsx';
 import { Deck, Hero, StatusPill } from '../components/dashboard/commandUi.jsx';
 
@@ -68,7 +72,14 @@ function relativeReminder(iso) {
 
 export default function MyNotes() {
   const { toast } = useToast();
-  const [items, setItems] = useState([]);
+  const navigate = useNavigate();
+  const { moduleVisibility } = useAuth();
+  // With E-Office tasks on, to-dos live in one list (My To-Do); this page keeps notes.
+  const documentsOn = isModuleEnabled(moduleVisibility, 'documents');
+  const officeFeatures = useOfficeFeatures(documentsOn);
+  const notesOnly = documentsOn && officeOn(officeFeatures, 'tasks');
+  const [allItems, setItems] = useState([]);
+  const items = notesOnly ? allItems.filter((n) => n.type !== 'TODO') : allItems;
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('ALL'); // ALL | NOTE | TODO
   const [search, setSearch] = useState('');
@@ -188,14 +199,16 @@ export default function MyNotes() {
         compact
         kicker="Workspace"
         title="My Notes"
-        lede="A private space just for you — jot down notes or to-dos and set a reminder for a specific date and time."
+        lede={notesOnly ? 'A private space just for you — jot down notes and set a reminder for a specific date and time. Your to-dos are in My To-Do.' : 'A private space just for you — jot down notes or to-dos and set a reminder for a specific date and time.'}
         status={!loading && <StatusPill label="Ready" tone="info" />}
         refreshing={loading}
         onRefresh={load}
         refreshLabel="Refresh notes"
         actions={(
           <Stack direction="row" spacing={1}>
-            <Button size="small" variant="outlined" startIcon={<ChecklistIcon />} onClick={() => openCreate('TODO')} sx={pill}>New To-do</Button>
+            {notesOnly
+              ? <Button size="small" variant="outlined" startIcon={<ChecklistIcon />} onClick={() => navigate('/doc-centre/tasks?tab=own')} sx={pill}>My To-Do</Button>
+              : <Button size="small" variant="outlined" startIcon={<ChecklistIcon />} onClick={() => openCreate('TODO')} sx={pill}>New To-do</Button>}
             <Button size="small" variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => openCreate('NOTE')} sx={pill}>New Note</Button>
           </Stack>
         )}
@@ -204,11 +217,11 @@ export default function MyNotes() {
       <Card sx={{ mb: 2.5, overflow: 'hidden' }}>
         <CardContent sx={{ py: '10px !important', '&:last-child': { pb: '10px !important' } }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">
-            <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ minHeight: 0 }}>
+            {notesOnly ? <Box /> : <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ minHeight: 0 }}>
               <Tab value="ALL" sx={{ minHeight: 0 }} label={<TabCount label="All" count={items.length} active={tab === 'ALL'} />} />
               <Tab value="NOTE" sx={{ minHeight: 0 }} label={<TabCount label="Notes" count={items.filter((n) => n.type === 'NOTE').length} active={tab === 'NOTE'} />} />
               <Tab value="TODO" sx={{ minHeight: 0 }} label={<TabCount label="To-dos" count={items.filter((n) => n.type === 'TODO').length} active={tab === 'TODO'} />} />
-            </Tabs>
+            </Tabs>}
             <TextField size="small" placeholder="Search notes and to-dos…" value={search} onChange={(e) => setSearch(e.target.value)}
               sx={{ minWidth: { sm: 240 } }}
               InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
@@ -232,7 +245,7 @@ export default function MyNotes() {
               {search || tab !== 'ALL' ? 'Try a different search or switch tabs.' : 'Create a note or a to-do — add a reminder if you want a nudge later.'}
             </Typography>
             <Stack direction="row" spacing={1.25} justifyContent="center" sx={{ mt: 2.5 }}>
-              <Button variant="outlined" startIcon={<ChecklistIcon />} onClick={() => openCreate('TODO')}>New To-do</Button>
+              {!notesOnly && <Button variant="outlined" startIcon={<ChecklistIcon />} onClick={() => openCreate('TODO')}>New To-do</Button>}
               <Button variant="contained" startIcon={<AddIcon />} onClick={() => openCreate('NOTE')}>New Note</Button>
             </Stack>
           </CardContent>
