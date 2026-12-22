@@ -83,7 +83,7 @@ export const resetAttempts = () => attempts.clear();
 
 /**
  * Checks a PIN or the app password (with the wrong-answer lock) and throws when
- * it is not right. Also used to confirm a signature in the Document Centre.
+ * it is not right. Also used to confirm a signature in E-Office.
  */
 export async function confirmIdentity(userId, { pin, password }) {
   guardAttempts(userId);

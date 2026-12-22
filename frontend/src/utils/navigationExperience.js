@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useFleetFeatures } from './fleetFeatures.js';
+import { useOfficeFeatures } from './officeFeatures.js';
 import { NAV } from '../components/layout/navConfig.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { usePermissions } from './permissions.js';
@@ -51,6 +52,8 @@ export function useNavigationExperience() {
   const payrollPerms = payrollLoading ? null : payrollGrants;
   // Switches like the Compliance review stage: an item tied to one shows only while it is on.
   const features = useFleetFeatures(Boolean(user));
+  // E-Office parts a company switched off in E-Office Settings.
+  const officeFeatures = useOfficeFeatures(Boolean(user) && isModuleEnabled(moduleVisibility, 'documents'));
 
   return useMemo(() => {
     const isStaff = ['ICT_TECHNICIAN', 'ICT_ADMIN'].includes(user?.role)
@@ -72,6 +75,7 @@ export function useNavigationExperience() {
       && (!it.hideForStaff || !isStaff)
       && (!it.hideForRoles || !it.hideForRoles.includes(user?.role))
       && (!it.feature || features?.[it.feature] !== false)
+      && (!it.officeFeature || officeFeatures?.[it.officeFeature] !== false)
       && canOpenNavItem(it, { user, can, canAny, canFleet, payrollPerms });
 
     // A row can belong to a module its group does not (Governance rows under Settings).
@@ -89,7 +93,7 @@ export function useNavigationExperience() {
     };
 
     const filteredNav = NAV.map((entry) => {
-      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance', 'Fleet and Transport', 'Fuel', 'Document Centre', 'Settings'].includes(entry.group)) return null;
+      if (isTransportCoordinator && entry.group && !['My Workspace', 'Workshop and Maintenance', 'Fleet and Transport', 'Fuel', 'E-Office', 'Settings'].includes(entry.group)) return null;
       // Drivers work from their own workspace (and the mobile app), not the Fleet or Fuel desks.
       if (user?.role === 'DRIVER' && ['Fleet and Transport', 'Fuel'].includes(entry.group)) return null;
       if (!entryEnabled(entry)) return null;
@@ -144,7 +148,7 @@ export function useNavigationExperience() {
       isSuperAdmin,
       isStaff,
     };
-  }, [user, moduleVisibility, can, canAny, canFleet, fleetPermLoading, features, payrollPerms]);
+  }, [user, moduleVisibility, can, canAny, canFleet, fleetPermLoading, features, officeFeatures, payrollPerms]);
 }
 
 export default useNavigationExperience;

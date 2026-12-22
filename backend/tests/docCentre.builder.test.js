@@ -47,6 +47,10 @@ beforeEach(() => {
       create: vi.fn(async ({ data }) => { const d = { id: `cd${docs.length + 1}`, status: 'DRAFT', ...data }; docs.push(d); return d; }),
       update: vi.fn(async ({ where, data }) => Object.assign(docs.find((d) => d.id === where.id), data)),
     },
+    composedSnapshot: { findFirst: vi.fn(async () => null), create: vi.fn(async ({ data }) => ({ id: 's1', ...data })), deleteMany: vi.fn(async () => ({ count: 0 })) },
+    composedReview: { findMany: vi.fn(async () => []) },
+    composedComment: { count: vi.fn(async () => 0) },
+    signDelegation: { findMany: vi.fn(async () => []) },
   });
 });
 

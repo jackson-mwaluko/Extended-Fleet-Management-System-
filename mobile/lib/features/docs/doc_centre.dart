@@ -14,11 +14,13 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/ui.dart';
+import 'e_office.dart';
 
-/// Document Centre on the phone: documents waiting for my signature or
+/// E-Office on the phone: documents waiting for my signature or
 /// stamp, sign / stamp / return / reject with my PIN or app password, open
-/// the PDF, and draw my signature. Sending documents and placing boxes is
-/// done on the web (it needs a bigger screen).
+/// the PDF, and draw my signature. Tasks, appointments and sending a document
+/// for signing (boxes laid out by the server) are in e_office.dart; placing
+/// boxes exactly is done on the web.
 
 const docBoxes = ['awaiting', 'circulated', 'submitted', 'completed'];
 const docBoxLabels = {'awaiting': 'Needs me', 'circulated': 'Circulated to me', 'submitted': 'Sent by me', 'completed': 'Completed'};
@@ -29,11 +31,11 @@ bool docSigns(String? a) => a == 'SIGN' || a == 'SIGN_AND_STAMP';
 bool docStamps(String? a) => a == 'STAMP' || a == 'SIGN_AND_STAMP';
 
 extension DocCentreAccess on Session {
-  /// The Document Centre module is switched on for the company (Settings).
+  /// E-Office module is switched on for the company (Settings).
   bool get documentsOn => moduleOn('documents');
 }
 
-/// What is waiting for me in the Document Centre: to sign or stamp, and circulated to me.
+/// What is waiting for me in E-Office: to sign or stamp, and circulated to me.
 final docCountsProvider = FutureProvider.autoDispose<({int sign, int stamp, int circulated})>((ref) async {
   ref.watch(actingCompanyProvider);
   final api = ref.watch(apiProvider);
@@ -45,7 +47,7 @@ final docCountsProvider = FutureProvider.autoDispose<({int sign, int stamp, int 
   return (sign: (dash.number('awaiting') ?? 0).toInt(), stamp: (dash.number('stamping') ?? 0).toInt(), circulated: circulated);
 });
 
-/// The way into the Document Centre from a home or Me tab; nothing when the module is off.
+/// The way into E-Office from a home or Me tab; nothing when the module is off.
 /// hideWhenEmpty: only when something is waiting (for busy home screens).
 class DocCentreCard extends ConsumerWidget {
   const DocCentreCard({super.key, this.hideWhenEmpty = false});
@@ -68,7 +70,7 @@ class DocCentreCard extends ConsumerWidget {
       child: TileCard(
         icon: Iconsax.edit_2,
         iconColor: Accents.blue,
-        title: tr('Document Centre'),
+        title: tr('E-Office'),
         subtitle: parts.isEmpty ? tr('Nothing waiting for you') : parts.join(' · '),
         trailing: waiting > 0 ? Tag('$waiting', color: Accents.amber) : const Icon(Iconsax.arrow_right_3, size: 18),
         onTap: () async {
@@ -80,7 +82,7 @@ class DocCentreCard extends ConsumerWidget {
   }
 }
 
-/// A Document Centre status as people say it (pure).
+/// A E-Office status as people say it (pure).
 String docStatusLabel(String? s) => const {
       'DRAFT': 'Draft',
       'AWAITING_SIGNATURE': 'Awaiting signature',
@@ -127,7 +129,7 @@ class _DocCentreScreenState extends ConsumerState<DocCentreScreen> {
     final value = ref.watch(docListProvider(box == 'circulated' ? 'awaiting' : box));
     final options = ref.watch(docOptionsProvider).value;
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Document Centre')), actions: [
+      appBar: AppBar(title: Text(tr('E-Office')), actions: [
         IconButton(
           tooltip: tr('My signature'),
           icon: const Icon(Iconsax.edit_2),
@@ -135,6 +137,7 @@ class _DocCentreScreenState extends ConsumerState<DocCentreScreen> {
         ),
       ]),
       body: Column(children: [
+        const OfficeShortcuts(),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
           child: ChoicePills<String>(options: docBoxes, value: box, label: (b) => tr(docBoxLabels[b]!), onChanged: (b) => setState(() => box = b)),

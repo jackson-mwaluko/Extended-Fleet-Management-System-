@@ -114,25 +114,25 @@ void main() {
 
   testWidgets('the Document Centre card shows what waits, and is gone when the module is off', (tester) async {
     await _pump(tester, const Scaffold(body: DocCentreCard()));
-    expect(find.text('Document Centre'), findsOneWidget);
+    expect(find.text('E-Office'), findsOneWidget);
     expect(find.text('2 to sign · 1 circulated to you'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
 
     await _pump(tester, const Scaffold(body: DocCentreCard()), documentsOn: false);
-    expect(find.text('Document Centre'), findsNothing);
+    expect(find.text('E-Office'), findsNothing);
   });
 
   testWidgets('switching the module off in Settings reaches an open app when it comes back to the front', (tester) async {
     final api = await _pump(tester, const Scaffold(body: DocCentreCard()));
     final session = ProviderScope.containerOf(tester.element(find.byType(DocCentreCard))).read(sessionProvider);
     session.status = SessionStatus.signedIn;
-    expect(find.text('Document Centre'), findsOneWidget);
+    expect(find.text('E-Office'), findsOneWidget);
 
     api.documentsOnServer = false;
     await tester.runAsync(() => session.refreshMe());
     await _settle(tester);
     expect(api.meReads, 1);
-    expect(find.text('Document Centre'), findsNothing);
+    expect(find.text('E-Office'), findsNothing);
 
     // Not again within 30 seconds; and offline it keeps what it had.
     await tester.runAsync(() => session.refreshMe());
@@ -144,7 +144,7 @@ void main() {
 
   testWidgets('lists what needs me and opens a document', (tester) async {
     await _pump(tester, const DocCentreScreen());
-    expect(find.text('Document Centre'), findsOneWidget);
+    expect(find.text('E-Office'), findsOneWidget);
     expect(find.text('Supply agreement'), findsOneWidget);
     expect(find.text('Sign'), findsWidgets);
     await tester.tap(find.text('Supply agreement'));

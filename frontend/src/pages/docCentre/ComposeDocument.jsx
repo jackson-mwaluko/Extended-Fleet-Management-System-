@@ -3,6 +3,11 @@
  * letterhead (saved and re-drawn as you type), then download PDF / Word or
  * send it for signature: choose who signs as each signatory, and the boxes
  * are placed where the signature blocks are.
+ *
+ * Before signing it can go to reviewers (all must approve; they comment and
+ * may ask for changes). Every few minutes of writing a version is kept, and
+ * an earlier version can be put back. Once sent for signature it is final:
+ * a new revision starts from it with the same reference (-R2, -R3 …).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -15,9 +20,13 @@ import { DocumentHeader, DocumentWorkspace, documentDialogSx } from '../../compo
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import DownloadIcon from '@mui/icons-material/DownloadOutlined';
 import SendIcon from '@mui/icons-material/SendOutlined';
+import ReviewIcon from '@mui/icons-material/RateReviewOutlined';
+import HistoryIcon from '@mui/icons-material/HistoryRounded';
+import { ReviewDialog, ReviewCard, CommentsCard, VersionsDialog, DecideDialog } from '../../components/docCentre/composeReview.jsx';
 import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { PdfPages, PersonPicker, downloadPdf, errorText, pretty } from '../../components/docCentre/docUi.jsx';
+import { AiDraftButton, paragraphsOf, withParagraphs } from '../../components/docCentre/aiDraft.jsx';
 import { BlockEditor, FieldsForm, placeholderGroups } from '../../components/docCentre/BlockEditor.jsx';
 
 const SAVE_AFTER_MS = 1200;
@@ -50,6 +59,10 @@ export default function ComposeDocument() {
   const [saveError, setSaveError] = useState('');
   const [version, setVersion] = useState(0);
   const [sending, setSending] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [deciding, setDeciding] = useState(null);
+  const [versions, setVersions] = useState(false);
+  const [commentsTick, setCommentsTick] = useState(0);
   const dirty = useRef(false);
 
   useEffect(() => {
@@ -62,8 +75,8 @@ export default function ComposeDocument() {
   const save = useCallback(async (d) => {
     setSaving(true); setSaveError('');
     try {
-      const r = await api.patch(`/doc-centre/composed/${id}`, { title: d.title, category: d.category, letterheadId: d.letterheadId || null, values: d.values, blocks: d.blocks, confidential: d.confidential }, { _silent: true });
-      setDoc(r.data.data);
+      const r = await api.patch(`/doc-centre/composed/${id}`, { title: d.title, category: d.category, letterheadId: d.letterheadId || null, values: d.values, blocks: d.blocks, confidential: d.confidential, margin: d.margin }, { _silent: true });
+      setDoc((cur) => ({ ...cur, ...r.data.data }));
       dirty.current = false;
       setVersion((v) => v + 1);
       return true;
@@ -78,11 +91,30 @@ export default function ComposeDocument() {
   }, [draft, save]);
   const change = (patch) => { dirty.current = true; setDraft((d) => ({ ...d, ...patch })); };
   const flush = async () => (dirty.current ? save(draft) : true);
+  const reload = () => api.get(`/doc-centre/composed/${id}`, { _silent: true }).then((r) => { setDoc(r.data.data); setDraft(r.data.data); setVersion((v) => v + 1); }).catch(() => null);
+  const act = async (fn, done) => {
+    try { const r = await fn(); if (r?.data?.data?.reference) { setDoc(r.data.data); setDraft(r.data.data); } else await reload(); setCommentsTick((t) => t + 1); if (done) toast.success(done); return true; }
+    catch (e) { toast.error(errorText(e, 'That did not work.')); return false; }
+  };
+  const images = {
+    upload: async (file) => {
+      const fd = new FormData(); fd.append('image', file);
+      try { const r = await api.post(`/doc-centre/composed/${id}/images`, fd, { _silent: true }); setDoc((d) => ({ ...d, images: [...(d.images || []), r.data.data] })); return r.data.data; }
+      catch (e) { toast.error(errorText(e, 'Could not upload the picture.')); return null; }
+    },
+    urlOf: (key) => `/doc-centre/composed/${id}/images?key=${encodeURIComponent(key)}`,
+  };
 
   if (error) return <Alert severity="warning" action={<Button onClick={() => navigate('/doc-centre/compose')}>Back</Button>}>{error}</Alert>;
   if (!draft) return <Box sx={{ py: 8, textAlign: 'center' }}><CircularProgress /></Box>;
 
-  const locked = doc.status !== 'DRAFT';
+  const me = doc.me || { owner: true, edit: doc.status === 'DRAFT', send: doc.status === 'DRAFT' };
+  const locked = !me.edit;
+  const STATUS_LINE = {
+    IN_REVIEW: 'In review: it cannot change until the reviewers decide (or you take it back).',
+    APPROVED: 'Approved by every reviewer: send it for signature, or reopen it to change it.',
+    SENT: 'Sent for signature: this version is final. Start a new revision to change it.',
+  };
   const groups = placeholderGroups(options, draft.fields);
   const missing = draft.fields.filter((f) => f.required && !draft.values?.[f.key]).map((f) => f.label);
   const slots = signatoriesOf(draft.blocks);
@@ -96,22 +128,30 @@ export default function ComposeDocument() {
         actions={(
           <>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              {me.decide && <Button variant="contained" color="success" disableElevation sx={{ textTransform: 'none', fontWeight: 800 }} onClick={() => setDeciding('approve')}>Approve{me.decideFor ? ` for ${me.decideFor}` : ''}</Button>}
+              {me.decide && <Button variant="outlined" color="warning" sx={{ textTransform: 'none' }} onClick={() => setDeciding('changes')}>Ask for changes</Button>}
+              <Button variant="outlined" startIcon={<HistoryIcon />} sx={{ textTransform: 'none' }} onClick={async () => { await flush(); setVersions(true); }}>Versions</Button>
               <Button variant="outlined" startIcon={<DownloadIcon />} sx={{ textTransform: 'none' }}
                 onClick={async () => { if (await flush()) downloadPdf(`${base}/pdf?download=1`, `${doc.reference.replace(/\//g, '-')}.pdf`).catch(() => toast.error('Download failed')); }}>PDF</Button>
               <Button variant="outlined" startIcon={<DownloadIcon />} sx={{ textTransform: 'none' }}
                 onClick={async () => { if (await flush()) downloadPdf(`${base}/docx`, `${doc.reference.replace(/\//g, '-')}.docx`).catch(() => toast.error('Download failed')); }}>Word</Button>
-              {locked ? (
+              {doc.status === 'SENT' && me.owner && (
                 <Button variant="contained" disableElevation onClick={() => navigate(`/doc-centre/documents/${doc.signDocumentId}`)} sx={{ textTransform: 'none', fontWeight: 800 }}>Open the signing request</Button>
-              ) : (
+              )}
+              {me.submitReview && <Button variant="outlined" startIcon={<ReviewIcon />} sx={{ textTransform: 'none' }} onClick={async () => { if (await flush()) setReviewing(true); }}>Send for review</Button>}
+              {me.withdrawReview && <Button sx={{ textTransform: 'none' }} onClick={() => act(() => api.post(`${base}/review/withdraw`, {}, { _silent: true }), doc.status === 'APPROVED' ? 'Reopened — it will need a new review' : 'Taken back from review')}>{doc.status === 'APPROVED' ? 'Reopen to change' : 'Take back from review'}</Button>}
+              {me.send && (
                 <Button variant="contained" disableElevation startIcon={<SendIcon />} disabled={!slots.length} onClick={async () => { if (await flush()) setSending(true); }} sx={{ textTransform: 'none', fontWeight: 800 }}>Send for signature</Button>
               )}
-              {locked && <Button sx={{ textTransform: 'none' }} onClick={async () => { const r = await api.post(`${base}/copy`, {}, { _silent: true }); navigate(`/doc-centre/compose/${r.data.data.id}`); }}>Make a copy</Button>}
+              {me.revise && <Button sx={{ textTransform: 'none' }} onClick={async () => { try { const r = await api.post(`${base}/revision`, {}, { _silent: true }); toast.success(`Revision ${r.data.data.revision} started`); navigate(`/doc-centre/compose/${r.data.data.id}`); } catch (e) { toast.error(errorText(e, 'Could not start a revision.')); } }}>New revision</Button>}
+              {doc.status === 'SENT' && me.owner && <Button sx={{ textTransform: 'none' }} onClick={async () => { const r = await api.post(`${base}/copy`, {}, { _silent: true }); navigate(`/doc-centre/compose/${r.data.data.id}`); }}>Make a copy</Button>}
             </Stack>
           </>
         )}>
-        <Typography variant="caption" color={saveError ? 'error' : 'text.secondary'}>{saveError || (saving ? 'Saving…' : locked ? 'Sent for signature: this copy can no longer change.' : 'Saved')}</Typography>
+        <Typography variant="caption" color={saveError ? 'error' : 'text.secondary'}>{saveError || (saving ? 'Saving…' : STATUS_LINE[doc.status] || (me.owner ? `Saved${doc.revision > 1 ? ` · revision ${doc.revision}` : ''}` : `Written by ${doc.author || 'a colleague'}: you are reviewing it.`))}</Typography>
       </DocumentHeader>
-      {!slots.length && !locked && <Alert severity="info">To send this for signature, add a signature block (Edit the wording → Add below → Signature block).</Alert>}
+      {!slots.length && me.edit && <Alert severity="info">To send this for signature, add a signature block (Edit the wording → Add below → Signature block).</Alert>}
+      {me.owner && doc.status === 'DRAFT' && doc.reviewRound > 0 && <Alert severity="warning">The reviewers asked for changes. Make them, then send it for review again.</Alert>}
 
       <Grid container spacing={2}>
         <Grid item xs={12} md={5}>
@@ -127,6 +167,9 @@ export default function ComposeDocument() {
                     <TextField select fullWidth size="small" label="Letterhead" value={draft.letterheadId || ''} disabled={locked} onChange={(e) => change({ letterheadId: e.target.value })}>
                       <MenuItem value="">Company default</MenuItem>
                       {letterheads.filter((l) => l.companyId === draft.companyId && l.isActive).map((l) => <MenuItem key={l.id} value={l.id}>{l.name}{l.isDefault ? ' (default)' : ''}</MenuItem>)}
+                    </TextField>
+                    <TextField select size="small" label="Margins" value={draft.margin || 'NORMAL'} disabled={locked} onChange={(e) => change({ margin: e.target.value })} sx={{ minWidth: 120 }}>
+                      <MenuItem value="NARROW">Narrow</MenuItem><MenuItem value="NORMAL">Normal</MenuItem><MenuItem value="WIDE">Wide</MenuItem>
                     </TextField>
                   </Stack>
                   <FormControlLabel control={<Checkbox size="small" checked={!!draft.confidential} disabled={locked} onChange={(e) => change({ confidential: e.target.checked })} />} label={<Typography variant="body2">Confidential when sent for signature</Typography>} />
@@ -144,10 +187,19 @@ export default function ComposeDocument() {
             <Accordion variant="outlined" disableGutters sx={{ borderRadius: 3, '&:before': { display: 'none' } }} defaultExpanded={!draft.fields.length}>
               <AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography fontWeight={900}>Edit the wording</Typography></AccordionSummary>
               <AccordionDetails>
-                {locked ? <Typography variant="body2" color="text.secondary">Make a copy to change the wording.</Typography>
-                  : <BlockEditor blocks={draft.blocks} onChange={(blocks) => change({ blocks })} groups={groups} />}
+                {locked ? <Typography variant="body2" color="text.secondary">{STATUS_LINE[doc.status] || 'Only the writer changes the wording.'}</Typography>
+                  : (
+                    <Stack spacing={1}>
+                      <AiDraftButton kinds={['LETTER', 'IMPROVE', 'SUMMARY']} initialText={() => paragraphsOf(draft.blocks)}
+                        kindLabels={{ IMPROVE: 'Better wording for the paragraphs' }}
+                        onUse={(r, kind) => change({ blocks: withParagraphs(draft.blocks, r.paragraphs, kind === 'IMPROVE'), ...(!draft.title?.trim() && r.title ? { title: r.title.slice(0, 200) } : {}) })} />
+                      <BlockEditor blocks={draft.blocks} onChange={(blocks) => change({ blocks })} groups={groups} images={images} />
+                    </Stack>
+                  )}
               </AccordionDetails>
             </Accordion>
+            {(doc.reviews?.length > 0 || me.reviewer) && <ReviewCard doc={doc} />}
+            <CommentsCard id={id} blocks={draft.blocks} canComment={!!me.comment} isOwner={!!me.owner} tick={commentsTick} />
           </Stack>
         </Grid>
         <Grid item xs={12} md={7}>
@@ -157,6 +209,9 @@ export default function ComposeDocument() {
         </Grid>
       </Grid>
 
+      {reviewing && <ReviewDialog companyId={draft.companyId} onClose={() => setReviewing(false)} onSend={(body) => act(() => api.post(`${base}/review`, body, { _silent: true }), 'Sent for review — the reviewers were told').then((ok) => ok && setReviewing(false))} />}
+      {deciding && <DecideDialog approve={deciding === 'approve'} forName={me.decideFor} onClose={() => setDeciding(null)} onSend={(note) => act(() => api.post(`${base}/review/decide`, { approve: deciding === 'approve', note: note || undefined }, { _silent: true }), deciding === 'approve' ? 'Approved' : 'Sent back to the writer').then((ok) => ok && setDeciding(null))} />}
+      {versions && <VersionsDialog id={id} canRestore={me.edit} onClose={() => setVersions(false)} onRestored={() => { setVersions(false); reload(); toast.success('That version is back'); }} />}
       {sending && <SendDialog id={id} companyId={draft.companyId} slots={slots} missing={missing} onClose={() => setSending(false)}
         onSent={(signId) => { toast.success('Ready. Check the signing request, then send it.'); navigate(`/doc-centre/documents/${signId}`); }} />}
     </DocumentWorkspace>

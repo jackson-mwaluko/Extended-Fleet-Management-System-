@@ -61,7 +61,7 @@ describe('PDF signing', () => {
 
   it('refuses a file that is not a PDF', async () => {
     await expect(prepare(Buffer.from('%PDF-1.4 rubbish'))).rejects.toThrow(/could not be read/);
-    await expect(asPdf({ buffer: Buffer.from('hello'), originalname: 'a.txt', mimetype: 'text/plain' })).rejects.toThrow(/PDF or a Word/);
+    await expect(asPdf({ buffer: Buffer.from('hello'), originalname: 'a.txt', mimetype: 'text/plain' })).rejects.toThrow(/PDF, a Word document or a photo/);
     expect(isWord('Letter.DOCX')).toBe(true);
   });
 

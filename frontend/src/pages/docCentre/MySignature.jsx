@@ -4,8 +4,8 @@
  * to confirm signing (the same PIN as salary privacy).
  */
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Link, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import UploadIcon from '@mui/icons-material/UploadFileOutlined';
@@ -105,7 +105,7 @@ export default function MySignature() {
           <DrawIcon sx={{ fontSize: { xs: 28, md: 40 } }} />
         </Box>
         <Box>
-          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre')} sx={{ textTransform: 'none', px: 0.5, ml: -0.5, mb: 0.35 }}>Document Centre</Button>
+          <Button size="small" startIcon={<ArrowBackIcon />} onClick={() => navigate('/doc-centre')} sx={{ textTransform: 'none', px: 0.5, ml: -0.5, mb: 0.35 }}>E-Office</Button>
           <Typography component="h1" sx={{ fontSize: { xs: 26, md: 34 }, lineHeight: 1.12, fontWeight: 900, letterSpacing: '-0.035em' }}>My signature</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.6 }}>Your signature is encrypted. Confirm with your PIN or app password to use it on a document.</Typography>
         </Box>
@@ -250,7 +250,7 @@ function DelegationCard() {
   );
   return (
     <SettingsCard icon={PeopleIcon} title="Someone signs for me">
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>While you are away, a colleague can sign what is waiting for you, with their own signature marked “for” you.</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>While you are away, a colleague can sign what is waiting for you, with their own signature marked “for” you. To hand over tasks, approvals, reviews and visitors too, use <Link component={RouterLink} to="/doc-centre/out-of-office">Out of Office</Link>.</Typography>
         {!data ? <CircularProgress size={18} /> : (
           <Stack spacing={1}>
             {data.given.map((d) => row(d, d.delegate))}

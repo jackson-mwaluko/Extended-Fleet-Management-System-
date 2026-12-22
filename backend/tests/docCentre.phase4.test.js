@@ -112,7 +112,7 @@ describe('signing for someone (delegation)', () => {
 
   it('stops when ended, and checks who may set it up and for how long', async () => {
     const del = await delegation.create(reqOf(U.gm), { delegateId: 'u-dep', endsAt: new Date(Date.now() + 86400000).toISOString() });
-    await expect(delegation.create(reqOf(U.gm), { delegateId: 'u-sa', endsAt: new Date(Date.now() + 86400000).toISOString() })).rejects.toThrow(/already signs/);
+    await expect(delegation.create(reqOf(U.gm), { delegateId: 'u-sa', endsAt: new Date(Date.now() + 86400000).toISOString() })).rejects.toThrow(/already acts/);
     await expect(delegation.create(reqOf(U.dep), { userId: 'u-gm', delegateId: 'u-sa', endsAt: new Date(Date.now() + 86400000).toISOString() })).rejects.toThrow(/Only the Super Admin/);
     await expect(delegation.create(reqOf(U.req), { delegateId: 'u-dep', endsAt: new Date(Date.now() + 100 * 86400000).toISOString() })).rejects.toThrow(/At most 90 days/);
     await delegation.revoke(reqOf(U.gm), del.id);

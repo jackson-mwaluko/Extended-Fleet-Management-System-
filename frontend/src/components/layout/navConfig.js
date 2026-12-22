@@ -1,4 +1,5 @@
 import HistoryEduIcon from '@mui/icons-material/HistoryEduOutlined';
+import { DEPARTMENTS as LADDER_DEPARTMENTS } from '../../utils/roleLadder.js';
 import DrawDocIcon from '@mui/icons-material/DrawOutlined';
 import ArticleDocIcon from '@mui/icons-material/ArticleOutlined';
 import LibraryDocIcon from '@mui/icons-material/LibraryBooksOutlined';
@@ -6,6 +7,36 @@ import MailDocIcon from '@mui/icons-material/MailOutlined';
 import ArchiveDocIcon from '@mui/icons-material/Inventory2Outlined';
 import StampDocIcon from '@mui/icons-material/ApprovalOutlined';
 import WebDocIcon from '@mui/icons-material/WebOutlined';
+import OfficeTodoIcon from '@mui/icons-material/ChecklistRounded';
+import OfficeTeamIcon from '@mui/icons-material/Groups2Outlined';
+import OfficeBookIcon from '@mui/icons-material/EventAvailableOutlined';
+import OfficeCalendarIcon from '@mui/icons-material/CalendarMonthOutlined';
+import OfficeHoursIcon from '@mui/icons-material/ScheduleRounded';
+import OfficeActionIcon from '@mui/icons-material/BoltRounded';
+import OfficeNoticeIcon from '@mui/icons-material/CampaignOutlined';
+import OfficeWriteNoticeIcon from '@mui/icons-material/EditNoteRounded';
+import OfficeMeetingIcon from '@mui/icons-material/GroupsOutlined';
+import OfficeServiceIcon from '@mui/icons-material/SupportAgentOutlined';
+import OfficeDeskIcon from '@mui/icons-material/HeadsetMicOutlined';
+import OfficeIncomingIcon from '@mui/icons-material/MoveToInboxOutlined';
+import OfficeOutgoingIcon from '@mui/icons-material/OutboxOutlined';
+import OfficeTrackIcon from '@mui/icons-material/TimelineOutlined';
+import OfficeRoomIcon from '@mui/icons-material/MeetingRoomOutlined';
+import OfficeResourceIcon from '@mui/icons-material/DevicesOtherOutlined';
+import OfficeReservationIcon from '@mui/icons-material/EventNoteOutlined';
+import OfficePolicyIcon from '@mui/icons-material/PolicyOutlined';
+import OfficeSopIcon from '@mui/icons-material/AssignmentOutlined';
+import OfficeHandbookIcon from '@mui/icons-material/MenuBookOutlined';
+import OfficeFormIcon from '@mui/icons-material/DescriptionOutlined';
+import OfficeKnowledgeIcon from '@mui/icons-material/LocalLibraryOutlined';
+import OfficeVisitorIcon from '@mui/icons-material/BadgeOutlined';
+import OfficeAwayIcon from '@mui/icons-material/FlightTakeoffOutlined';
+import OfficeConfigIcon from '@mui/icons-material/TuneOutlined';
+import OfficeWorkspaceIcon from '@mui/icons-material/SpaceDashboardOutlined';
+import OfficeInsightsIcon from '@mui/icons-material/InsightsOutlined';
+import OfficeSearchIcon from '@mui/icons-material/ManageSearchOutlined';
+import OfficeAuditIcon from '@mui/icons-material/FactCheckOutlined';
+import OfficeWorkflowIcon from '@mui/icons-material/AccountTreeOutlined';
 import TransactionsIcon from '@mui/icons-material/HistoryRounded';
 import AutorenewIcon from '@mui/icons-material/AutorenewOutlined';
 import ShoppingCartIcon from '@mui/icons-material/ShoppingCartOutlined';
@@ -121,6 +152,17 @@ const FUEL_OPS = ['fleet.fuel.view', 'fleet.fuel.allocate', 'fleet.fuel.approve'
 const FUEL_FINANCE_READ = ['fleet.fuel.view', 'fleet.fuel.prep', 'fleet.fuel.reconcile', 'fleet.fuel.station.manage', 'fleet.fuel.loss.decide'];
 // Treasury: its officers (any Treasury ladder role has the Treasury base role), Finance management and executives.
 const TREASURY_NAV_ROLES = ['SUPER_ADMIN', 'TREASURY', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANCE_MANAGER'];
+// Who handles internal service requests (services/docCentre/serviceDesk.service.js: default handlers and department heads).
+// Resource configuration (backend resources.service RESOURCE_ADMINS) and knowledge authors (knowledge.service AUTHOR_ROLES).
+const RESOURCE_ADMINS = ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'HR_MANAGER', 'ICT_ADMIN'];
+const KNOWLEDGE_AUTHORS = [...new Set(['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'HR_MANAGER', 'COMPLIANCE_MANAGER', 'DEPARTMENT_MANAGER', ...LADDER_DEPARTMENTS.flatMap((d) => d.manager), 'HR_OFFICER', 'COMPLIANCE_OFFICER', 'SHEQ_OFFICER'])];
+// E-Office spec phase 3 (backend analytics / audit / officeSettings services). The Executive
+// Dashboard also opens for anyone who manages a department; the backend checks that.
+const OFFICE_ANALYTICS_ROLES = [...new Set(['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'HR_MANAGER', 'DEPARTMENT_MANAGER', ...LADDER_DEPARTMENTS.flatMap((d) => d.manager)])];
+const OFFICE_AUDIT_ROLES = ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'HR_MANAGER', 'COMPLIANCE_MANAGER'];
+const OFFICE_SETTINGS_ROLES = ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'HR_MANAGER'];
+const SERVICE_DESK_ROLES = ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'GCFO', 'ICT_ADMIN', 'ICT_TECHNICIAN', 'ICT_ASSISTANT', 'HR_MANAGER', 'HR_OFFICER', 'HR_ASSISTANT', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'];
+
 export const NAV = [
   { group: 'My Workspace', icon: DashboardIcon, defaultOpen: true, children: [
     { section: 'Daily Work', items: [
@@ -163,8 +205,20 @@ export const NAV = [
     ]},
   ]},
 
-  // Document Centre: its own module ('documents'), on or off per company in Settings.
-  { group: 'Document Centre', icon: HistoryEduIcon, defaultOpen: false, children: [
+  // E-Office: its own module ('documents'), on or off per company in Settings.
+  // Action Centre, notices, meetings, signing, writing, tasks, appointments, service desk and records;
+  // admin pages for Super Admin / HR Manager.
+  { group: 'E-Office', icon: HistoryEduIcon, defaultOpen: false, children: [
+    { section: 'Overview', items: [
+      { label: 'My Workspace', path: '/doc-centre/workspace', icon: OfficeWorkspaceIcon },
+      { label: 'Executive Dashboard', path: '/doc-centre/executive', icon: OfficeInsightsIcon, roles: OFFICE_ANALYTICS_ROLES },
+    ]},
+    { section: 'Office', items: [
+      { label: 'Action Centre', path: '/doc-centre/action-centre', icon: OfficeActionIcon },
+      { label: 'Notices', path: '/doc-centre/notices', icon: OfficeNoticeIcon, exact: true, officeFeature: 'notices' },
+      { label: 'Memos & Circulars', path: '/doc-centre/notices/manage', icon: OfficeWriteNoticeIcon, officeFeature: 'notices' },
+      { label: 'Meetings', path: '/doc-centre/meetings', icon: OfficeMeetingIcon, officeFeature: 'meetings' },
+    ]},
     { section: 'Signing', items: [
       { label: 'Signing Dashboard', path: '/doc-centre', icon: HistoryEduIcon, exact: true },
       { label: 'My Signature', path: '/doc-centre/signature', icon: DrawDocIcon },
@@ -173,13 +227,51 @@ export const NAV = [
       { label: 'Write a Document', path: '/doc-centre/compose', icon: ArticleDocIcon },
       { label: 'Templates', path: '/doc-centre/templates', icon: LibraryDocIcon },
     ]},
+    { section: 'Tasks', items: [
+      { label: 'My To-Do', path: '/doc-centre/tasks', icon: OfficeTodoIcon, officeFeature: 'tasks' },
+      { label: 'Team Tasks', path: '/doc-centre/team-tasks', icon: OfficeTeamIcon, officeFeature: 'tasks' },
+    ]},
+    { section: 'Appointments', items: [
+      { label: 'Book Appointment', path: '/doc-centre/appointments', icon: OfficeBookIcon, officeFeature: 'appointments' },
+      { label: 'My Calendar', path: '/doc-centre/calendar', icon: OfficeCalendarIcon },
+      { label: 'My Availability', path: '/doc-centre/availability', icon: OfficeHoursIcon, officeFeature: 'appointments' },
+    ]},
+    { section: 'Service Desk', items: [
+      { label: 'Service Requests', path: '/doc-centre/service-requests', icon: OfficeServiceIcon, officeFeature: 'serviceDesk' },
+      { label: 'Departmental Requests', path: '/doc-centre/service-desk', icon: OfficeDeskIcon, roles: SERVICE_DESK_ROLES, officeFeature: 'serviceDesk' },
+    ]},
+    { section: 'Resources', items: [
+      { label: 'Meeting Room Booking', path: '/doc-centre/resources?kind=MEETING_ROOM', icon: OfficeRoomIcon, queryExact: true, officeFeature: 'resources' },
+      { label: 'Resource Booking', path: '/doc-centre/resources', icon: OfficeResourceIcon, queryExact: true, officeFeature: 'resources' },
+      { label: 'My Reservations', path: '/doc-centre/reservations', icon: OfficeReservationIcon, officeFeature: 'resources' },
+    ]},
+    { section: 'Knowledge Centre', items: [
+      { label: 'Knowledge Centre', path: '/doc-centre/knowledge', icon: OfficeKnowledgeIcon, exact: true, queryExact: true, officeFeature: 'knowledge' },
+      { label: 'Company Policies', path: '/doc-centre/knowledge?category=POLICY', icon: OfficePolicyIcon, queryExact: true, officeFeature: 'knowledge' },
+      { label: 'SOPs', path: '/doc-centre/knowledge?category=SOP', icon: OfficeSopIcon, queryExact: true, officeFeature: 'knowledge' },
+      { label: 'Employee Handbook', path: '/doc-centre/knowledge?category=HANDBOOK', icon: OfficeHandbookIcon, queryExact: true, officeFeature: 'knowledge' },
+      { label: 'Forms & Guidelines', path: '/doc-centre/knowledge?category=FORM', icon: OfficeFormIcon, queryExact: true, officeFeature: 'knowledge' },
+      { label: 'Manage Knowledge', path: '/doc-centre/knowledge/manage', icon: OfficeWriteNoticeIcon, roles: KNOWLEDGE_AUTHORS, officeFeature: 'knowledge' },
+    ]},
+    { section: 'People', items: [
+      { label: 'Visitor Management', path: '/doc-centre/visitors', icon: OfficeVisitorIcon, officeFeature: 'visitors' },
+      { label: 'Out of Office', path: '/doc-centre/out-of-office', icon: OfficeAwayIcon },
+    ]},
     { section: 'Records', items: [
-      { label: 'Correspondence', path: '/doc-centre/correspondence', icon: MailDocIcon },
+      { label: 'Correspondence', path: '/doc-centre/correspondence', icon: MailDocIcon, queryExact: true, officeFeature: 'correspondence' },
+      { label: 'Incoming Correspondence', path: '/doc-centre/correspondence?direction=INCOMING', icon: OfficeIncomingIcon, officeFeature: 'correspondence' },
+      { label: 'Outgoing Correspondence', path: '/doc-centre/correspondence?direction=OUTGOING', icon: OfficeOutgoingIcon, officeFeature: 'correspondence' },
+      { label: 'Correspondence Tracking', path: '/doc-centre/correspondence?box=tracking', icon: OfficeTrackIcon, roles: ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'HR_MANAGER'], officeFeature: 'correspondence' },
       { label: 'Archive', path: '/doc-centre/archive', icon: ArchiveDocIcon },
+      { label: 'Document Search', path: '/doc-centre/search', icon: OfficeSearchIcon },
     ]},
     { section: 'Administration', items: [
       { label: 'Company Stamps', path: '/doc-centre/stamps', icon: StampDocIcon, roles: ['SUPER_ADMIN', 'HR_MANAGER'] },
       { label: 'Letterheads', path: '/doc-centre/letterheads', icon: WebDocIcon, roles: ['SUPER_ADMIN', 'HR_MANAGER'] },
+      { label: 'Resource Configuration', path: '/doc-centre/resource-settings', icon: OfficeConfigIcon, roles: RESOURCE_ADMINS, officeFeature: 'resources' },
+      { label: 'E-Office Settings', path: '/doc-centre/settings', icon: OfficeConfigIcon, roles: OFFICE_SETTINGS_ROLES, queryExact: true },
+      { label: 'Workflow Configuration', path: '/doc-centre/settings?tab=escalation', icon: OfficeWorkflowIcon, roles: OFFICE_SETTINGS_ROLES, queryExact: true },
+      { label: 'Audit Logs', path: '/doc-centre/audit', icon: OfficeAuditIcon, roles: OFFICE_AUDIT_ROLES },
     ]},
   ]},
 

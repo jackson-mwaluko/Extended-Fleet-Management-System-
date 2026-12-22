@@ -70,6 +70,16 @@ import { runDocumentAlerts } from './fleet/documentAlerts.service.js';
 import { runStoresReorderAlerts } from './stores/stores.service.js';
 
 import { runSigningReminders } from './docCentre/signing.service.js';
+import { runTaskReminders } from './docCentre/tasks.service.js';
+import { runAppointmentReminders } from './docCentre/appointments.service.js';
+import { runNoticeJobs } from './docCentre/notices.service.js';
+import { runMeetingReminders } from './docCentre/meetings.service.js';
+import { runServiceDeskJobs } from './docCentre/serviceDesk.service.js';
+import { runReservationJobs } from './docCentre/resources.service.js';
+import { runKnowledgeJobs } from './docCentre/knowledge.service.js';
+import { runVisitorJobs } from './docCentre/visitors.service.js';
+import { runDelegationJobs } from './docCentre/delegation.service.js';
+import { runEscalations, runDailySummaries } from './docCentre/escalation.service.js';
 
 import { runCorrespondenceReminders } from './docCentre/correspondence.service.js';
 import { runRecurring } from './treasury/recurring.service.js';
@@ -536,7 +546,7 @@ export function startScheduler() {
 
 
 
-  // Daily 08:15 — Document Centre: remind signers of documents waiting for them; warn on overdue ones.
+  // Daily 08:15 — E-Office: remind signers of documents waiting for them; warn on overdue ones.
 
   every('15 8 * * *', async () => {
 
@@ -552,6 +562,41 @@ export function startScheduler() {
   every('30 6 * * *', async () => {
     try { logger.info({ recurring: await runRecurring(), pettyCash: await runPettyCashAlerts(), liquidity: await runLiquidityAlerts() }, 'Treasury daily jobs complete'); }
     catch (e) { logger.error({ err: e.message }, 'Treasury daily jobs failed'); }
+  });
+
+  // Daily 07:45 — E-Office tasks: due within a day, and newly overdue (assignee and giver).
+  every('45 7 * * *', async () => {
+    try { logger.info({ result: await runTaskReminders() }, 'Office task reminders complete'); }
+    catch (e) { logger.error({ err: e.message }, 'Office task reminders failed'); }
+  });
+
+  // Every 15 minutes — E-Office appointments: an hour-before reminder; unanswered requests expire.
+  every('*/15 * * * *', async () => {
+    try { await runAppointmentReminders(); }
+    catch (e) { logger.error({ err: e.message }, 'Appointment reminders failed'); }
+  });
+
+  // Every 15 minutes — E-Office notices (scheduled publishing, acknowledgement reminders),
+  // meetings (hour-before reminder, minutes not written) and the service desk (late answers, escalation, auto-close).
+  every('*/15 * * * *', async () => {
+    try { await runNoticeJobs(); } catch (e) { logger.error({ err: e.message }, 'Notice jobs failed'); }
+    try { await runMeetingReminders(); } catch (e) { logger.error({ err: e.message }, 'Meeting reminders failed'); }
+    try { await runServiceDeskJobs(); } catch (e) { logger.error({ err: e.message }, 'Service desk jobs failed'); }
+    // Spec phase 2: booking reminders and undecided requests, delegations that ended.
+    try { await runReservationJobs(); } catch (e) { logger.error({ err: e.message }, 'Reservation jobs failed'); }
+    try { await runDelegationJobs(); } catch (e) { logger.error({ err: e.message }, 'Delegation jobs failed'); }
+  });
+
+  // Hourly at :05 — E-Office escalation rules and the daily action summary (E-Office Settings, per company).
+  every('5 * * * *', async () => {
+    try { logger.info({ result: await runEscalations() }, 'E-Office escalations complete'); } catch (e) { logger.error({ err: e.message }, 'E-Office escalations failed'); }
+    try { await runDailySummaries(); } catch (e) { logger.error({ err: e.message }, 'E-Office daily summaries failed'); }
+  });
+
+  // Daily 07:10 — knowledge centre (review reminders, expiry) and visitors (no-shows, removing details after retention).
+  every('10 7 * * *', async () => {
+    try { await runKnowledgeJobs(); } catch (e) { logger.error({ err: e.message }, 'Knowledge jobs failed'); }
+    try { await runVisitorJobs(); } catch (e) { logger.error({ err: e.message }, 'Visitor jobs failed'); }
   });
 
   // Daily 08:20 — correspondence: overdue actions and replies, acknowledgements waiting 3+ days.

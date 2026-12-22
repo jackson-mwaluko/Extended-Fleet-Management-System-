@@ -58,7 +58,7 @@ export function DocumentHeader({ icon: Icon, title, reference, backLabel, onBack
         <Box sx={{ minWidth: 0 }}>
           {onBack && (
             <Button size="small" startIcon={<ArrowBackIcon />} onClick={onBack} sx={{ ml: -0.5, px: 0.5, mb: 0.25 }}>
-              {backLabel || 'Document Centre'}
+              {backLabel || 'E-Office'}
             </Button>
           )}
           {reference && <Typography variant="overline" color="text.secondary" fontWeight={800} display="block">{reference}</Typography>}

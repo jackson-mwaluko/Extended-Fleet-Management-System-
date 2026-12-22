@@ -23,7 +23,7 @@ export const MODULE_META = {
   governance: { label: 'Governance & Audit', description: 'Audit, activity logging and governance workspaces.' },
   finance: { label: 'Finance', description: 'Financial management: truck profitability, trip costing, receivables, payables, expenses, cash & bank, and the CFO dashboard.' },
   fx: { label: 'Exchange Rates', description: 'USD / TZS revenue currency switch and the company exchange rates Finance sets.' },
-  documents: { label: 'Document Centre', description: 'Electronic signing and company stamps, letterheads and templates, the document builder, the correspondence register, circulation and the archive. Public links already sent (verification, outside signers) keep working when it is off.' },
+  documents: { label: 'E-Office', description: 'Electronic signing and company stamps, letterheads and templates, the document builder, the correspondence register, circulation and the archive. Public links already sent (verification, outside signers) keep working when it is off.' },
   treasury: { label: 'Treasury', description: 'Treasury executes every payment: approved and Finance-verified payments wait in its queue, are prepared, released on the Payment release approval chain and confirmed. While off, Finance pays as before. Off until you switch it on.' },
   hr: { label: 'HR & Payroll', description: 'Employees, documents, leave, attendance, payroll, loans and advances, and driver self-service pay. Off until you switch it on.' },
 };
@@ -83,7 +83,7 @@ export function moduleForNavEntry(entry = {}) {
   if (entry.group === 'ICT Operations') return 'ict';
   if (entry.group === 'Finance') return 'finance';
   if (entry.group === 'HR & Payroll') return 'hr';
-  if (entry.group === 'Document Centre') return 'documents';
+  if (entry.group === 'E-Office') return 'documents';
   if (entry.group === 'Treasury') return 'treasury';
   return null;
 }
@@ -136,7 +136,7 @@ function baseFocusModules(user) {
 
 export function isModuleInRoleFocus(user, moduleKey) {
   if (!moduleKey) return true;
-  // Everyone may be asked to sign, so the Document Centre is in every role's focus.
+  // Everyone may be asked to sign, so E-Office is in every role's focus.
   if (moduleKey === 'documents') return true;
   const focus = roleFocusModules(user);
   return !focus || focus.has(moduleKey);

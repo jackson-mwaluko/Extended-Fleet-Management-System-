@@ -35,6 +35,8 @@ import '../ops/approvals_tab.dart';
 import '../procurement/procurement_data.dart';
 import '../procurement/procurement_screens.dart';
 import '../procurement/receiving_screens.dart';
+import '../docs/e_office.dart';
+import '../../core/session.dart';
 
 /// Roles the server lets into the SHEQ operations screens (sheqOpsAccess).
 const _sheqScreenRoles = {
@@ -48,12 +50,15 @@ const _financeRoles = {'SUPER_ADMIN', 'GCFO', 'GCEO', 'GENERAL_MANAGER', 'FINANC
 /// Opens the screen a notification's web `link` points to. Returns false when
 /// the phone has no screen for it (or the user may not open it) — the caller
 /// then just shows the message. [can] checks a Fleet permission, when given.
-bool openNotificationLink(BuildContext context, String? link, {required String role, bool Function(String permission)? can}) {
+bool openNotificationLink(BuildContext context, String? link, {required String role, bool Function(String permission)? can, Session? session}) {
   final uri = Uri.tryParse(link ?? '');
   if (uri == null) return false;
   final nav = Navigator.of(context);
   void push(Widget screen) => nav.push(MaterialPageRoute(builder: (_) => screen));
   final path = uri.path;
+
+  // E-Office: signing requests, tasks and appointments (when the module is on).
+  if (session != null && path.startsWith('/doc-centre') && openOfficeLink(context, uri, session)) return true;
 
   final thread = uri.queryParameters['thread'];
   if (thread != null) {

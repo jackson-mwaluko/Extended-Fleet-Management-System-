@@ -53,10 +53,10 @@ beforeEach(() => {
   });
 });
 
-describe('Document Centre home', () => {
+describe('E-Office home', () => {
   it('shows the counts and what needs me', async () => {
     wrap(<DocCentreHome />);
-    expect(screen.getByRole('heading', { name: 'Document Centre' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'E-Office' })).toBeInTheDocument();
     expect(await screen.findByText('Supply agreement')).toBeInTheDocument();
     expect(screen.getByText('Your turn: sign')).toBeInTheDocument();
     expect(screen.getByText('Awaiting my signature')).toBeInTheDocument();

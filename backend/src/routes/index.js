@@ -86,6 +86,7 @@ import aiRoutes from './ai.js';
 import docCentreRoutes from './docCentre.js';
 import treasuryRoutes from './treasury.js';
 import * as docCentre from '../controllers/docCentreController.js';
+import * as eOffice from '../controllers/eOfficeController.js';
 import rateLimit from 'express-rate-limit';
 import approvalsRoutes from './approvals.js';
 import paymentRequestRoutes from './paymentRequests.js';
@@ -116,16 +117,26 @@ publicRouter.get('/invoices/:token', financeReceivables.publicInvoicePdf);
 // The FleetOps Android app: what is available, and the APK itself (sidebar "Get the mobile app").
 publicRouter.get('/app/android', mobileApp.androidAppInfo);
 publicRouter.get('/app/android/apk', mobileApp.downloadAndroidApp);
-// Document Centre: anyone holding a signed document's code may check it is genuine.
+// E-Office: anyone holding a signed document's code may check it is genuine.
 const verifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });
 publicRouter.get('/doc-verify/:code', verifyLimiter, docCentre.verify);
 publicRouter.post('/doc-verify/:code/check', verifyLimiter, docCentre.uploadDoc.single('file'), docCentre.verifyCopy);
-// Document Centre: someone outside the company signs by the link emailed to them.
+// E-Office: someone outside the company signs by the link emailed to them.
 const signLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });
 publicRouter.get('/sign/:token', signLimiter, docCentre.externalInfo);
 publicRouter.get('/sign/:token/file', signLimiter, docCentre.externalFile);
 publicRouter.post('/sign/:token/code', signLimiter, docCentre.externalCode);
 publicRouter.post('/sign/:token', signLimiter, docCentre.externalAct);
+// E-Office Book Appointment: outside visitors book by a person's link / QR code,
+// and follow their appointment by the link emailed to them.
+const bookReadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false });
+const bookWriteLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
+publicRouter.get('/book/:code', bookReadLimiter, eOffice.publicInfo);
+publicRouter.get('/book/:code/slots', bookReadLimiter, eOffice.publicSlots);
+publicRouter.post('/book/:code', bookWriteLimiter, eOffice.publicBook);
+publicRouter.get('/appointment/:token', bookReadLimiter, eOffice.publicAppointment);
+publicRouter.post('/appointment/:token/cancel', bookWriteLimiter, eOffice.publicCancel);
+publicRouter.post('/appointment/:token/answer', bookWriteLimiter, eOffice.publicAnswer);
 router.use('/public', publicRouter);
 
 /* Auth */

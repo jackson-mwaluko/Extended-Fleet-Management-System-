@@ -23,6 +23,7 @@ const TcHomeDashboard = lazyWithRetry(() => import('./TcHomeDashboard.jsx'));
 const FleetDashboard = lazyWithRetry(() => import('./fleet/FleetDashboard.jsx'));
 const Compliance = lazyWithRetry(() => import('./fleet/Compliance.jsx'));
 const SheqDashboard = lazyWithRetry(() => import('./sheq/SheqDashboard.jsx'));
+const OfficeWorkspace = lazyWithRetry(() => import('./docCentre/Workspace.jsx'));
 
 function DashboardApprovals() {
   // A small card; the cases themselves are on the Approvals page.
@@ -65,10 +66,15 @@ export default function Dashboard({ forceIct = false }) {
   // The fuel team's home is the Fuel module.
   else if (!forceIct && ['FUEL_MANAGER', 'FUEL_OFFICER', 'FUEL_ASSISTANT'].includes(user?.role)) Page = FuelModule;
   if (forceIct) Page = IctDashboard;
+  // E-Office without Fleet (spec §20): homes built on fleet records give way to
+  // the person's E-Office workspace when the company has Fleet off.
+  const fleetOn = moduleVisibility?.fleet !== false;
+  const officeOn = moduleVisibility?.documents !== false;
+  if (!fleetOn && officeOn && [EmployeeDashboard, DriverWorkspace, TcHomeDashboard, FleetDashboard, FuelModule].includes(Page)) Page = OfficeWorkspace;
 
   // Pending approvals (trip expenses): a small card that opens the Approvals page. Hidden when empty.
   // The Super Admin dashboard counts approvals under Task & Alerts → Pending Actions instead.
-  const showApprovals = !forceIct && user && user.role !== 'DRIVER' && Page !== SuperAdminDashboard;
+  const showApprovals = !forceIct && fleetOn && user && user.role !== 'DRIVER' && Page !== SuperAdminDashboard;
   return (
     <Suspense fallback={<RouteFallback />}>
       {showApprovals && <DashboardApprovals />}

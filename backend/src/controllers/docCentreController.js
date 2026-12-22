@@ -1,5 +1,5 @@
 /*
- * Document Centre: electronic signing and company stamps
+ * E-Office: electronic signing and company stamps
  * (services/docCentre/*). Open to every signed-in user: what each person sees
  * and may do is decided per document (requester, signer, overseer) and per
  * stamp (Super Admin / HR Manager manage; permitted holders use).
@@ -210,6 +210,7 @@ export const sendComposed = asyncHandler(async (req, res) => {
 
 export const correspondenceOptions = asyncHandler(async (req, res) => ok(res, {
   directions: corr.DIRECTIONS, channels: corr.CHANNELS, statuses: corr.STATUSES, purposes: corr.PURPOSES, isRegistry: corr.isRegistry(req.user),
+  stages: corr.STAGES, priorities: corr.PRIORITIES, classifications: corr.CLASSIFICATIONS,
   counts: await corr.counts(req.user),
 }));
 export const listCorrespondence = asyncHandler(async (req, res) => ok(res, await corr.list(req.user, req.query)));
@@ -239,6 +240,17 @@ export const completeCorrespondence = asyncHandler(async (req, res) => { await c
 export const closeCorrespondence = asyncHandler(async (req, res) => { await corr.close(req, req.params.id, req.body || {}); ok(res, await corr.detail(req, req.params.id)); });
 export const reopenCorrespondence = asyncHandler(async (req, res) => { await corr.reopen(req, req.params.id); ok(res, await corr.detail(req, req.params.id)); });
 export const replyCorrespondence = asyncHandler(async (req, res) => ok(res, await corr.startReply(req, req.params.id), 201));
+export const dispatchCorrespondence = asyncHandler(async (req, res) => {
+  const c = await corr.dispatch(req, req.params.id, req.body || {});
+  audit(req, 'EOFFICE_CORRESPONDENCE_DISPATCHED', 'Correspondence', c.id, { number: c.number, method: c.dispatchMethod });
+  ok(res, await corr.detail(req, req.params.id));
+});
+export const archiveCorrespondence = asyncHandler(async (req, res) => {
+  const c = await corr.archive(req, req.params.id);
+  audit(req, 'EOFFICE_CORRESPONDENCE_ARCHIVED', 'Correspondence', c.id, { number: c.number });
+  ok(res, await corr.detail(req, req.params.id));
+});
+export const correspondenceTracking = asyncHandler(async (req, res) => ok(res, await corr.tracking(req.user, req.query)));
 
 export const archiveList = asyncHandler(async (req, res) => ok(res, await archive.list(req.user, req.query)));
 export const retentionRules = asyncHandler(async (req, res) => ok(res, await archive.listRules(req.user)));
@@ -277,7 +289,7 @@ export const bulkSign = asyncHandler(async (req, res) => {
 export const listDelegations = asyncHandler(async (req, res) => ok(res, await delegation.list(req.user, req.query)));
 export const createDelegation = asyncHandler(async (req, res) => {
   const d = await delegation.create(req, req.body || {});
-  audit(req, 'DOC_CENTRE_DELEGATION', 'SignDelegation', d.id, { userId: d.userId, delegateId: d.delegateId, startsAt: d.startsAt, endsAt: d.endsAt });
+  audit(req, 'DOC_CENTRE_DELEGATION', 'SignDelegation', d.id, { userId: d.userId, delegateId: d.delegateId, startsAt: d.startsAt, endsAt: d.endsAt, scopes: d.scopes, leaveRequestId: d.leaveRequestId });
   ok(res, d, 201);
 });
 export const revokeDelegation = asyncHandler(async (req, res) => {

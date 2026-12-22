@@ -45,6 +45,37 @@ export const owed = (ageing) => {
 
 const FIN = ['finance', 'overview'];
 export const QUICK_QUESTIONS = [
+  /* E-Office */
+  {
+    id: 'office-waiting', modules: ['documents'], tool: 'office_waiting_for_me', question: 'What is waiting for me?',
+    input: () => ({}),
+    answer: (d) => {
+      const items = d.items || [];
+      if (!items.length) return 'Nothing is waiting for you in E-Office.';
+      return lines(`${items.length} item${items.length === 1 ? '' : 's'} waiting for you${d.counts?.overdue ? `, ${d.counts.overdue} overdue` : ''}:`,
+        ...items.slice(0, 10).map((x) => `- ${x.overdue ? 'OVERDUE: ' : ''}${x.what}: ${x.title}${x.reference ? ` (${x.reference})` : ''}${x.due ? `, due ${x.due}` : ''}${x.for ? ` — for ${x.for}` : ''}`),
+        items.length > 10 ? `- and ${items.length - 10} more in the Action Centre` : '');
+    },
+  },
+  {
+    id: 'office-day', modules: ['documents'], tool: 'office_daily_briefing', question: 'What does my day look like?',
+    input: () => ({}),
+    answer: (d) => lines(
+      d.today?.length ? `Today: ${d.today.map((e) => `${e.title} (${new Date(e.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Dar_es_Salaam' })})`).join('; ')}.` : 'Nothing in your calendar today.',
+      d.toSign?.length ? `- ${d.toSign.length} document${d.toSign.length === 1 ? '' : 's'} to sign` : '',
+      d.tasks?.length ? `- ${d.tasks.length} open task${d.tasks.length === 1 ? '' : 's'}${d.tasks.some((t) => t.overdue) ? `, ${d.tasks.filter((t) => t.overdue).length} overdue` : ''}` : '',
+      ...(d.deadlines || []).slice(0, 5).map((x) => `- Due ${x.due}: ${x.title}`),
+    ),
+  },
+  {
+    id: 'office-overdue-tasks', modules: ['documents'], tool: 'office_tasks', question: 'Which tasks are overdue?',
+    input: () => ({}),
+    answer: (d) => {
+      const late = [...(d.mine || []), ...(d.given || []), ...(d.team || [])].filter((t, i, all) => t.overdue && all.findIndex((x) => x.reference === t.reference) === i);
+      if (!late.length) return 'No overdue tasks for you or your team.';
+      return lines(`${late.length} overdue task${late.length === 1 ? '' : 's'}:`, ...late.slice(0, 12).map((t) => `- ${t.title} (${t.reference})${t.assignee ? ` — ${t.assignee}` : ''}, due ${t.due}`));
+    },
+  },
   /* Finance */
   {
     id: 'fin-profit', modules: FIN, tool: 'profit_and_loss', question: 'What is our profit this month?',

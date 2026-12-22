@@ -188,7 +188,7 @@ export async function sealPdf(bytes, info) {
 
   doc.setTitle(latin(info.title));
   doc.setSubject(latin(`${info.number} - verification code ${info.verifyCode}`));
-  doc.setProducer('FleetOps Document Centre');
+  doc.setProducer('FleetOps E-Office');
   doc.setModificationDate(new Date(info.completedAt));
   return Buffer.from(await doc.save());
 }

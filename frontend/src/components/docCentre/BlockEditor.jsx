@@ -16,7 +16,7 @@ import DataObjectIcon from '@mui/icons-material/DataObject';
 import { api } from '../../api/client.js';
 
 export const BLOCK_LABEL = {
-  heading: 'Heading', paragraph: 'Paragraph', list: 'List', table: 'Table', signatures: 'Signature block', spacer: 'Space', pageBreak: 'Page break',
+  heading: 'Heading', paragraph: 'Paragraph', recipient: 'Addressee', list: 'List', table: 'Table', image: 'Picture', signatures: 'Signature block', spacer: 'Space', pageBreak: 'Page break',
 };
 const NEW_BLOCK = {
   heading: () => ({ type: 'heading', text: '', level: 1 }),
@@ -26,7 +26,22 @@ const NEW_BLOCK = {
   signatures: () => ({ type: 'signatures', signatories: [{ slot: 1, stamp: false, lines: ['{{sender.name}}', '{{sender.jobTitle}}'] }] }),
   spacer: () => ({ type: 'spacer', size: 'medium' }),
   pageBreak: () => ({ type: 'pageBreak' }),
+  recipient: () => ({ type: 'recipient', lines: ['Name', 'Title', 'Organisation', 'P.O. Box, City'] }),
+  image: () => ({ type: 'image', key: '', width: 'medium', align: 'center', caption: '' }),
 };
+
+/** A picture of this document, loaded with the user's session. */
+function ImageThumb({ url }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    let live = true;
+    let href = '';
+    if (!url) return undefined;
+    api.get(url, { responseType: 'blob', _silent: true }).then((r) => { if (!live) return; href = URL.createObjectURL(r.data); setSrc(href); }).catch(() => null);
+    return () => { live = false; if (href) URL.revokeObjectURL(href); };
+  }, [url]);
+  return src ? <Box component="img" src={src} alt="" sx={{ maxWidth: '100%', maxHeight: 160, borderRadius: 1, border: 1, borderColor: 'divider' }} /> : null;
+}
 const ALIGN = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right'], ['justify', 'Justified']];
 
 /** Placeholders available in a document: built-ins and the template's fields. */
@@ -72,8 +87,30 @@ function PlaceholderText({ value, onChange, groups, multiline, label, minRows, s
   );
 }
 
-function BlockBody({ block, set, groups }) {
+function BlockBody({ block, set, groups, images }) {
   switch (block.type) {
+    case 'recipient':
+      return <PlaceholderText label="Addressee, one line each (name, title, organisation, address)" multiline minRows={3} value={(block.lines || []).join('\n')} onChange={(t) => set({ lines: t.split('\n').slice(0, 8) })} groups={groups} />;
+    case 'image':
+      return (
+        <Stack spacing={1}>
+          {block.key && images?.urlOf ? <ImageThumb url={images.urlOf(block.key)} /> : <Typography variant="body2" color="text.secondary">No picture yet.</Typography>}
+          {images?.upload && (
+            <Button size="small" component="label" variant="outlined" sx={{ alignSelf: 'flex-start' }}>{block.key ? 'Change the picture' : 'Upload a picture'}
+              <input hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; const img = await images.upload(f); if (img) set({ key: img.key }); }} />
+            </Button>
+          )}
+          <Stack direction="row" spacing={1}>
+            <TextField select size="small" label="Width" value={block.width || 'medium'} onChange={(e) => set({ width: e.target.value })} sx={{ width: 150 }}>
+              <MenuItem value="small">Small</MenuItem><MenuItem value="medium">Half page</MenuItem><MenuItem value="large">Large</MenuItem><MenuItem value="full">Full width</MenuItem>
+            </TextField>
+            <TextField select size="small" label="Align" value={block.align || 'center'} onChange={(e) => set({ align: e.target.value })} sx={{ width: 140 }}>
+              {ALIGN.slice(0, 3).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
+            </TextField>
+          </Stack>
+          <TextField size="small" label="Caption (optional)" value={block.caption || ''} onChange={(e) => set({ caption: e.target.value })} inputProps={{ maxLength: 200 }} />
+        </Stack>
+      );
     case 'heading':
       return (
         <Stack spacing={1}>
@@ -163,19 +200,20 @@ function BlockBody({ block, set, groups }) {
   }
 }
 
-function AddBlockButton({ onAdd, label = 'Add a block', size = 'small' }) {
+function AddBlockButton({ onAdd, label = 'Add a block', size = 'small', withImages = false }) {
   const [anchor, setAnchor] = useState(null);
   return (
     <>
       <Button size={size} startIcon={<AddIcon />} onClick={(e) => setAnchor(e.currentTarget)} sx={{ textTransform: 'none' }}>{label}</Button>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-        {Object.entries(BLOCK_LABEL).map(([type, l]) => <MenuItem key={type} onClick={() => { onAdd(NEW_BLOCK[type]()); setAnchor(null); }}>{l}</MenuItem>)}
+        {Object.entries(BLOCK_LABEL).filter(([type]) => withImages || type !== 'image').map(([type, l]) => <MenuItem key={type} onClick={() => { onAdd(NEW_BLOCK[type]()); setAnchor(null); }}>{l}</MenuItem>)}
       </Menu>
     </>
   );
 }
 
-export function BlockEditor({ blocks, onChange, groups }) {
+/** images (documents only): { upload(file) → { key }, urlOf(key) } for picture blocks. */
+export function BlockEditor({ blocks, onChange, groups, images }) {
   const update = (i, patch) => onChange(blocks.map((b, j) => (j === i ? { ...b, ...patch } : b)));
   const insert = (at, block) => onChange([...blocks.slice(0, at), block, ...blocks.slice(at)]);
   const move = (i, d) => {
@@ -194,11 +232,11 @@ export function BlockEditor({ blocks, onChange, groups }) {
             <IconButton size="small" aria-label="Move down" disabled={i === blocks.length - 1} onClick={() => move(i, 1)}><ArrowDownIcon fontSize="inherit" /></IconButton>
             <IconButton size="small" aria-label="Remove block" onClick={() => onChange(blocks.filter((_, j) => j !== i))}><DeleteIcon fontSize="inherit" /></IconButton>
           </Stack>
-          <BlockBody block={b} set={(patch) => update(i, patch)} groups={groups} />
-          <Box sx={{ mt: 0.5 }}><AddBlockButton label="Add below" onAdd={(nb) => insert(i + 1, nb)} /></Box>
+          <BlockBody block={b} set={(patch) => update(i, patch)} groups={groups} images={images} />
+          <Box sx={{ mt: 0.5 }}><AddBlockButton label="Add below" withImages={!!images} onAdd={(nb) => insert(i + 1, nb)} /></Box>
         </Card>
       ))}
-      {!blocks.length && <AddBlockButton label="Add the first block" size="medium" onAdd={(nb) => insert(0, nb)} />}
+      {!blocks.length && <AddBlockButton label="Add the first block" size="medium" withImages={!!images} onAdd={(nb) => insert(0, nb)} />}
       <Typography variant="caption" color="text.secondary">Write **bold** or *italic*. A new line in a paragraph starts a new line in the document.</Typography>
     </Stack>
   );

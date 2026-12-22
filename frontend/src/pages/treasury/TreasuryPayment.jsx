@@ -248,7 +248,7 @@ function ConfirmDialog({ p, open, busy, onClose, onSave }) {
 
 const RELEASED = ['APPROVED', 'SUBMITTED', 'COMPLETED'];
 
-/** The voucher (any stage), and once released the bank instruction, the bank file and signing in the Document Centre. */
+/** The voucher (any stage), and once released the bank instruction, the bank file and signing in E-Office. */
 function PaymentDocuments({ p }) {
   const { toast } = useToast();
   const released = RELEASED.includes(p.status);

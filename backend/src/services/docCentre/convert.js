@@ -54,9 +54,28 @@ export async function wordToPdf(buffer, name) {
   }
 }
 
-/** The upload as a PDF: PDFs as they are, Word files converted. */
+const isJpeg = (b) => b?.[0] === 0xff && b?.[1] === 0xd8 && b?.[2] === 0xff;
+const isPng = (b) => b?.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+/** A photo (JPG or PNG, e.g. taken on the phone) as a one-page A4 PDF, fitted with a margin. */
+export async function imageToPdf(buffer) {
+  const { PDFDocument } = await import('pdf-lib');
+  const doc = await PDFDocument.create();
+  const img = isPng(buffer) ? await doc.embedPng(buffer) : await doc.embedJpg(buffer);
+  const landscape = img.width > img.height;
+  const [W, H] = landscape ? [841.89, 595.28] : [595.28, 841.89];
+  const margin = 24;
+  const scale = Math.min((W - margin * 2) / img.width, (H - margin * 2) / img.height);
+  const w = img.width * scale;
+  const h = img.height * scale;
+  doc.addPage([W, H]).drawImage(img, { x: (W - w) / 2, y: (H - h) / 2, width: w, height: h });
+  return Buffer.from(await doc.save());
+}
+
+/** The upload as a PDF: PDFs as they are, Word files converted, photos put on a page. */
 export async function asPdf({ buffer, originalname, mimetype }) {
   if (isPdf(buffer)) return buffer;
   if (isWord(originalname, mimetype)) return wordToPdf(buffer, originalname);
-  throw ApiError.badRequest('Upload a PDF or a Word document.');
+  if (isJpeg(buffer) || isPng(buffer)) return imageToPdf(buffer);
+  throw ApiError.badRequest('Upload a PDF, a Word document or a photo (JPG or PNG).');
 }

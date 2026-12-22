@@ -17,7 +17,7 @@ import { isModuleEnabled } from '../../utils/moduleAccess.js';
 const LIVE = ['DRAFT', 'AWAITING_SIGNATURE', 'PARTIALLY_SIGNED', 'AWAITING_STAMP', 'RETURNED'];
 
 export default function SendForSignature(props) {
-  // Only where the Document Centre module is on for the company.
+  // Only where E-Office module is on for the company.
   const { moduleVisibility } = useAuth();
   return isModuleEnabled(moduleVisibility, 'documents') ? <SendButton {...props} /> : null;
 }

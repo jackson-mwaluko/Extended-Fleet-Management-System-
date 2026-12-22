@@ -1,5 +1,5 @@
 /*
- * Document Centre home: what needs me, what I sent, and the state of each
+ * E-Office home: what needs me, what I sent, and the state of each
  * signing request, with "New signing request" (upload a PDF or Word file).
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -94,14 +94,14 @@ export default function DocCentreHome() {
   const [list, setList] = useState(null);
   const [q, setQ] = useState('');
   const [error, setError] = useState('');
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState(params.get('new') === '1');
   const [corrCounts, setCorrCounts] = useState(null);
   const [picked, setPicked] = useState([]);
   const [bulk, setBulk] = useState(false);
   const [allActivity, setAllActivity] = useState(false);
 
   useEffect(() => {
-    api.get('/doc-centre/dashboard', { _silent: true }).then((r) => setSummary(r.data.data)).catch((e) => setError(errorText(e, 'The Document Centre could not be opened.')));
+    api.get('/doc-centre/dashboard', { _silent: true }).then((r) => setSummary(r.data.data)).catch((e) => setError(errorText(e, 'E-Office could not be opened.')));
     api.get('/doc-centre/options', { _silent: true }).then((r) => setOptions(r.data.data)).catch(() => null);
     api.get('/doc-centre/correspondence/options', { _silent: true }).then((r) => setCorrCounts(r.data.data.counts)).catch(() => null);
   }, []);
@@ -146,7 +146,7 @@ export default function DocCentreHome() {
           <HistoryEduIcon sx={{ fontSize: { xs: 30, sm: 42 } }} />
         </Box>
         <Box>
-          <Typography component="h1" sx={{ fontSize: { xs: 24, sm: 30, lg: 34 }, fontWeight: 900, letterSpacing: '-0.035em', lineHeight: 1.2 }}>Document Centre</Typography>
+          <Typography component="h1" sx={{ fontSize: { xs: 24, sm: 30, lg: 34 }, fontWeight: 900, letterSpacing: '-0.035em', lineHeight: 1.2 }}>E-Office</Typography>
           <Typography color="text.secondary" sx={{ mt: 0.4, fontSize: TYPE.body }}>Send documents for signature and stamping, and keep the signed copies.</Typography>
         </Box>
         <Box component="img" src="/images/document-signing.webp" alt="" sx={{

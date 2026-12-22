@@ -1,5 +1,5 @@
 /*
- * Shared pieces of the Document Centre: status chips, the PDF page renderer
+ * Shared pieces of E-Office: status chips, the PDF page renderer
  * (pdf.js), a drawing pad for signatures, PIN / app password fields, and
  * images that need the sign-in token (specimens of signatures and stamps).
  */

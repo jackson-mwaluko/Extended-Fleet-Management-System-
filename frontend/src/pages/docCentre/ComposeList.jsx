@@ -3,7 +3,7 @@
  * built-in starter, or a blank page.
  */
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardActionArea, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Grid, InputAdornment, Stack, TextField, Typography,
 } from '@mui/material';
@@ -21,7 +21,8 @@ export default function ComposeList() {
   const [rows, setRows] = useState(null);
   const [q, setQ] = useState('');
   const [error, setError] = useState('');
-  const [choosing, setChoosing] = useState(false);
+  const [params] = useSearchParams();
+  const [choosing, setChoosing] = useState(params.get('new') === '1');
 
   useEffect(() => {
     const t = setTimeout(() => api.get('/doc-centre/composed', { params: { q: q || undefined }, _silent: true })

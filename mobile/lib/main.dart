@@ -87,7 +87,7 @@ Future<void> main() async {
       final context = rootNavigatorKey.currentContext;
       if (pendingLink != link || context == null || !context.mounted) return;
       pendingLink = null;
-      openNotificationLink(context, link, role: session.role, can: session.can);
+      openNotificationLink(context, link, role: session.role, can: session.can, session: session);
     });
   }
 

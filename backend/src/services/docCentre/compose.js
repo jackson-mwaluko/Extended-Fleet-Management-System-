@@ -10,6 +10,8 @@
  *   { type: 'signatures', signatories: [{ slot, lines: [text], stamp }] }
  *   { type: 'spacer', size: small|medium|large }
  *   { type: 'pageBreak' }
+ *   { type: 'image', key, width: small|medium|large|full, align, caption }  (a picture uploaded to the document)
+ *   { type: 'recipient', lines: [text] }  (the addressee block of a letter)
  * Text may use **bold**, *italic* and {{placeholders}}.
  *
  * A signatory's slot (1, 2, …) is the signer who signs there when the
@@ -30,7 +32,10 @@ import {
   Table, TableCell, TableRow, TextRun, WidthType,
 } from 'docx';
 
-export const BLOCK_TYPES = ['heading', 'paragraph', 'list', 'table', 'signatures', 'spacer', 'pageBreak'];
+export const BLOCK_TYPES = ['heading', 'paragraph', 'list', 'table', 'signatures', 'spacer', 'pageBreak', 'image', 'recipient'];
+export const MARGINS = { NARROW: 42, NORMAL: 62, WIDE: 85 };
+const WORD_MARGINS = { NARROW: 850, NORMAL: 1240, WIDE: 1700 };
+const IMAGE_WIDTH = { small: 0.3, medium: 0.5, large: 0.75, full: 1 };
 export const FIELD_TYPES = ['text', 'longText', 'date', 'number', 'employee'];
 export const LETTERHEAD_STYLES = ['CLASSIC', 'MODERN', 'MINIMAL'];
 const MAX_BLOCKS = 200;
@@ -146,6 +151,8 @@ export function cleanBlocks(blocks) {
         lines: (Array.isArray(s?.lines) ? s.lines : []).slice(0, 4).map((l) => str(l, 120)),
       })) };
       case 'spacer': return { type, size: ['small', 'medium', 'large'].includes(b.size) ? b.size : 'medium' };
+      case 'image': return { type, key: str(b.key, 300), width: IMAGE_WIDTH[b.width] ? b.width : 'medium', align: ['left', 'center', 'right'].includes(b.align) ? b.align : 'center', caption: str(b.caption, 200) };
+      case 'recipient': return { type, lines: (Array.isArray(b.lines) ? b.lines : []).slice(0, 8).map((l) => str(l, 160)) };
       default: return { type };
     }
   });
@@ -291,25 +298,26 @@ function drawGeneratedFooter(doc, F, { lh, company, n, total }) {
  * background: the UPLOADED letterhead's PDF bytes. Returns { pdf, slots }.
  */
 export async function renderPdf(input) {
-  const { blocks, ctx, labels = {}, letterhead: lh, company, addressLines = [], contactLine = '', logo, background, title, reference } = input;
+  const { blocks, ctx, labels = {}, letterhead: lh, company, addressLines = [], contactLine = '', logo, background, title, reference, images = {}, margin = 'NORMAL' } = input;
+  const side = MARGINS[margin] || SIDE;
   const space = frame(lh);
   const primary = hex(lh?.primaryColour || company?.brandPrimary, '#0A3AA9');
   const slots = [];
 
   const content = await new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: { top: space.first, bottom: space.bottom, left: SIDE, right: SIDE }, info: { Title: title || '', Author: company?.name || '', Subject: reference || '' } });
+    const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: { top: space.first, bottom: space.bottom, left: side, right: side }, info: { Title: title || '', Author: company?.name || '', Subject: reference || '' } });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
     const F = useFonts(doc);
-    const W = A4.width - 2 * SIDE;
+    const W = A4.width - 2 * side;
     const bottom = () => A4.height - space.bottom;
     doc.on('pageAdded', () => { doc.page.margins.top = space.later; doc.y = space.later; });
     const ensure = (h) => { if (doc.y + h > bottom()) doc.addPage(); };
     const page = () => doc.bufferedPageRange().start + doc.bufferedPageRange().count;
 
-    const write = (text, { size = 10.5, align: alignIn = 'left', x = SIDE, width = W, color = '#101828', base = 'regular', gap = 4 } = {}) => {
+    const write = (text, { size = 10.5, align: alignIn = 'left', x = side, width = W, color = '#101828', base = 'regular', gap = 4 } = {}) => {
       let align = alignIn;
       const parts = runs(fill(text, ctx, labels));
       // pdfkit drops a run's leading space: carry it to the end of the run before.
@@ -328,7 +336,7 @@ export async function renderPdf(input) {
       doc.moveDown(gap / 10.5);
     };
 
-    doc.x = SIDE;
+    doc.x = side;
     for (const b of blocks) {
       switch (b.type) {
         case 'heading':
@@ -345,9 +353,9 @@ export async function renderPdf(input) {
           b.items.forEach((item, i) => {
             ensure(16);
             const y = doc.y;
-            doc.font(F.regular).fontSize(10.5).fillColor('#101828').text(b.ordered ? `${i + 1}.` : '•', SIDE + 6, y, { width: 18, lineBreak: false });
+            doc.font(F.regular).fontSize(10.5).fillColor('#101828').text(b.ordered ? `${i + 1}.` : '•', side + 6, y, { width: 18, lineBreak: false });
             doc.y = y;
-            write(item, { x: SIDE + 24, width: W - 24, gap: 3 });
+            write(item, { x: side + 24, width: W - 24, gap: 3 });
           });
           doc.moveDown(0.3);
           break;
@@ -363,14 +371,14 @@ export async function renderPdf(input) {
             const h = Math.max(...cells.map((c) => doc.heightOfString(c, { width: cw - 12, lineGap: 1.5 }))) + 10;
             ensure(h);
             const y = doc.y;
-            if (head) doc.rect(SIDE, y, W, h).fill(tint(primary, 0.88));
+            if (head) doc.rect(side, y, W, h).fill(tint(primary, 0.88));
             cells.forEach((c, ci) => {
-              doc.rect(SIDE + ci * cw, y, cw, h).lineWidth(0.5).strokeColor('#d0d5dd').stroke();
-              doc.font(head ? F.bold : F.regular).fontSize(9.5).fillColor('#101828').text(c, SIDE + ci * cw + 6, y + 5, { width: cw - 12, lineGap: 1.5 });
+              doc.rect(side + ci * cw, y, cw, h).lineWidth(0.5).strokeColor('#d0d5dd').stroke();
+              doc.font(head ? F.bold : F.regular).fontSize(9.5).fillColor('#101828').text(c, side + ci * cw + 6, y + 5, { width: cw - 12, lineGap: 1.5 });
             });
             doc.y = y + h;
           });
-          doc.x = SIDE;
+          doc.x = side;
           doc.moveDown(0.8);
           break;
         }
@@ -385,7 +393,7 @@ export async function renderPdf(input) {
           const cw = (W - gapX * (list.length - 1)) / list.length;
           const pg = page();
           list.forEach((s, i) => {
-            const x = SIDE + i * (cw + gapX);
+            const x = side + i * (cw + gapX);
             const sigW = Math.min(cw, 190);
             slots.push({ slot: s.slot, kind: 'SIGNATURE', page: pg, x, y: top, width: sigW, height: 52 });
             if (s.stamp) {
@@ -398,7 +406,7 @@ export async function renderPdf(input) {
                 .text(fill(l, ctx, labels).replace(/\*\*|\*/g, ''), x, top + 62 + li * 13, { width: cw, lineBreak: false, ellipsis: true });
             });
           });
-          doc.x = SIDE;
+          doc.x = side;
           doc.y = top + need - 4;
           break;
         }
@@ -408,6 +416,32 @@ export async function renderPdf(input) {
         case 'pageBreak':
           doc.addPage();
           break;
+        case 'recipient': {
+          const lines = b.lines.filter((l) => String(l).trim());
+          if (!lines.length) break;
+          ensure(lines.length * 14 + 10);
+          lines.forEach((l, i) => write(l, { base: i === 0 ? 'semi' : 'regular', gap: 0.5 }));
+          doc.moveDown(0.8);
+          break;
+        }
+        case 'image': {
+          const img = images[b.key];
+          if (!img) break;
+          const w = Math.min(W * (IMAGE_WIDTH[b.width] || 0.5), img.width);
+          const h = (img.height / img.width) * w;
+          const maxH = bottom() - space.later - 30;
+          const scale = h > maxH ? maxH / h : 1;
+          const dw = w * scale;
+          const dh = h * scale;
+          ensure(dh + (b.caption ? 18 : 6));
+          const x = b.align === 'left' ? side : b.align === 'right' ? side + W - dw : side + (W - dw) / 2;
+          doc.image(img.data, x, doc.y, { width: dw, height: dh });
+          doc.y += dh + 4;
+          if (b.caption) write(b.caption, { size: 8.5, color: '#667085', align: b.align === 'left' ? 'left' : b.align === 'right' ? 'right' : 'center', gap: 4 });
+          doc.x = side;
+          doc.moveDown(0.5);
+          break;
+        }
         default:
       }
     }
@@ -447,7 +481,7 @@ export async function onBackground(contentBytes, backgroundBytes) {
     page.drawPage(p, { x: 0, y: 0 });
   });
   out.setTitle(content.getTitle() || '');
-  out.setProducer('FleetOps Document Centre');
+  out.setProducer('FleetOps E-Office');
   return Buffer.from(await out.save());
 }
 
@@ -460,7 +494,7 @@ const NONE = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
 const NO_BORDERS = { top: NONE, bottom: NONE, left: NONE, right: NONE, insideHorizontal: NONE, insideVertical: NONE };
 
 /** The document as Word, with a GENERATED-style letterhead in its first-page header. */
-export async function renderDocx({ blocks, ctx, labels = {}, letterhead: lh, company, addressLines = [], contactLine = '', logo, reference, title }) {
+export async function renderDocx({ blocks, ctx, labels = {}, letterhead: lh, company, addressLines = [], contactLine = '', logo, reference, title, images = {}, margin = 'NORMAL' }) {
   const primary = hex(lh?.primaryColour || company?.brandPrimary, '#0A3AA9').slice(1);
   const children = [];
   for (const b of blocks) {
@@ -504,6 +538,18 @@ export async function renderDocx({ blocks, ctx, labels = {}, letterhead: lh, com
       case 'pageBreak':
         children.push(new Paragraph({ children: [new PageBreak()] }));
         break;
+      case 'recipient':
+        b.lines.filter((l) => String(l).trim()).forEach((l, i) => children.push(new Paragraph({ spacing: { after: 20 }, children: wordRuns(l, ctx, labels, { bold: i === 0 }) })));
+        children.push(new Paragraph({ children: [] }));
+        break;
+      case 'image': {
+        const img = images[b.key];
+        if (!img) break;
+        const w = Math.round(Math.min(600 * (IMAGE_WIDTH[b.width] || 0.5), img.width));
+        children.push(new Paragraph({ alignment: W_ALIGN[b.align] || AlignmentType.CENTER, children: [new ImageRun({ type: 'png', data: img.data, transformation: { width: w, height: Math.round((img.height / img.width) * w) } })] }));
+        if (b.caption) children.push(new Paragraph({ alignment: W_ALIGN[b.align] || AlignmentType.CENTER, children: [plain(b.caption, { size: 16, color: '667085' })] }));
+        break;
+      }
       default:
     }
   }
@@ -531,7 +577,7 @@ export async function renderDocx({ blocks, ctx, labels = {}, letterhead: lh, com
   const doc = new Document({
     title: title || '', creator: company?.name || 'FleetOps', description: reference || '',
     sections: [{
-      properties: { titlePage: true, page: { margin: { top: 1300, bottom: 1100, left: 1240, right: 1240, header: 500, footer: 450 } } },
+      properties: { titlePage: true, page: { margin: { top: 1300, bottom: 1100, left: WORD_MARGINS[margin] || 1240, right: WORD_MARGINS[margin] || 1240, header: 500, footer: 450 } } },
       headers: { first: firstHeader, default: laterHeader },
       footers: { first: footer, default: footer },
       children,

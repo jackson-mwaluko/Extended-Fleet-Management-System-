@@ -53,7 +53,7 @@ export default function Letterheads() {
             <Button variant="contained" disableElevation startIcon={<AddIcon />} onClick={() => setEditing({})} sx={{ textTransform: 'none', fontWeight: 800 }}>Add a letterhead</Button>
           </>
         )}>
-        <Typography color="text.secondary">Every document written in the Document Centre uses the company's default letterhead, unless another is chosen.</Typography>
+        <Typography color="text.secondary">Every document written in E-Office uses the company's default letterhead, unless another is chosen.</Typography>
       </DocumentHeader>
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {!rows ? <CircularProgress /> : !rows.length ? (

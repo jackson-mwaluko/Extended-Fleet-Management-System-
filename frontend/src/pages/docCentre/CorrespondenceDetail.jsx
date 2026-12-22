@@ -18,13 +18,14 @@ import { api } from '../../api/client.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { ROLE_LABELS, roleLabel } from '../../utils/roleLadder.js';
 import { AuthImage, PdfPages, PersonPicker, downloadPdf, errorText, pretty } from '../../components/docCentre/docUi.jsx';
-import { CorrStatusChip, DIRECTION_LABEL, PURPOSE_LABEL, RegisterDialog } from './Correspondence.jsx';
+import { CLASSIFICATION_LABEL, CorrStatusChip, DIRECTION_LABEL, PRIORITY_LABEL, PURPOSE_LABEL, RegisterDialog, StageChip } from './Correspondence.jsx';
 
 const when = (d) => (d ? new Date(d).toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 const day = (d) => (d ? new Date(d).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 const EVENT = {
   REGISTERED: 'Registered', UPDATED: 'Details changed', FILES_ADDED: 'Scans added', ROUTED: 'Circulated', READ: 'Opened', ACKNOWLEDGED: 'Acknowledged',
   ACTION_DONE: 'Action done', CLOSED: 'Closed', REOPENED: 'Reopened', REPLIED: 'Reply registered', REPLY_STARTED: 'Reply started',
+  DISPATCHED: 'Dispatched', ARCHIVED: 'Archived', ESCALATED: 'Escalated',
   LEGAL_HOLD: 'Put on legal hold', HOLD_RELEASED: 'Legal hold released', DISPOSED: 'Disposed of',
 };
 
@@ -34,7 +35,7 @@ export default function CorrespondenceDetail() {
   const { toast } = useToast();
   const [c, setC] = useState(null);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState(null); // route | done | close | edit | reply
+  const [dialog, setDialog] = useState(null); // route | done | close | edit | reply | dispatch
   const [fileTab, setFileTab] = useState(0);
 
   const load = useCallback(() => api.get(`/doc-centre/correspondence/${id}`, { _silent: true }).then((r) => setC(r.data.data))
@@ -73,6 +74,8 @@ export default function CorrespondenceDetail() {
                 {c.status !== 'CLOSED' && <Button variant="contained" disableElevation onClick={() => setDialog('route')} sx={{ textTransform: 'none', fontWeight: 800 }}>Circulate</Button>}
                 {c.direction === 'INCOMING' && c.status !== 'CLOSED' && <Button variant="outlined" onClick={startReply} sx={{ textTransform: 'none' }}>Write a reply</Button>}
                 {c.direction === 'INCOMING' && <Button variant="outlined" onClick={() => setDialog('reply')} sx={{ textTransform: 'none' }}>Register the reply</Button>}
+                {c.me.canDispatch && <Button variant="outlined" onClick={() => setDialog('dispatch')} sx={{ textTransform: 'none' }}>Record dispatch</Button>}
+                {c.me.canArchive && <Button variant="outlined" onClick={() => post('archive', {}, 'Archived.')} sx={{ textTransform: 'none' }}>Archive</Button>}
                 <Button onClick={() => setDialog('edit')} sx={{ textTransform: 'none' }}>Edit</Button>
                 {c.status === 'CLOSED'
                   ? <Button onClick={() => post('reopen', {}, 'Reopened.')} sx={{ textTransform: 'none' }}>Reopen</Button>
@@ -84,8 +87,10 @@ export default function CorrespondenceDetail() {
         <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
           <Chip size="small" variant="outlined" label={DIRECTION_LABEL[c.direction]} />
           <CorrStatusChip status={c.status} />
+          {c.stage && <StageChip stage={c.stage} />}
           <Chip size="small" variant="outlined" label={pretty(c.category)} />
-          {c.confidential && <Chip size="small" variant="outlined" label="Confidential" />}
+          {c.priority && c.priority !== 'NORMAL' && <Chip size="small" variant="outlined" color={c.priority === 'URGENT' ? 'error' : c.priority === 'HIGH' ? 'warning' : 'default'} label={`${PRIORITY_LABEL[c.priority]} priority`} />}
+          {c.classification && c.classification !== 'INTERNAL' ? <Chip size="small" variant="outlined" label={CLASSIFICATION_LABEL[c.classification]} /> : c.confidential && <Chip size="small" variant="outlined" label="Confidential" />}
           {c.legalHold && <Chip size="small" color="secondary" label="Legal hold" />}
           {c.disposedAt && <Chip size="small" color="error" label={`Disposed ${day(c.disposedAt)}`} />}
         </Stack>
@@ -116,6 +121,8 @@ export default function CorrespondenceDetail() {
                   {c.partyReference && <><dt>Their reference</dt><dd>{c.partyReference}</dd></>}
                   {c.letterDate && <><dt>Letter date</dt><dd>{day(c.letterDate)}</dd></>}
                   <dt>{c.direction === 'INCOMING' ? 'Received' : c.direction === 'OUTGOING' ? 'Sent' : 'Issued'}</dt><dd>{day(c.registeredAt)}{c.channel ? ` · ${pretty(c.channel)}` : ''}</dd>
+                  {c.direction === 'OUTGOING' && <><dt>Dispatched</dt><dd>{c.dispatchedAt ? `${day(c.dispatchedAt)}${c.dispatchMethod ? ` · ${pretty(c.dispatchMethod)}` : ''}${c.dispatchReference ? ` · ${c.dispatchReference}` : ''}${c.dispatchedBy ? ` · by ${c.dispatchedBy}` : ''}` : 'Not yet'}</dd></>}
+                  {c.instructions && <><dt>Instructions</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{c.instructions}</dd></>}
                   <dt>Owner</dt><dd>{c.owner?.name || '—'}</dd>
                   <dt>Registered by</dt><dd>{c.registeredBy}</dd>
                   {c.replyNeeded && <><dt>Reply by</dt><dd>{day(c.dueDate)}</dd></>}
@@ -187,10 +194,35 @@ export default function CorrespondenceDetail() {
       {dialog === 'route' && <RouteDialog c={c} onClose={() => setDialog(null)} onDone={(d) => { setC(d); setDialog(null); toast.success('Circulated.'); }} />}
       {dialog === 'done' && <NoteDialog title="Mark your action done" label="What was done?" required onClose={() => setDialog(null)} onSave={async (note) => { if (await post('complete', { note }, 'Marked done.')) setDialog(null); }} />}
       {dialog === 'close' && <NoteDialog title="Close (file) this item" label="Note (optional)" onClose={() => setDialog(null)} onSave={async (note) => { if (await post('close', { note }, 'Closed.')) setDialog(null); }} />}
+      {dialog === 'dispatch' && <DispatchDialog onClose={() => setDialog(null)} onSave={async (body) => { if (await post('dispatch', body, 'Dispatch recorded.')) setDialog(null); }} />}
       {dialog === 'edit' && <EditDialog c={c} onClose={() => setDialog(null)} onDone={(d) => { setC(d); setDialog(null); }} />}
       {dialog === 'reply' && <RegisterDialog initial={{ direction: 'OUTGOING', inReplyToId: c.id, subject: `RE: ${c.subject}`, partyName: c.partyName || '', partyAddress: c.partyAddress || '', category: c.category, confidential: c.confidential }}
         onClose={() => setDialog(null)} onDone={(r) => { setDialog(null); navigate(`/doc-centre/correspondence/${r.id}`); }} />}
     </DocumentWorkspace>
+  );
+}
+
+const DISPATCH_METHOD = { HAND: 'By hand', POST: 'Post', EMAIL: 'Email', COURIER: 'Courier', PORTAL: 'Portal', OTHER: 'Other' };
+function DispatchDialog({ onClose, onSave }) {
+  const [form, setForm] = useState({ method: 'COURIER', reference: '', at: new Date().toISOString().slice(0, 10) });
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth sx={documentDialogSx}>
+      <DialogTitle sx={{ fontWeight: 900 }}>Record the dispatch</DialogTitle>
+      <DialogContent>
+        <Stack spacing={1.75} sx={{ pt: 1 }}>
+          <TextField select size="small" label="Sent by" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
+            {Object.entries(DISPATCH_METHOD).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+          </TextField>
+          <TextField size="small" label="Tracking or reference number (optional)" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} inputProps={{ maxLength: 120 }} />
+          <TextField size="small" type="date" label="Sent on" InputLabelProps={{ shrink: true }} value={form.at} onChange={(e) => setForm({ ...form, at: e.target.value })} />
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="contained" disableElevation disabled={busy} onClick={async () => { setBusy(true); await onSave({ method: form.method, reference: form.reference || undefined, at: form.at || undefined }); setBusy(false); }}>Save</Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 
@@ -273,7 +305,7 @@ function RouteDialog({ c, onClose, onDone }) {
 }
 
 function EditDialog({ c, onClose, onDone }) {
-  const [form, setForm] = useState({ subject: c.subject, partyName: c.partyName || '', partyReference: c.partyReference || '', summary: c.summary || '', replyNeeded: c.replyNeeded, dueDate: c.dueDate ? c.dueDate.slice(0, 10) : '', confidential: c.confidential });
+  const [form, setForm] = useState({ subject: c.subject, partyName: c.partyName || '', partyReference: c.partyReference || '', summary: c.summary || '', replyNeeded: c.replyNeeded, dueDate: c.dueDate ? c.dueDate.slice(0, 10) : '', priority: c.priority || 'NORMAL', classification: c.classification || (c.confidential ? 'CONFIDENTIAL' : 'INTERNAL'), instructions: c.instructions || '' });
   const [owner, setOwner] = useState(c.owner);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -305,9 +337,16 @@ function EditDialog({ c, onClose, onDone }) {
               {form.replyNeeded && <TextField size="small" type="date" label="Reply by" InputLabelProps={{ shrink: true }} value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value })} />}
             </Stack>
           )}
-          <TextField select size="small" label="Confidential" value={form.confidential ? 'yes' : 'no'} onChange={(e) => set({ confidential: e.target.value === 'yes' })}>
-            <MenuItem value="no">No</MenuItem><MenuItem value="yes">Yes: only the people it is given to, and the Super Admin</MenuItem>
-          </TextField>
+          <TextField size="small" label="Instructions (what must be done with it)" value={form.instructions} onChange={(e) => set({ instructions: e.target.value })} multiline minRows={2} />
+          <Stack direction="row" spacing={1}>
+            <TextField select size="small" fullWidth label="Priority" value={form.priority} onChange={(e) => set({ priority: e.target.value })}>
+              {Object.entries(PRIORITY_LABEL).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" fullWidth label="Classification" value={form.classification} onChange={(e) => set({ classification: e.target.value })}
+              helperText={form.classification === 'RESTRICTED' ? 'Only the people on it' : form.classification === 'CONFIDENTIAL' ? 'Only the people it is given to, and the Super Admin' : ' '}>
+              {Object.entries(CLASSIFICATION_LABEL).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+            </TextField>
+          </Stack>
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>

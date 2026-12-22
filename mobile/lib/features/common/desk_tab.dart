@@ -61,7 +61,7 @@ class DeskTab extends ConsumerWidget {
             ]),
             // Someone named on an expense approval chain approves from here.
             const Padding(padding: EdgeInsets.only(top: 12), child: PendingApprovalsCard(hideWhenEmpty: true)),
-            // Documents waiting for my signature, or circulated to me (Document Centre module).
+            // Documents waiting for my signature, or circulated to me (E-Office module).
             const Padding(padding: EdgeInsets.only(top: 12), child: DocCentreCard(hideWhenEmpty: true)),
             if (needs.isEmpty && overdue.isEmpty && next.isEmpty && blocked.isEmpty)
               EmptyView(title: tr('All clear'), subtitle: tr('Nothing needs you right now.'), icon: Iconsax.like_1).animateIn(4),

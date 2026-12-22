@@ -13132,13 +13132,77 @@ model ComposedDocument {
   fields          Json
   values          Json
   confidential    Boolean  @default(false)
-  status          String   @default("DRAFT") // DRAFT | SENT
+  status          String   @default("DRAFT") // DRAFT | IN_REVIEW | APPROVED | SENT
   signDocumentId  String?
   createdById     String
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+  // E-Office spec phase 2: page margins, review before signing, controlled versions.
+  margin          String   @default("NORMAL") // NARROW | NORMAL | WIDE
+  images          Json     @default("[]") // [{ key, name, width, height }]: pictures uploaded to this document
+  reviewRound     Int      @default(0)
+  submittedAt     DateTime?
+  approvedAt      DateTime?
+  revision        Int      @default(1)
+  previousId      String? // the finalized document this revision replaces
+  lastSnapshotAt  DateTime?
+
+  reviews   ComposedReview[]
+  comments  ComposedComment[]
+  snapshots ComposedSnapshot[]
 
   @@index([companyId, createdById])
+  @@index([previousId])
+}
+
+// One reviewer's decision on one review round of a builder document.
+model ComposedReview {
+  id         String           @id @default(cuid())
+  documentId String
+  document   ComposedDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  round      Int
+  reviewerId String
+  status     String           @default("PENDING") // PENDING | APPROVED | CHANGES_REQUESTED
+  note       String?
+  actedById  String? // the reviewer, or their delegate
+  decidedAt  DateTime?
+  createdAt  DateTime         @default(now())
+
+  @@unique([documentId, round, reviewerId])
+  @@index([reviewerId, status])
+}
+
+// A review comment, optionally on one block of the document.
+model ComposedComment {
+  id           String           @id @default(cuid())
+  documentId   String
+  document     ComposedDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  authorId     String
+  blockIndex   Int?
+  quote        String?
+  body         String
+  resolvedAt   DateTime?
+  resolvedById String?
+  createdAt    DateTime         @default(now())
+
+  @@index([documentId, createdAt])
+}
+
+// A saved copy of a builder document's content (version history and recovery).
+model ComposedSnapshot {
+  id         String           @id @default(cuid())
+  documentId String
+  document   ComposedDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  number     Int
+  title      String
+  blocks     Json
+  fields     Json
+  values     Json
+  reason     String           @default("AUTO") // AUTO | MANUAL | REVIEW | RESTORE | FINAL
+  savedById  String
+  createdAt  DateTime         @default(now())
+
+  @@unique([documentId, number])
 }
 
 // ── Document Centre phase 3: correspondence, circulation, archive, retention ──
@@ -13168,6 +13232,19 @@ model Correspondence {
   files          Json?
   signDocumentId String? // the signed document this letter is (outgoing)
   inReplyToId    String?
+  // E-Office spec phase 1: priority, classification, remarks, response and dispatch, archive.
+  stage             String    @default("REGISTERED") // REGISTERED | ASSIGNED | UNDER_REVIEW | AWAITING_RESPONSE | RESPONSE_PREPARED | ACTIONED | DISPATCHED | CLOSED | ARCHIVED (kept by refreshStage)
+  priority          String    @default("NORMAL") // LOW | NORMAL | HIGH | URGENT
+  classification    String    @default("INTERNAL") // GENERAL | INTERNAL | CONFIDENTIAL | RESTRICTED (CONFIDENTIAL/RESTRICTED keep confidential = true)
+  instructions      String? // instructions and remarks on receipt
+  responseStartedAt DateTime? // a reply was started in the document builder
+  dispatchedAt      DateTime? // outgoing: when it actually went
+  dispatchedById    String?
+  dispatchMethod    String? // HAND | POST | EMAIL | COURIER | PORTAL | OTHER
+  dispatchReference String? // tracking or courier number, email address…
+  escalatedAt       DateTime? // overdue reply raised with the owner's managers
+  archivedAt        DateTime?
+  archivedById      String?
   legalHold      Boolean               @default(false)
   closedAt       DateTime?
   disposedAt     DateTime?
@@ -13181,6 +13258,7 @@ model Correspondence {
 
   @@index([companyId, direction, status])
   @@index([ownerId, status])
+  @@index([companyId, stage])
 }
 
 // One person a letter or memo was circulated to: to act on, to read, or to
@@ -13247,6 +13325,14 @@ model SignDelegation {
   createdAt   DateTime  @default(now())
   revokedAt   DateTime?
   revokedById String?
+  // E-Office spec phase 2: out-of-office. What the delegate may act on
+  // (SIGNING keeps its meaning; the others route E-Office approvals and work),
+  // limits they must respect, and the approved leave it came from.
+  scopes          String[]  @default(["SIGNING"])
+  limits          String?
+  excludeConfidential Boolean @default(true)
+  leaveRequestId  String?
+  closedNoticeAt  DateTime?
 
   @@index([delegateId, startsAt, endsAt])
   @@index([userId, startsAt, endsAt])
@@ -13445,4 +13531,476 @@ model TreasuryGuarantee {
   updatedAt       DateTime  @updatedAt
 
   @@index([companyId, status, expiryDate])
+}
+
+// ── E-Office: office tasks (phase 2) ─────────────────────
+// A task a manager gives to someone in their team (or that comes from another
+// E-Office record later, such as a meeting action point). A person's own
+// to-dos stay in Note (type TODO); My To-Do shows both.
+model OfficeTask {
+  id                String    @id @default(cuid())
+  companyId         String
+  number            String    @unique // <CODE>/TSK/2027/0001
+  title             String
+  description       String?
+  priority          String    @default("NORMAL") // LOW | NORMAL | HIGH | URGENT
+  status            String    @default("TODO") // TODO | IN_PROGRESS | DONE | CANCELLED
+  progress          Int       @default(0) // 0-100, set by the assignee
+  dueDate           DateTime?
+  assigneeId        String
+  assignedById      String
+  batchId           String? // tasks given together to several people
+  sourceModule      String?
+  sourceId          String?
+  attachments       Json? // [{ name, key, type, size, hash, at }]
+  completedAt       DateTime?
+  completedNote     String?
+  dueReminderAt     DateTime?
+  overdueNotifiedAt DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  comments          OfficeTaskComment[]
+
+  @@index([companyId, status])
+  @@index([assigneeId, status])
+  @@index([assignedById, status])
+  @@index([batchId])
+  @@index([dueDate])
+}
+
+model OfficeTaskComment {
+  id        String     @id @default(cuid())
+  taskId    String
+  task      OfficeTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String
+  kind      String     @default("COMMENT") // COMMENT | STATUS | EDIT
+  body      String
+  createdAt DateTime   @default(now())
+
+  @@index([taskId, createdAt])
+}
+
+// ── E-Office: Book Appointment (phase 3) ─────────────────
+// When a person may be booked, and the code behind their public booking link / QR.
+model OfficeAvailability {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  companyId      String
+  enabled        Boolean  @default(true)
+  allowExternal  Boolean  @default(true) // outside visitors may book by link / QR
+  publicCode     String   @unique
+  slotMinutes    Int      @default(30)
+  bufferMinutes  Int      @default(0)
+  minNoticeHours Int      @default(2)
+  maxDaysAhead   Int      @default(30)
+  timezone       String   @default("Africa/Dar_es_Salaam")
+  weekly         Json // { "1": [{ "from": "09:00", "to": "12:00" }], ... } 0 = Sunday
+  blocked        Json? // [{ "from": "2027-01-10", "to": "2027-01-12", "reason": "Travel" }]
+  location       String?
+  note           String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model OfficeAppointment {
+  id              String    @id @default(cuid())
+  companyId       String
+  number          String    @unique // <CODE>/APT/2027/0001
+  hostId          String
+  external        Boolean   @default(false)
+  requesterId     String? // staff who booked (null for an outside visitor)
+  visitorName     String?
+  visitorOrg      String?
+  visitorEmail    String?
+  visitorPhone    String?
+  subject         String
+  purpose         String?
+  mode            String    @default("IN_PERSON") // IN_PERSON | ONLINE | PHONE
+  location        String?
+  meetingLink     String?
+  start           DateTime
+  end             DateTime
+  status          String    @default("PENDING") // PENDING | ACCEPTED | DECLINED | PROPOSED | CANCELLED | COMPLETED | NO_SHOW
+  proposedStart   DateTime?
+  proposedEnd     DateTime?
+  responseNote    String?
+  respondedAt     DateTime?
+  cancelledById   String?
+  cancelReason    String?
+  manageTokenHash String?   @unique // the visitor's own link to check, cancel or accept a new time
+  reminderSentAt  DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([hostId, start])
+  @@index([requesterId, start])
+  @@index([companyId, start])
+  @@index([status, start])
+}
+
+// ── E-Office spec phase 1: memos, circulars and announcements ──
+// Published to an audience; read receipts and, when required, an
+// acknowledgement register (one row per person reached).
+model OfficeNotice {
+  id              String    @id @default(cuid())
+  companyId       String
+  number          String    @unique // <CODE>/CIR/2027/0001
+  kind            String    @default("MEMO") // MEMO | DIRECTIVE | CIRCULAR | DEPARTMENT_NOTICE | ANNOUNCEMENT | URGENT
+  title           String
+  body            String // plain text with **bold**, lists and paragraphs
+  audience        Json // { everyone, departmentIds, roles, userIds, myTeam }
+  requiresAck     Boolean   @default(false)
+  status          String    @default("DRAFT") // DRAFT | PENDING_APPROVAL | SCHEDULED | PUBLISHED | REJECTED | WITHDRAWN
+  authorId        String
+  approverId      String?
+  approvedAt      DateTime?
+  decisionNote    String?
+  publishAt       DateTime?
+  publishedAt     DateTime?
+  expiresAt       DateTime?
+  files           Json?
+  signDocumentId  String? // the signed letterhead version, when there is one
+  lastReminderAt  DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  recipients      OfficeNoticeRecipient[]
+
+  @@index([companyId, status, publishedAt])
+  @@index([authorId, status])
+  @@index([approverId, status])
+}
+
+model OfficeNoticeRecipient {
+  id             String       @id @default(cuid())
+  noticeId       String
+  notice         OfficeNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  userId         String
+  readAt         DateTime?
+  acknowledgedAt DateTime?
+  remindedAt     DateTime?
+  reminders      Int          @default(0)
+
+  @@unique([noticeId, userId])
+  @@index([userId, acknowledgedAt])
+}
+
+// ── E-Office spec phase 1: meetings, minutes and action points ──
+// Action points become OfficeTask rows (sourceModule MEETING, sourceId = meeting id).
+model OfficeMeeting {
+  id                  String    @id @default(cuid())
+  companyId           String
+  number              String    @unique // <CODE>/MTG/2027/0001
+  seriesId            String? // meetings created together as a recurring series
+  title               String
+  organizerId         String
+  chairId             String?
+  secretaryId         String?
+  start               DateTime
+  end                 DateTime
+  location            String?
+  onlineLink          String?
+  agenda              Json // [{ title, presenter, notes }]
+  files               Json?
+  status              String    @default("SCHEDULED") // SCHEDULED | HELD | CANCELLED
+  cancelReason        String?
+  guests              Json? // people from outside: [{ name, organisation }]
+  minutes             Json? // { items: [{ agendaIndex, title, discussion, decisions[], resolutions[], actions: [{ title, assigneeId, dueDate, taskId }] }], notes }
+  minutesStatus       String    @default("NONE") // NONE | DRAFT | IN_REVIEW | APPROVED
+  minutesSubmittedAt  DateTime?
+  minutesApprovedAt   DateTime?
+  minutesApprovedById String?
+  minutesComposedId   String? // the minutes as a letterhead document (for signing)
+  reminderSentAt      DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  participants        OfficeMeetingParticipant[]
+
+  @@index([companyId, start])
+  @@index([organizerId, start])
+  @@index([seriesId])
+}
+
+model OfficeMeetingParticipant {
+  id          String        @id @default(cuid())
+  meetingId   String
+  meeting     OfficeMeeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  userId      String
+  response    String        @default("PENDING") // PENDING | ACCEPTED | DECLINED
+  attendance  String? // PRESENT | APOLOGY | ABSENT
+  reviewedAt  DateTime? // agreed the draft minutes
+
+  @@unique([meetingId, userId])
+  @@index([userId])
+}
+
+// ── E-Office spec phase 1: internal service desk ──
+// Categories per department with their SLA; companyId null = built-in default.
+// routeTo sends a request type to an existing workflow instead of a desk ticket:
+// ISSUE (ICT / facilities issue reporting), PAYMENT (payment requests), PROCUREMENT (purchase requests).
+model OfficeServiceCategory {
+  id               String   @id @default(cuid())
+  companyId        String?
+  department       String // ICT | ADMINISTRATION | HR | FINANCE | LEGAL
+  code             String
+  name             String
+  description      String?
+  responseHours    Int      @default(8)
+  resolutionHours  Int      @default(72)
+  approvalRequired Boolean  @default(false) // the requester's manager approves first
+  handlerRoles     String[] @default([])
+  routeTo          String? // ISSUE | PAYMENT | PROCUREMENT
+  active           Boolean  @default(true)
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([companyId, code])
+  @@index([department, active])
+}
+
+model OfficeServiceRequest {
+  id                String    @id @default(cuid())
+  companyId         String
+  number            String    @unique // <CODE>/SR/2027/0001
+  requesterId       String
+  department        String
+  categoryId        String
+  subject           String
+  description       String
+  priority          String    @default("NORMAL") // LOW | NORMAL | HIGH | URGENT
+  status            String    @default("SUBMITTED") // SUBMITTED | ASSIGNED | IN_PROGRESS | AWAITING_INFORMATION | AWAITING_APPROVAL | RESOLVED | CLOSED | REOPENED | REJECTED
+  assigneeId        String?
+  approverId        String?
+  approvedAt        DateTime?
+  attachments       Json?
+  responseDueAt     DateTime
+  resolutionDueAt   DateTime
+  firstResponseAt   DateTime?
+  resolvedAt        DateTime?
+  closedAt          DateTime?
+  resolution        String?
+  responseBreachedAt DateTime?
+  escalatedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  comments          OfficeServiceComment[]
+
+  @@index([companyId, department, status])
+  @@index([requesterId, status])
+  @@index([assigneeId, status])
+}
+
+model OfficeServiceComment {
+  id        String               @id @default(cuid())
+  requestId String
+  request   OfficeServiceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  userId    String
+  kind      String               @default("COMMENT") // COMMENT | INTERNAL | STATUS
+  body      String
+  createdAt DateTime             @default(now())
+
+  @@index([requestId, createdAt])
+}
+
+// ── E-Office spec phase 2: rooms, equipment and pool vehicles ──
+// A bookable resource. Pool vehicles point at Fleet's own vehicle (no copy):
+// their availability is Fleet's status and open trips.
+model OfficeResource {
+  id           String    @id @default(cuid())
+  companyId    String
+  kind         String // MEETING_ROOM | BOARDROOM | TRAINING_ROOM | PROJECTOR | PRESENTATION | EQUIPMENT | VEHICLE | OTHER
+  name         String
+  location     String?
+  capacity     Int?
+  facilities   Json      @default("[]") // ["Screen", "Video call", …]
+  description  String?
+  adminId      String? // responsible administrator
+  needsApproval Boolean  @default(false)
+  openFrom     String    @default("07:00") // HH:mm, office time
+  openTo       String    @default("19:00")
+  openDays     Json      @default("[1,2,3,4,5]") // 0 = Sunday
+  maxHours     Int       @default(8)
+  vehicleId    String?
+  active       Boolean   @default(true)
+  createdById  String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  blackouts    OfficeResourceBlackout[]
+  reservations OfficeReservation[]
+
+  @@index([companyId, kind, active])
+}
+
+// When a resource cannot be booked (maintenance, repairs, reserved for an event).
+model OfficeResourceBlackout {
+  id          String         @id @default(cuid())
+  resourceId  String
+  resource    OfficeResource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  startsAt    DateTime
+  endsAt      DateTime
+  reason      String
+  createdById String
+  createdAt   DateTime       @default(now())
+
+  @@index([resourceId, startsAt])
+}
+
+model OfficeReservation {
+  id             String         @id @default(cuid())
+  companyId      String
+  number         String         @unique // <CODE>/RES/2027/0001
+  resourceId     String
+  resource       OfficeResource @relation(fields: [resourceId], references: [id])
+  userId         String // who booked
+  title          String
+  notes          String?
+  attendees      Int?
+  startsAt       DateTime
+  endsAt         DateTime
+  status         String         @default("CONFIRMED") // PENDING | CONFIRMED | REJECTED | CANCELLED
+  seriesId       String?
+  meetingId      String?
+  decidedById    String?
+  decidedForId   String? // when a delegate decided for the administrator
+  decidedAt      DateTime?
+  decisionNote   String?
+  cancelledById  String?
+  cancelReason   String?
+  reminderSentAt DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([resourceId, startsAt])
+  @@index([userId, startsAt])
+  @@index([companyId, status, startsAt])
+  @@index([seriesId])
+}
+
+// ── E-Office spec phase 2: knowledge centre (policies, SOPs, handbooks …) ──
+model KnowledgeDocument {
+  id             String    @id @default(cuid())
+  companyId      String
+  number         String    @unique // <CODE>/KB/2027/0001
+  category       String // POLICY | SOP | HANDBOOK | GUIDELINE | TRAINING | FORM | TEMPLATE | DIRECTIVE | FAQ
+  title          String
+  summary        String?
+  departmentIds  Json      @default("[]") // empty = the whole company
+  tags           Json      @default("[]")
+  relatedIds     Json      @default("[]")
+  ownerId        String
+  status         String    @default("DRAFT") // DRAFT | PUBLISHED | RETIRED (versions carry their own approval)
+  publishedVersion Int?
+  ackVersion     Int? // the version people must acknowledge (the last significant one)
+  requiresAck    Boolean   @default(false)
+  effectiveDate  DateTime?
+  reviewDate     DateTime?
+  expiryDate     DateTime?
+  reviewNoticeAt DateTime?
+  expiryNoticeAt DateTime?
+  createdById    String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  versions        KnowledgeVersion[]
+  acknowledgements KnowledgeAcknowledgement[]
+
+  @@index([companyId, category, status])
+}
+
+model KnowledgeVersion {
+  id           String            @id @default(cuid())
+  documentId   String
+  document     KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version      Int
+  body         String            @default("")
+  files        Json              @default("[]")
+  changeNote   String?
+  significant  Boolean           @default(true) // significant revisions need fresh acknowledgement
+  status       String            @default("DRAFT") // DRAFT | PENDING_APPROVAL | PUBLISHED | SUPERSEDED | REJECTED
+  approverId   String?
+  decidedById  String?
+  decidedForId String?
+  decidedAt    DateTime?
+  decisionNote String?
+  publishedAt  DateTime?
+  createdById  String
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@unique([documentId, version])
+  @@index([approverId, status])
+}
+
+model KnowledgeAcknowledgement {
+  id             String            @id @default(cuid())
+  documentId     String
+  document       KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version        Int
+  userId         String
+  acknowledgedAt DateTime          @default(now())
+  remindedAt     DateTime?
+
+  @@unique([documentId, version, userId])
+  @@index([userId])
+}
+
+// ── E-Office spec phase 2: visitors at reception ──
+model OfficeVisitor {
+  id            String    @id @default(cuid())
+  companyId     String
+  number        String    @unique // <CODE>/VIS/2027/0001
+  name          String
+  organization  String?
+  phone         String?
+  email         String?
+  idNumber      String? // ID shown at reception (restricted)
+  hostId        String
+  purpose       String
+  appointmentId String?   @unique
+  expectedAt    DateTime
+  arrivedAt     DateTime?
+  checkedInAt   DateTime?
+  checkedOutAt  DateTime?
+  passNumber    String?
+  status        String    @default("EXPECTED") // EXPECTED | ARRIVED | WAITING | CHECKED_IN | CHECKED_OUT | CANCELLED | NO_SHOW
+  notes         String?
+  registeredById String
+  checkedInById String?
+  checkedOutById String?
+  anonymizedAt  DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([companyId, expectedAt])
+  @@index([hostId, expectedAt])
+  @@index([status, expectedAt])
+}
+
+// Per-company visitor rules: how long personal details are kept.
+model OfficeVisitorSetting {
+  companyId     String   @id
+  retentionDays Int      @default(90)
+  receptionIds  Json     @default("[]") // staff who work reception / security, besides the reception roles
+  updatedById   String?
+  updatedAt     DateTime @updatedAt
+}
+
+// ── E-Office spec phase 3: escalation rules (configured per company in E-Office Settings) ──
+// One row per record and rule: how often it has been escalated, so a rule
+// escalates at most its configured number of times, at its interval, once
+// across every server. A failed run keeps lastError and is tried again.
+model OfficeEscalation {
+  id        String    @id @default(cuid())
+  companyId String
+  kind      String // TASK | CORRESPONDENCE | SERVICE | SIGNING | REVIEW | APPROVAL
+  recordId  String // the record (a route, step or review id where one record has several people)
+  times     Int       @default(0)
+  lastAt    DateTime?
+  lastError String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([kind, recordId])
+  @@index([companyId, kind])
 }

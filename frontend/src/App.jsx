@@ -177,6 +177,31 @@ const Letterheads = lazyWithRetry(() => import('./pages/docCentre/Letterheads.js
 const Correspondence = lazyWithRetry(() => import('./pages/docCentre/Correspondence.jsx'));
 const CorrespondenceDetail = lazyWithRetry(() => import('./pages/docCentre/CorrespondenceDetail.jsx'));
 const DocArchive = lazyWithRetry(() => import('./pages/docCentre/Archive.jsx'));
+const MyTodo = lazyWithRetry(() => import('./pages/docCentre/MyTodo.jsx'));
+const TeamTasks = lazyWithRetry(() => import('./pages/docCentre/TeamTasks.jsx'));
+const Appointments = lazyWithRetry(() => import('./pages/docCentre/Appointments.jsx'));
+const MyAvailability = lazyWithRetry(() => import('./pages/docCentre/MyAvailability.jsx'));
+const MyCalendar = lazyWithRetry(() => import('./pages/docCentre/MyCalendar.jsx'));
+const ActionCentre = lazyWithRetry(() => import('./pages/docCentre/ActionCentre.jsx'));
+const OfficeNotices = lazyWithRetry(() => import('./pages/docCentre/Notices.jsx'));
+const OfficeNoticesManage = lazyWithRetry(() => import('./pages/docCentre/NoticesManage.jsx'));
+const OfficeMeetings = lazyWithRetry(() => import('./pages/docCentre/Meetings.jsx'));
+const OfficeServiceRequests = lazyWithRetry(() => import('./pages/docCentre/ServiceRequests.jsx'));
+const OfficeServiceDesk = lazyWithRetry(() => import('./pages/docCentre/ServiceDesk.jsx'));
+const OfficeResources = lazyWithRetry(() => import('./pages/docCentre/Resources.jsx'));
+const OfficeReservations = lazyWithRetry(() => import('./pages/docCentre/Reservations.jsx'));
+const OfficeResourceSettings = lazyWithRetry(() => import('./pages/docCentre/ResourceSettings.jsx'));
+const OfficeKnowledge = lazyWithRetry(() => import('./pages/docCentre/Knowledge.jsx'));
+const OfficeKnowledgeManage = lazyWithRetry(() => import('./pages/docCentre/KnowledgeManage.jsx'));
+const OfficeVisitors = lazyWithRetry(() => import('./pages/docCentre/Visitors.jsx'));
+const OfficeOutOfOffice = lazyWithRetry(() => import('./pages/docCentre/OutOfOffice.jsx'));
+const OfficeWorkspace = lazyWithRetry(() => import('./pages/docCentre/Workspace.jsx'));
+const OfficeExecutive = lazyWithRetry(() => import('./pages/docCentre/ExecutiveDashboard.jsx'));
+const OfficeSearch = lazyWithRetry(() => import('./pages/docCentre/Search.jsx'));
+const OfficeSettingsPage = lazyWithRetry(() => import('./pages/docCentre/OfficeSettings.jsx'));
+const OfficeAuditLog = lazyWithRetry(() => import('./pages/docCentre/AuditLog.jsx'));
+const PublicBookAppointment = lazyWithRetry(() => import('./pages/public/BookAppointment.jsx'));
+const PublicManageAppointment = lazyWithRetry(() => import('./pages/public/ManageAppointment.jsx'));
 const TreasuryDashboard = lazyWithRetry(() => import('./pages/treasury/TreasuryDashboard.jsx'));
 const TreasuryQueue = lazyWithRetry(() => import('./pages/treasury/TreasuryQueue.jsx'));
 const TreasuryPayments = lazyWithRetry(() => import('./pages/treasury/TreasuryPayments.jsx'));
@@ -387,10 +412,13 @@ export default function App() {
       <Route path="/a/:code" element={publicPage(<PublicAsset />)} />
       {/* Public — Fleet vehicle/trailer QR page (opaque token, masked info) */}
       <Route path="/fleet/qr/:token" element={publicPage(<FleetQrPage />)} />
-      {/* Public — check a signed Document Centre document (QR on its certificate page) */}
+      {/* Public — check a signed E-Office document (QR on its certificate page) */}
       <Route path="/verify/:code" element={publicPage(<VerifyDocument />)} />
       {/* Public — someone outside the company signs from the link emailed to them */}
       <Route path="/sign/:token" element={publicPage(<ExternalSign />)} />
+      {/* Public — an outside visitor books time with someone (their link / QR), then follows it by the emailed link */}
+      <Route path="/book/:code" element={publicPage(<PublicBookAppointment />)} />
+      <Route path="/appointment/:token" element={publicPage(<PublicManageAppointment />)} />
 
       <Route element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>}>
         <Route index element={<Dashboard />} />
@@ -539,7 +567,7 @@ export default function App() {
         <Route path="sheq/cases/:id" element={<SheqCaseDetail />} />
         {/* A shared incident report: outside /sheq so the people it was shared with can open it. */}
         <Route path="incident-reports/:id" element={<IncidentReportView />} />
-        {/* Document Centre: everyone signs, so it is open to every signed-in user. */}
+        {/* E-Office: everyone signs, so it is open to every signed-in user. */}
         <Route path="doc-centre" element={<DocCentreHome />} />
         <Route path="doc-centre/documents/:id" element={<DocumentPage />} />
         <Route path="doc-centre/signature" element={<MySignature />} />
@@ -552,6 +580,29 @@ export default function App() {
         <Route path="doc-centre/correspondence" element={<Correspondence />} />
         <Route path="doc-centre/correspondence/:id" element={<CorrespondenceDetail />} />
         <Route path="doc-centre/archive" element={<DocArchive />} />
+        <Route path="doc-centre/tasks" element={<MyTodo />} />
+        <Route path="doc-centre/team-tasks" element={<TeamTasks />} />
+        <Route path="doc-centre/appointments" element={<Appointments />} />
+        <Route path="doc-centre/availability" element={<MyAvailability />} />
+        <Route path="doc-centre/calendar" element={<MyCalendar />} />
+        <Route path="doc-centre/action-centre" element={<ActionCentre />} />
+        <Route path="doc-centre/notices" element={<OfficeNotices />} />
+        <Route path="doc-centre/notices/manage" element={<OfficeNoticesManage />} />
+        <Route path="doc-centre/meetings" element={<OfficeMeetings />} />
+        <Route path="doc-centre/service-requests" element={<OfficeServiceRequests />} />
+        <Route path="doc-centre/service-desk" element={<OfficeServiceDesk />} />
+        <Route path="doc-centre/resources" element={<OfficeResources />} />
+        <Route path="doc-centre/reservations" element={<OfficeReservations />} />
+        <Route path="doc-centre/resource-settings" element={<OfficeResourceSettings />} />
+        <Route path="doc-centre/knowledge" element={<OfficeKnowledge />} />
+        <Route path="doc-centre/knowledge/manage" element={<OfficeKnowledgeManage />} />
+        <Route path="doc-centre/visitors" element={<OfficeVisitors />} />
+        <Route path="doc-centre/out-of-office" element={<OfficeOutOfOffice />} />
+        <Route path="doc-centre/workspace" element={<OfficeWorkspace />} />
+        <Route path="doc-centre/executive" element={<OfficeExecutive />} />
+        <Route path="doc-centre/search" element={<OfficeSearch />} />
+        <Route path="doc-centre/settings" element={<OfficeSettingsPage />} />
+        <Route path="doc-centre/audit" element={<OfficeAuditLog />} />
         {/* Treasury module: the server checks roles; a payment is also open to whoever is named on its release chain. */}
         <Route path="treasury" element={<TreasuryDashboard />} />
         <Route path="treasury/queue" element={<TreasuryQueue />} />

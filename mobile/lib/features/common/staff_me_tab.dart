@@ -133,8 +133,8 @@ class StaffMeTab extends ConsumerWidget {
                 SettingsRow(
                   key: const Key('me-doc-centre'),
                   icon: Iconsax.edit_2, color: Accents.blue,
-                  title: tr('Document Centre'),
-                  subtitle: tr('Signing requests, your signature and signed copies'),
+                  title: tr('E-Office'),
+                  subtitle: tr('Signing, tasks, appointments and your signature'),
                   trailing: Builder(builder: (_) {
                     final c = ref.watch(docCountsProvider).value;
                     final n = (c?.sign ?? 0) + (c?.stamp ?? 0);

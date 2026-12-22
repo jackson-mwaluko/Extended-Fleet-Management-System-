@@ -13,7 +13,7 @@
  * Each is built from the same reading the pages use (treasury.detail,
  * transfers.detail), so the access checks are theirs. The voucher, the bank
  * instruction and the transfer instruction can be sent for signature in the
- * Document Centre (docCentre/sources.service), only once released: signing
+ * E-Office (docCentre/sources.service), only once released: signing
  * never stands in for the release chain.
  */
 import PDFDocument from 'pdfkit';

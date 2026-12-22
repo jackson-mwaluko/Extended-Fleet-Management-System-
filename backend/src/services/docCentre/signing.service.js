@@ -1,5 +1,5 @@
 /*
- * Document Centre signing requests.
+ * E-Office signing requests.
  *
  *   upload (DRAFT) → choose signers and place boxes → submit
  *   → each signer signs / stamps / signs and stamps (PIN or app password),
@@ -58,14 +58,14 @@ export const stepName = (s, people) => (s.signerId ? personName(people[s.signerI
 /* ── Delegation: who someone may sign for, right now ─────────────────── */
 
 export async function delegatorsOf(userId, now = new Date()) {
-  const rows = await prisma.signDelegation.findMany({ where: { delegateId: userId, revokedAt: null, startsAt: { lte: now }, endsAt: { gt: now } }, select: { userId: true } });
+  const rows = await prisma.signDelegation.findMany({ where: { delegateId: userId, scopes: { has: 'SIGNING' }, revokedAt: null, startsAt: { lte: now }, endsAt: { gt: now } }, select: { userId: true } });
   return [...new Set(rows.map((r) => r.userId))];
 }
 
 async function delegatesOf(userIds, now = new Date()) {
   const ids = [...new Set(userIds.filter(Boolean))];
   if (!ids.length) return {};
-  const rows = await prisma.signDelegation.findMany({ where: { userId: { in: ids }, revokedAt: null, startsAt: { lte: now }, endsAt: { gt: now } }, select: { userId: true, delegateId: true } });
+  const rows = await prisma.signDelegation.findMany({ where: { userId: { in: ids }, scopes: { has: 'SIGNING' }, revokedAt: null, startsAt: { lte: now }, endsAt: { gt: now } }, select: { userId: true, delegateId: true } });
   const out = {};
   for (const r of rows) (out[r.userId] ||= []).push(r.delegateId);
   return out;
@@ -302,7 +302,27 @@ function checkBox(p, pageCount) {
 }
 
 /**
+ * Boxes laid out for each signer without dragging (the mobile app): a row of
+ * cells across the bottom of the first or last page, rising a row at a time.
+ * Each cell holds a signature box, a stamp box, or both side by side.
+ */
+export function autoBoxes(steps, pageCount, where = 'LAST') {
+  const page = String(where).toUpperCase() === 'FIRST' ? 1 : Math.max(1, pageCount);
+  const out = [];
+  const COLS = 3;
+  steps.forEach((s, i) => {
+    const x = 0.04 + (i % COLS) * 0.31;
+    const y = 0.86 - Math.floor(i / COLS) * 0.115;
+    if (y < 0.02) throw ApiError.badRequest('Too many signers to place automatically. Place the boxes on the web.');
+    if (signs(s.action)) out.push({ i, kind: 'SIGNATURE', page, x, y: y + 0.02, width: stamps(s.action) ? 0.18 : 0.27, height: 0.065 });
+    if (stamps(s.action)) out.push({ i, kind: 'STAMP', page, x: signs(s.action) ? x + 0.19 : x, y, width: 0.1, height: 0.1 });
+  });
+  return out;
+}
+
+/**
  * Saves the details, signers and boxes of a draft (or returned) document.
+ * autoPlace: 'LAST' | 'FIRST' lays the boxes out by itself (autoBoxes) instead of placements.
  * body: { title…, steps: [{ signerId, action, stampId?, designation? }], placements: [{ step (index), kind, page, x, y, width, height }] }
  */
 export async function updateDraft(req, id, body = {}) {
@@ -318,8 +338,9 @@ export async function updateDraft(req, id, body = {}) {
     steps = [];
     for (const [i, s] of body.steps.entries()) steps.push(await checkSigner(current.companyId, s, i));
     const pages = (current.pageSizes || []).length;
-    boxes = (Array.isArray(body.placements) ? body.placements : []).map((p) => {
-      const i = Number(p.step);
+    const asked = body.autoPlace ? autoBoxes(steps, pages, body.autoPlace) : body.placements;
+    boxes = (Array.isArray(asked) ? asked : []).map((p) => {
+      const i = Number(p.step ?? p.i);
       const step = steps[i];
       const kind = String(p.kind || '').toUpperCase();
       if (!step) throw ApiError.badRequest('A box belongs to a signer who is not on the list.');
@@ -489,7 +510,7 @@ export async function act(req, id, body = {}, { confirmed = false } = {}) {
   if (decision === 'COMPLETE') {
     if (signs(mine.action)) {
       signature = await activeSignature(user.id);
-      if (!signature) throw ApiError.badRequest('Set up your signature first (Document Centre → My signature).');
+      if (!signature) throw ApiError.badRequest('Set up your signature first (E-Office → My signature).');
     }
     if (stamps(mine.action)) {
       stampId = mine.stampId || body.stampId;

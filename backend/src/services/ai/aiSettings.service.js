@@ -54,6 +54,7 @@ export const AI_MODULES = [
   { key: 'ict', label: 'ICT Operations', assistant: true },
   { key: 'hr', label: 'HR & Payroll', assistant: true },
   { key: 'treasury', label: 'Treasury', assistant: true },
+  { key: 'documents', label: 'E-Office', assistant: true, note: 'Includes Draft with AI for letters, memos and minutes.' },
 ];
 const MODULE_KEYS = new Set(AI_MODULES.map((m) => m.key));
 
