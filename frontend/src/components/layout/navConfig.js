@@ -34,7 +34,6 @@ import OfficeAwayIcon from '@mui/icons-material/FlightTakeoffOutlined';
 import OfficeConfigIcon from '@mui/icons-material/TuneOutlined';
 import OfficeInsightsIcon from '@mui/icons-material/InsightsOutlined';
 import OfficeSearchIcon from '@mui/icons-material/ManageSearchOutlined';
-import OfficeAuditIcon from '@mui/icons-material/FactCheckOutlined';
 import OfficeWorkflowIcon from '@mui/icons-material/AccountTreeOutlined';
 import TransactionsIcon from '@mui/icons-material/HistoryRounded';
 import AutorenewIcon from '@mui/icons-material/AutorenewOutlined';
@@ -158,7 +157,6 @@ const KNOWLEDGE_AUTHORS = [...new Set(['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_M
 // E-Office spec phase 3 (backend analytics / audit / officeSettings services). The Executive
 // Dashboard also opens for anyone who manages a department; the backend checks that.
 const OFFICE_ANALYTICS_ROLES = [...new Set(['SUPER_ADMIN', 'GCEO', 'GCFO', 'GENERAL_MANAGER', 'HR_MANAGER', 'DEPARTMENT_MANAGER', ...LADDER_DEPARTMENTS.flatMap((d) => d.manager)])];
-const OFFICE_AUDIT_ROLES = ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'HR_MANAGER', 'COMPLIANCE_MANAGER'];
 const OFFICE_SETTINGS_ROLES = ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'HR_MANAGER'];
 const SERVICE_DESK_ROLES = ['SUPER_ADMIN', 'GCEO', 'GENERAL_MANAGER', 'GCFO', 'ICT_ADMIN', 'ICT_TECHNICIAN', 'ICT_ASSISTANT', 'HR_MANAGER', 'HR_OFFICER', 'HR_ASSISTANT', 'FINANCE_MANAGER', 'FINANCE_OFFICER', 'FINANCE_ASSISTANT', 'COMPLIANCE_MANAGER', 'COMPLIANCE_OFFICER'];
 
@@ -265,7 +263,6 @@ export const NAV = [
       { label: 'E-Office Settings', path: '/doc-centre/settings', icon: OfficeConfigIcon, roles: OFFICE_SETTINGS_ROLES, queryExact: true, inside: [
         { label: 'Workflow Configuration', path: '/doc-centre/settings?tab=escalation', icon: OfficeWorkflowIcon, roles: OFFICE_SETTINGS_ROLES, queryExact: true },
       ]},
-      { label: 'Audit Logs', path: '/doc-centre/audit', icon: OfficeAuditIcon, roles: OFFICE_AUDIT_ROLES },
     ]},
   ]},
 

@@ -198,7 +198,6 @@ const OfficeOutOfOffice = lazyWithRetry(() => import('./pages/docCentre/OutOfOff
 const OfficeExecutive = lazyWithRetry(() => import('./pages/docCentre/ExecutiveDashboard.jsx'));
 const OfficeSearch = lazyWithRetry(() => import('./pages/docCentre/Search.jsx'));
 const OfficeSettingsPage = lazyWithRetry(() => import('./pages/docCentre/OfficeSettings.jsx'));
-const OfficeAuditLog = lazyWithRetry(() => import('./pages/docCentre/AuditLog.jsx'));
 const PublicBookAppointment = lazyWithRetry(() => import('./pages/public/BookAppointment.jsx'));
 const PublicManageAppointment = lazyWithRetry(() => import('./pages/public/ManageAppointment.jsx'));
 const TreasuryDashboard = lazyWithRetry(() => import('./pages/treasury/TreasuryDashboard.jsx'));
@@ -602,7 +601,7 @@ export default function App() {
         <Route path="doc-centre/executive" element={<OfficeExecutive />} />
         <Route path="doc-centre/search" element={<OfficeSearch />} />
         <Route path="doc-centre/settings" element={<OfficeSettingsPage />} />
-        <Route path="doc-centre/audit" element={<OfficeAuditLog />} />
+        <Route path="doc-centre/audit" element={<Navigate to="/activity?area=office" replace />} />
         {/* Treasury module: the server checks roles; a payment is also open to whoever is named on its release chain. */}
         <Route path="treasury" element={<TreasuryDashboard />} />
         <Route path="treasury/queue" element={<TreasuryQueue />} />

@@ -125,3 +125,16 @@ describe('activity details', () => {
     expect(await screen.findByText(/were not recorded for this entry/)).toBeInTheDocument();
   });
 });
+
+describe('activity log areas', () => {
+  beforeEach(() => api.get.mockReset());
+
+  it('narrows to E-Office records, also when opened from the old E-Office audit link', async () => {
+    window.history.pushState({}, '', '/activity?area=office');
+    api.get.mockResolvedValue({ data: { data: [{ id: 'o1', action: 'DOC_CENTRE_COMPOSE', entity: 'ComposedDocument', createdAt: new Date().toISOString(), user: { firstName: 'Test', lastName: 'Test' } }], meta: { total: 1 } } });
+    render(<ActivityLog />);
+    expect(await screen.findByText('ComposedDocument')).toBeInTheDocument();
+    expect(api.get).toHaveBeenLastCalledWith('/activity', { params: expect.objectContaining({ area: 'office' }) });
+    window.history.pushState({}, '', '/');
+  });
+});

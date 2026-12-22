@@ -97,6 +97,7 @@ import payrollRoutes from './payroll.js';
 import advanceRoutes from './advance.js';
 import loanRoutes from './loan.js';
 import attendanceRoutes from './attendance.js';
+import { ENTITIES as OFFICE_AUDIT_ENTITIES } from '../services/docCentre/audit.service.js';
 
 const router = Router();
 
@@ -929,7 +930,11 @@ chatRouter.post('/threads/:id/read', chat.readThread);
 router.use('/chat', chatRouter);
 
 /* Activity log */
-const activityCrud = crudController('activityLog', { searchFields: ['action', 'entity'], include: { user: { select: { firstName: true, lastName: true, email: true, username: true, role: true } } }, entity: 'activity' });
+// ?area=office narrows the activity log to E-Office records (Audit and Compliance holds every log).
+const activityCrud = crudController('activityLog', {
+  searchFields: ['action', 'entity'], include: { user: { select: { firstName: true, lastName: true, email: true, username: true, role: true } } }, entity: 'activity',
+  queryFilters: { area: (v) => (v === 'office' ? { entity: { in: Object.keys(OFFICE_AUDIT_ENTITIES) } } : null) },
+});
 const activityRouter = Router();
 activityRouter.use(authenticate, requireSubscribedModule('governance'), executiveModuleAccess('governance'));
 activityRouter.get('/', activityCrud.list);

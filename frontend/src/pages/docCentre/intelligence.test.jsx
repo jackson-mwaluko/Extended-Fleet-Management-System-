@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,6 @@ const { default: Workspace } = await import('./Workspace.jsx');
 const { default: ExecutiveDashboard } = await import('./ExecutiveDashboard.jsx');
 const { default: Search } = await import('./Search.jsx');
 const { default: OfficeSettings } = await import('./OfficeSettings.jsx');
-const { default: AuditLog } = await import('./AuditLog.jsx');
 const { AiDraftDialog, withParagraphs, minutesItems, matchPerson, draftText } = await import('../../components/docCentre/aiDraft.jsx');
 
 const ok = (data) => ({ data: { data } });
@@ -76,7 +75,6 @@ beforeEach(() => {
     if (url === '/doc-centre/executive/records') return ok({ kpi: 'overdueTasks', label: 'Overdue tasks', rows: [{ id: 't9', kind: 'Task', ref: 'TSK-9', title: 'Fix the gate', person: 'Tom Officer', status: 'TODO', due: '2027-01-01', link: '/doc-centre/team-tasks?open=t9' }] });
     if (url === '/doc-centre/search') return ok({ q: 'supply', types: { documents: 'Documents for signing', tasks: 'Tasks' }, groups: [{ type: 'documents', label: 'Documents for signing', total: 1, rows: [{ id: 'd1', ref: 'MWB/DOC/1', title: 'Supply contract', status: 'COMPLETED', link: '/doc-centre/documents/d1', type: 'documents' }] }, { type: 'tasks', label: 'Tasks', total: 0, rows: [] }], total: 1, page: 1, pageSize: 5 });
     if (url === '/doc-centre/office-settings') return ok(SETTINGS);
-    if (url === '/doc-centre/audit') return ok({ total: 1, page: 1, pageSize: 50, areas: ['Signing', 'Tasks'], from: '2026-12-06', to: '2027-01-05', rows: [{ id: 'a1', at: '2027-01-05T08:00:00Z', action: 'EOFFICE_SETTINGS_SAVED', area: 'E-Office Settings', entity: 'OfficeSettings', entityId: 'c1', by: { id: 'gm', name: 'Grace Manager', role: 'GENERAL_MANAGER' }, ipAddress: '1.1.1.1', detail: { after: { features: { ai: false } } } }] });
     if (url === '/doc-centre/ai/status') return ok({ enabled: true, kinds: { LETTER: 'An official letter', IMPROVE: 'Better wording for my text', MINUTES: 'Minutes from my meeting notes' } });
     return ok([]);
   });
@@ -149,15 +147,6 @@ describe('E-Office Settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(state.put).toHaveBeenCalled());
     expect(state.put.mock.calls[0][1].escalation.TASK).toMatchObject({ enabled: true, afterHours: 48, to: ['MANAGER'] });
-  });
-});
-
-describe('Audit Logs', () => {
-  it('lists entries and opens the detail', async () => {
-    wrap(<AuditLog />, '/doc-centre/audit');
-    fireEvent.click(await screen.findByText('Eoffice settings saved'));
-    const panel = await screen.findByText('IP address');
-    expect(within(panel.parentElement).getByText('1.1.1.1')).toBeInTheDocument();
   });
 });
 

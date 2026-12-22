@@ -18,7 +18,7 @@ import { publishableScopeWhere } from '../utils/companyScope.js';
  * @param {boolean}  options.companyScoped  filter by company (+ honour the
  *                   "publish to all companies" flag and the top-bar switcher)
  */
-export function crudController(model, { searchFields = [], include = undefined, entity, companyScoped = false } = {}) {
+export function crudController(model, { searchFields = [], include = undefined, entity, companyScoped = false, queryFilters = {} } = {}) {
   const label = entity || model;
   const delegate = prisma[model];
 
@@ -29,12 +29,14 @@ export function crudController(model, { searchFields = [], include = undefined, 
 
       // Only allow filtering on scalar query params (drop pagination keys).
       const base = {};
+      // queryFilters turn a named query param into a where fragment (e.g. ?area=office).
+      const and = [];
       for (const [k, v] of Object.entries(filters)) {
-        if (v !== undefined && v !== '') base[k] = v;
+        if (v === undefined || v === '') continue;
+        if (queryFilters[k]) { const w = queryFilters[k](v); if (w) and.push(w); } else base[k] = v;
       }
 
       // Company scope and search both want `OR`, so collect them under `AND`.
-      const and = [];
       if (companyScoped) {
         const scope = await publishableScopeWhere(req.user, req.actingCompanyId);
         if (Object.keys(scope).length) and.push(scope);

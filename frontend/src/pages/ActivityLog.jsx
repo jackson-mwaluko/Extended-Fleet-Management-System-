@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   Box, Card, CardContent, Typography, Stack, Avatar, Chip, TextField,
-  InputAdornment, Button, ToggleButtonGroup, ToggleButton, Skeleton, Divider, Tooltip, Collapse, Link,
+  InputAdornment, Button, ToggleButtonGroup, ToggleButton, Skeleton, Divider, Tooltip, Collapse, Link, MenuItem,
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import SearchIcon from '@mui/icons-material/Search';
@@ -198,6 +198,8 @@ function ActivityTimeline() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [search, setSearch] = useState('');
   const [action, setAction] = useState('ALL');
+  // ?area=office: E-Office records only (the old E-Office Audit Logs link lands here).
+  const [area, setArea] = useState(() => (new URLSearchParams(window.location.search).get('area') === 'office' ? 'office' : ''));
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const LIMIT = 30;
@@ -206,10 +208,11 @@ function ActivityTimeline() {
     const params = { page: p, limit: LIMIT };
     if (search.trim()) params.search = search.trim();
     if (action !== 'ALL') params.action = action;
+    if (area) params.area = area;
     const { data } = await api.get('/activity', { params });
     setTotal(data.meta?.total || 0);
     setRows((prev) => (replace ? data.data : [...prev, ...data.data]));
-  }, [search, action]);
+  }, [search, action, area]);
 
   // Reload from page 1 whenever filters change (debounced on search).
   useEffect(() => {
@@ -252,6 +255,10 @@ function ActivityTimeline() {
               sx={{ minWidth: { md: 320 } }}
               InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }}
             />
+            <TextField select size="small" label="Area" value={area} onChange={(e) => setArea(e.target.value)} sx={{ minWidth: 160 }}>
+              <MenuItem value="">Everything</MenuItem>
+              <MenuItem value="office">E-Office</MenuItem>
+            </TextField>
             <ToggleButtonGroup
               size="small" exclusive value={action}
               onChange={(_e, v) => v && setAction(v)}

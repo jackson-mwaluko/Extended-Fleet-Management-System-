@@ -209,7 +209,7 @@ describe('E-Office module', () => {
     }
     user.role = 'HR_MANAGER';
     const { result } = renderHook(() => useNavigationExperience());
-    expect(allPaths(result.current.filteredNav)).toEqual(expect.arrayContaining(['/doc-centre/stamps', '/doc-centre/letterheads', '/doc-centre/resource-settings', '/doc-centre/knowledge/manage', '/doc-centre/executive', '/doc-centre/settings', '/doc-centre/settings?tab=escalation', '/doc-centre/audit']));
+    expect(allPaths(result.current.filteredNav)).toEqual(expect.arrayContaining(['/doc-centre/stamps', '/doc-centre/letterheads', '/doc-centre/resource-settings', '/doc-centre/knowledge/manage', '/doc-centre/executive', '/doc-centre/settings', '/doc-centre/settings?tab=escalation']));
   });
 
   it('has one My Work and one My To-Do, both under My Workspace', () => {
